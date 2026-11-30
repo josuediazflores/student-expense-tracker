@@ -218,8 +218,8 @@ Each step lands only when its check passes.
    - Measure text contrast on the composited sheet pixels with a short Python script. Record the numbers here.
    - Check: every sheet text pair is 4.5:1 or better. No page scrolls sideways at 390px. Bottom-nav labels at 13pt fit four tabs in 390px; if they don't, see Risk 2.
    - **Build note:** Used an in-process driver (`QWidget::grab`) instead of `screencapture`, so no Screen Recording permission was needed. 32 screenshots and 27 checks in each of the four modes, all passing. The lowest measured sheet text contrast is 4.95:1 (`contrast.txt`). No horizontal scrolling on any page at 390px. The driver source is saved as `ui_shots_driver.cpp.txt`.
-9. [ ] **Design panel against the brief.** Run `/design-panel --brief docs/design-briefs/rounded-glass-ui/brief.md` on the screenshots. Check: section F lists every approved item as Met, or explains why it is Partly met.
-   - **Build note:** **Not run yet.** The design panel against the brief is left as the next step.
+9. [x] **Design panel against the brief.** Run `/design-panel --brief docs/design-briefs/rounded-glass-ui/brief.md` on the screenshots. Check: section F lists every approved item as Met, or explains why it is Partly met.
+   - **Build note:** Ran on 2026-11-29. The average score is 7.4/10. Section F of `docs/design-reviews/2026-11-29-glass/decisions.md` has 27 items Met and 12 Partly, with none Not met. Every critic found the same build bug: the square "+ Add a bill" button at 390px. The fixes wait for Huy's ticks in decisions.md.
 10. [x] **README line, commit, and push.** Check: `ctest` passes, `git push origin huy/ui-navigation` succeeds, and `git log origin/huy/ui-navigation -1` shows the commit.
 
    - **Build note:** README line added. Committed and pushed in this step.
