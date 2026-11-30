@@ -204,6 +204,7 @@ QComboBox *makeExpenseCategoryPicker() {
     for (int index = 0; index < picker->count(); ++index)
         picker->setItemData(index, picker->itemText(index));
     picker->addItem(QStringLiteral("Uncategorized"), QString());
+    picker->setCurrentIndex(picker->count() - 1);
     return picker;
 }
 
@@ -968,8 +969,10 @@ void BudgetView::updateSelectedBudget() {
 
 void BudgetView::saveExpense() {
     if (controller_.addExpense(expenseAmount_->text(), expenseDate_->date(),
-                               expenseCategory_->currentData().toString()))
+                               expenseCategory_->currentData().toString())) {
         expenseAmount_->clear();
+        expenseCategory_->setCurrentIndex(expenseCategory_->findData(QString(), Qt::UserRole));
+    }
     expenseAmount_->setFocus();
 }
 

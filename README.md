@@ -20,7 +20,7 @@ The planned daily amount includes both the start and end dates.
 - **Saving.** The app saves budgets and expenses after every successful change and loads them when it starts, so they remain available after the app is closed and reopened. If the saved file can't be loaded, the app says so and doesn't overwrite it.
 - **Entering amounts.** The GUI provides budget entry and update, expense entry, the totals, and the expense list. You type amounts as dollar text, and the model validates them.
 - **Duplicate budgets.** Adding a budget for a category that already has one in an overlapping time frame doesn't create a second budget. The app tells you about the existing budget and lets you update it, choose another category, or cancel.
-- **Expense categories.** You can give each expense one of the budget categories or save it as Uncategorized. To categorize it later, select the expense, choose a category, and click **Update category**. Expenses without a category appear as Uncategorized in the expense list.
+- **Expense categories.** The expense form defaults to Uncategorized; you can choose one of the budget categories instead. To categorize an expense later, select it, choose a category, and click **Update category**. Expenses without a category appear as Uncategorized in the expense list.
 - **Upgrade backup.** The first time the app opens and upgrades a version 1 data file, it first copies the file to `budget.sqlite.v1-backup.sqlite` in the same folder. If that name already exists, it uses a timestamped name instead. It never replaces an existing backup.
 
 ## Design diagrams
