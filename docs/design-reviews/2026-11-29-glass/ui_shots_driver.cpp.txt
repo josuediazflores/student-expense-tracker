@@ -1,0 +1,226 @@
+// Drives the real BudgetView: opens every sheet, captures the window with QWidget::grab,
+// and checks keyboard, scrim and focus behaviour. Usage: ui_shots <light|dark> <desktop|mobile> <outdir>
+#include "BudgetController.h"
+#include "BudgetModel.h"
+#include "BudgetStore.h"
+#include "BudgetView.h"
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSettings>
+#include <QStyleHints>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+#include <QKeyEvent>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QElapsedTimer>
+
+#include <functional>
+
+static int failures = 0;
+static void check(bool ok, const QString &what) {
+    if (!ok) ++failures;
+    printf("%s %s\n", ok ? "PASS" : "FAIL", qPrintable(what));
+    fflush(stdout);
+}
+
+int main(int argc, char **argv) {
+    QApplication app(argc, argv);
+    const bool dark = QString::fromLatin1(argv[1]) == "dark";
+    const bool mobile = QString::fromLatin1(argv[2]) == "mobile";
+    const QString out = QString::fromLatin1(argv[3]);
+    QDir().mkpath(out);
+    QGuiApplication::styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+
+    // The view remembers mobile view in the real app's settings; put the user's value back after.
+    QSettings settings(QStringLiteral("SCU Student Budget"), QStringLiteral("SCU Student Budget"));
+    const QVariant savedMobile = settings.value(QStringLiteral("view/mobile"));
+    settings.setValue(QStringLiteral("view/mobile"), mobile);
+    settings.sync();
+
+    QTemporaryDir data;
+    BudgetStore store(data.path() + QStringLiteral("/budget.sqlite"));
+    BudgetModel model;
+    BudgetController controller(model);
+    BudgetView view(controller);
+    controller.setStore(&store);
+    controller.setDisplay(&view);
+    controller.loadSaved();
+    view.show();
+
+    const QString prefix = QStringLiteral("%1/%2-%3-").arg(out, dark ? "dark" : "light", mobile ? "mobile" : "desktop");
+    QJsonObject geometry;
+    const auto backdrop = [&] { return view.findChild<QWidget *>(QStringLiteral("glassBackdrop")); };
+    const auto sheetOpen = [&] { QWidget *b = backdrop(); return b && b->isVisible(); };
+    const auto shot = [&](const QString &name) {
+        view.grab().save(prefix + name + ".png");
+        if (name.startsWith("page-")) {
+            bool fits = true;
+            for (QScrollArea *area : view.findChildren<QScrollArea *>())
+                if (area->isVisible() && area->horizontalScrollBar()->maximum() > 0) fits = false;
+            check(fits, name + " has no horizontal scrolling");
+        }
+        if (QWidget *panel = view.findChild<QWidget *>(QStringLiteral("glassSheet")); panel && sheetOpen()) {
+            const QRect r(panel->mapTo(&view, QPoint(0, 0)), panel->size());
+            geometry[name] = QJsonArray{r.x(), r.y(), r.width(), r.height()};
+        }
+    };
+    const auto key = [&](Qt::Key k) {
+        QWidget *target = QApplication::focusWidget() ? QApplication::focusWidget() : &view;
+        QTest::keyClick(target, k);
+    };
+    const auto insideSheet = [&](QWidget *w) {
+        QWidget *panel = view.findChild<QWidget *>(QStringLiteral("glassSheet"));
+        return w && panel && (w == panel || panel->isAncestorOf(w));
+    };
+    const auto clickNav = [&](const QString &label) {
+        for (QAbstractButton *b : view.findChildren<QAbstractButton *>())
+            if (b->property("navButton").toBool() && b->isVisible() && b->text() == label) b->click();
+    };
+    const auto sheetButton = [&](const QString &text) -> QPushButton * {
+        QWidget *panel = view.findChild<QWidget *>(QStringLiteral("glassSheet"));
+        for (QPushButton *b : panel->findChildren<QPushButton *>()) if (b->text() == text) return b;
+        return nullptr;
+    };
+
+    QElapsedTimer closeClock;
+    qint64 closeMs = -1;
+    std::function<void()> poll;
+    poll = [&] {
+        if (sheetOpen() && closeClock.elapsed() < 2000) { QTimer::singleShot(5, poll); return; }
+        closeMs = closeClock.elapsed();
+    };
+    QVector<std::function<void()>> steps;
+    int wait = 500;
+    steps << [&] {
+        check(sheetOpen(), "first-run income setup opens as a sheet");
+        check(insideSheet(QApplication::focusWidget()), "income setup puts focus in the sheet");
+        shot("income-setup");
+        // Save with an invalid amount: the sheet stays open and focus goes to the bad field.
+        auto *income = qobject_cast<QLineEdit *>(QApplication::focusWidget());
+        if (income) income->setText(QStringLiteral("abc"));
+        sheetButton(QStringLiteral("Save"))->click();
+    };
+    steps << [&] {
+        check(sheetOpen(), "invalid income keeps the sheet open");
+        auto *field = qobject_cast<QLineEdit *>(QApplication::focusWidget());
+        check(field && field->text() == "abc", "invalid income focuses the income field");
+        shot("income-setup-error");
+        key(Qt::Key_Escape);
+    };
+    steps << [&] {
+        check(!sheetOpen(), "Escape closes the income sheet and removes the backdrop");
+        check(!controller.needsIncomeSetup(), "closing the first-run sheet records the skip");
+        const QDate today = QDate::currentDate();
+        controller.createBudget(QStringLiteral("Dining out"), QStringLiteral("100.00"), today.addDays(-7), today.addDays(20));
+        controller.createBudget(QStringLiteral("Groceries"), QStringLiteral("250.00"), today.addDays(-7), today.addDays(20));
+        controller.addExpense(QStringLiteral("12.50"), today, QStringLiteral("Dining out"));
+        controller.addExpense(QStringLiteral("48.20"), today.addDays(-1), QStringLiteral("Groceries"));
+        controller.addExpense(QStringLiteral("6.75"), today.addDays(-2), QStringLiteral("Dining out"));
+        clickNav(QStringLiteral("Dashboard"));
+    };
+    steps << [&] { shot("page-dashboard"); clickNav(QStringLiteral("Recurring")); };
+    steps << [&] { shot("page-recurring"); clickNav(QStringLiteral("Spending")); };
+    steps << [&] { shot("page-spending"); clickNav(QStringLiteral("Transactions")); };
+    steps << [&] {
+        shot("page-transactions");
+        if (getenv("PROBE")) {
+            QWidget *page = view.findChild<QWidget *>(QStringLiteral("expensePage"));
+            printf("PROBE page width %d minHint %d\n", page->width(), page->minimumSizeHint().width());
+            for (QWidget *w : page->findChildren<QWidget *>()) {
+                if (!w->isVisible()) continue;
+                const int need = w->minimumSizeHint().width();
+                if (need > 120) printf("PROBE %s '%s' text='%s' minHint %d min %d width %d\n", w->metaObject()->className(),
+                    qPrintable(w->objectName()), qPrintable(w->property("text").toString().left(20)), need, w->minimumWidth(), w->width());
+            }
+        }
+        clickNav(QStringLiteral("Spending"));
+        const QDate today = QDate::currentDate();
+        controller.createBudget(QStringLiteral("Dining out"), QStringLiteral("150.00"), today, today.addDays(10));
+    };
+    steps << [&] {
+        check(sheetOpen(), "duplicate budget opens the conflict sheet");
+        shot("budget-conflict");
+        // Return clicks the default button, Update existing budget.
+        key(Qt::Key_Return);
+    };
+    steps << [&] {
+        check(!sheetOpen(), "Return closes the conflict sheet");
+        check(controller.screen().totalBudget.contains(QStringLiteral("400.00")),
+              "Return chose Update existing budget (total now $400.00): " + controller.screen().totalBudget);
+        const QDate today = QDate::currentDate();
+        controller.createBudget(QStringLiteral("Groceries"), QStringLiteral("300.00"), today, today.addDays(10));
+    };
+    steps << [&] {
+        check(sheetOpen(), "second conflict sheet opens");
+        QTest::mouseClick(backdrop(), Qt::LeftButton, {}, QPoint(6, 6));
+    };
+    steps << [&] {
+        check(!sheetOpen(), "a click on the scrim closes the sheet");
+        check(controller.screen().totalBudget.contains(QStringLiteral("400.00")), "scrim click cancelled the change");
+        clickNav(QStringLiteral("Transactions"));
+        controller.requestDeleteExpense(0);
+    };
+    steps << [&] {
+        check(sheetOpen(), "delete opens the confirmation sheet");
+        QPushButton *cancel = sheetButton(QStringLiteral("Cancel"));
+        check(QApplication::focusWidget() == cancel, "delete sheet focuses Cancel (the default)");
+        bool trapped = true;
+        for (int i = 0; i < 6; ++i) { key(Qt::Key_Tab); trapped = trapped && insideSheet(QApplication::focusWidget()); }
+        check(trapped, "Tab stays inside the sheet");
+        shot("delete-confirm");
+        cancel->setFocus();
+        closeClock.start();
+        key(Qt::Key_Return);
+        // Poll until the sheet is gone, to time the close fade.
+        QTimer::singleShot(5, poll);
+    };
+    steps << [&] {
+        check(!sheetOpen(), "Return on the delete sheet closes it");
+        check(closeMs >= 120 && closeMs <= 400, QStringLiteral("the close fade plays (%1 ms, expect about 150)").arg(closeMs));
+        check(controller.screen().expenses.size() == 3, "Return chose Cancel, nothing deleted");
+        controller.requestDeleteExpense(0);
+        // Close during the open animation: it must reverse, not jump or stick.
+        QTimer::singleShot(60, [&] { key(Qt::Key_Escape); });
+    };
+    wait = 500;
+    steps << [&] {
+        check(!sheetOpen(), "Escape during the open animation closes the sheet");
+        check(controller.screen().expenses.size() == 3, "Escape cancelled the delete");
+        controller.requestDeleteExpense(0);
+    };
+    steps << [&] { sheetButton(QStringLiteral("Delete"))->click(); };
+    steps << [&] {
+        check(!sheetOpen(), "Delete closes the sheet");
+        check(controller.screen().expenses.size() == 2, "Delete deleted the expense");
+        check(view.findChildren<QWidget *>(QStringLiteral("glassBackdrop")).isEmpty(), "no backdrop is left behind");
+        QFile f(prefix + "geometry.json");
+        f.open(QIODevice::WriteOnly);
+        f.write(QJsonDocument(geometry).toJson());
+        settings.setValue(QStringLiteral("view/mobile"), savedMobile.isValid() ? savedMobile : QVariant(false));
+        if (!savedMobile.isValid()) settings.remove(QStringLiteral("view/mobile"));
+        settings.sync();
+        printf("FAILURES %d\n", failures);
+        QCoreApplication::exit(failures ? 1 : 0);
+    };
+
+    // Each step starts a fixed time after the previous one has finished, so a slow step never
+    // makes the next check run early.
+    std::function<void(int)> run;
+    run = [&](int i) {
+        if (i >= steps.size()) return;
+        steps[i]();
+        QTimer::singleShot(wait, &app, [&, i] { run(i + 1); });
+    };
+    QTimer::singleShot(wait, &app, [&] { run(0); });
+    return app.exec();
+}

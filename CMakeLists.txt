@@ -26,8 +26,17 @@ add_library(budget_controller STATIC src/BudgetController.cpp)
 target_link_libraries(budget_controller PUBLIC budget_model budget_store Qt6::Core)
 
 # The GUI application.
-add_executable(app src/main.cpp src/BudgetView.cpp src/ui.qrc)
+add_executable(app src/main.cpp src/BudgetView.cpp src/GlassSheet.cpp src/GlassMath.cpp src/ui.qrc)
 target_link_libraries(app PRIVATE budget_controller Qt6::Widgets)
+
+# Reduce Motion and Reduce Transparency come from AppKit on macOS.
+if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(app PRIVATE src/AccessibilityPrefs_mac.mm)
+    target_link_libraries(app PRIVATE "-framework AppKit")
+else()
+    target_sources(app PRIVATE src/AccessibilityPrefs_other.cpp)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set(app_name "SCU Student Budget")
@@ -55,7 +64,7 @@ include(CTest)
 if(BUILD_TESTING)
     # Teammates can add test files without defining another main().
     file(GLOB TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
-    add_executable(test_build ${TEST_SOURCES})
+    add_executable(test_build ${TEST_SOURCES} src/GlassMath.cpp)
     target_link_libraries(test_build PRIVATE budget_controller Qt6::Core Qt6::Sql)
     target_include_directories(test_build PRIVATE tests)
     add_test(NAME test_build COMMAND test_build)

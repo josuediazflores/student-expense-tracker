@@ -74,6 +74,9 @@ private:
     void fitBudgetColumns();
     void showHome(const BudgetScreen &screen);
     void applyAppearance();
+    int controlHeight() const;
+    // Gives every button and field the height for the current view.
+    void applyControlHeight();
     void saveBudget();
     void updateSelectedBudget();
     void saveExpense();
