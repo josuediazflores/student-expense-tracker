@@ -1,5 +1,6 @@
 #include "BudgetView.h"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QComboBox>
 #include <QDateEdit>
@@ -11,6 +12,8 @@
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPalette>
@@ -18,7 +21,9 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QScreen>
 #include <QScrollArea>
+#include <QSettings>
 #include <QShortcut>
 #include <QStyle>
 #include <QStyledItemDelegate>
@@ -39,6 +44,19 @@ constexpr int kVisibleExpenseHistoryRows = 6;
 // Budgets table columns hidden in a compact window.
 constexpr int kPeriodColumn = 4;
 constexpr int kPlannedPerDayColumn = 5;
+// Below this window width the pages stack into one column.
+constexpr int kCompactWidth = 660;
+// Mobile view: an iPhone 14-sized window, with slimmer outer margins like a phone app.
+constexpr int kMobileWidth = 390;
+constexpr int kMobileHeight = 844;
+constexpr int kDesktopMargin = 20;
+constexpr int kMobileMargin = 8;
+
+// Where the chosen view is remembered: the app's preferences, apart from the budget data.
+QSettings viewSettings() {
+    return QSettings(QStringLiteral("SCU Student Budget"), QStringLiteral("SCU Student Budget"));
+}
+const QString kMobileViewKey = QStringLiteral("view/mobile");
 
 class ExpenseHistoryDelegate : public QStyledItemDelegate {
 public:
@@ -285,7 +303,10 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     setFont(bodyFont);
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(20, 18, 20, 18);
+    rootLayout_ = layout;
+    layout->setContentsMargins(kDesktopMargin, 18, kDesktopMargin, 18);
+    // On macOS this is the system menu bar; elsewhere the layout puts it above the tabs.
+    layout->setMenuBar(makeMenuBar());
     layout->setSpacing(12);
 
     tabs_ = new NavigationTabs;
@@ -327,6 +348,49 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     feedback_->hide();
     layout->addWidget(feedback_);
     applyAppearance();
+    setMobileView(viewSettings().value(kMobileViewKey, false).toBool());
+}
+
+QMenuBar *BudgetView::makeMenuBar() {
+    auto *menuBar = new QMenuBar(this);
+    QMenu *viewMenu = menuBar->addMenu(QStringLiteral("View"));
+    auto *choices = new QActionGroup(this);
+    desktopViewAction_ = viewMenu->addAction(QStringLiteral("Desktop view"));
+    desktopViewAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_1));
+    mobileViewAction_ = viewMenu->addAction(QStringLiteral("Mobile view"));
+    mobileViewAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_2));
+    mobileViewAction_->setToolTip(QStringLiteral("Preview the app at a phone's width."));
+    for (QAction *action : {desktopViewAction_, mobileViewAction_}) {
+        action->setCheckable(true);
+        choices->addAction(action);
+    }
+    desktopViewAction_->setChecked(true);
+    connect(desktopViewAction_, &QAction::triggered, this, [this] { setMobileView(false); });
+    connect(mobileViewAction_, &QAction::triggered, this, [this] { setMobileView(true); });
+    return menuBar;
+}
+
+void BudgetView::setMobileView(bool mobile) {
+    (mobile ? mobileViewAction_ : desktopViewAction_)->setChecked(true);
+    viewSettings().setValue(kMobileViewKey, mobile);
+    if (mobile == mobileView_) return;
+    mobileView_ = mobile;
+
+    const int margin = mobile ? kMobileMargin : kDesktopMargin;
+    rootLayout_->setContentsMargins(margin, 18, margin, 18);
+    if (mobile) {
+        desktopSize_ = size();
+        setFixedWidth(kMobileWidth);
+        // A phone's height, unless the screen is shorter; the height can still be dragged.
+        const QScreen *display = screen();
+        const int available = display ? display->availableGeometry().height() - 40 : kMobileHeight;
+        resize(kMobileWidth, qMin(kMobileHeight, available));
+    } else {
+        setMinimumWidth(0);
+        setMaximumWidth(QWIDGETSIZE_MAX);
+        resize(desktopSize_.isValid() ? desktopSize_ : QSize(840, 700));
+    }
+    applyCompactLayout(mobile || width() < kCompactWidth);
 }
 
 QWidget *BudgetView::makeHomePage() {
@@ -521,6 +585,7 @@ QWidget *BudgetView::makeBudgetsPage() {
         controller_.requestDeleteBudget(selectedRow(budgetsTable_));
     });
     auto *budgetButtons = new QHBoxLayout;
+    budgetButtons_ = budgetButtons;
     budgetButtons->addWidget(addBudget);
     budgetButtons->addWidget(updateBudget);
     budgetButtons->addWidget(deleteBudget);
@@ -882,9 +947,14 @@ void BudgetView::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
     if (!expenseColumns_) return;
 
-    const bool compact = event->size().width() < 660;
+    applyCompactLayout(mobileView_ || event->size().width() < kCompactWidth);
+}
+
+void BudgetView::applyCompactLayout(bool compact) {
     const auto direction = compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
     if (homeColumns_->direction() == direction) return;
+    // Three buttons in a row are wider than a phone, so they stack too.
+    budgetButtons_->setDirection(direction);
     homeSummary_->setDirection(direction);
     homeSummary_->setStretch(0, compact ? 0 : 1);
     homeSummary_->setStretch(1, compact ? 0 : 1);

@@ -12,7 +12,10 @@ class QDateEdit;
 class QGroupBox;
 class QHBoxLayout;
 class QLabel;
+class QAction;
+class QBoxLayout;
 class QLineEdit;
+class QMenuBar;
 class QProgressBar;
 class QPushButton;
 class QResizeEvent;
@@ -31,6 +34,9 @@ public:
     // Opens the question after the controller call that raised it has returned.
     void askBudgetConflict(const QString &message) override;
     void askDeleteConfirmation(const QString &message) override;
+    // Mobile view locks the window to a phone's width and the compact layout. The choice is
+    // remembered for the next launch.
+    void setMobileView(bool mobile);
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -45,6 +51,8 @@ private:
         QLabel *amount;
     };
 
+    QMenuBar *makeMenuBar();
+    void applyCompactLayout(bool compact);
     QWidget *makeHomePage();
     QWidget *makeActiveBudgetRow(const ActiveBudgetRow &budget);
     QWidget *makeBudgetsPage();
@@ -100,4 +108,10 @@ private:
     int expandedBudgetRow_ = -1;
     std::array<int, 6> budgetHeaderHints_{};  // per budgets-table column, from fitBudgetColumns
     QPalette appearancePalette_;
+    QVBoxLayout *rootLayout_ = nullptr;
+    QBoxLayout *budgetButtons_ = nullptr;
+    QAction *desktopViewAction_ = nullptr;
+    QAction *mobileViewAction_ = nullptr;
+    bool mobileView_ = false;
+    QSize desktopSize_;  // the window size to return to when leaving mobile view
 };
