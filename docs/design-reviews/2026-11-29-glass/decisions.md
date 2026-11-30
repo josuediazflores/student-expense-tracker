@@ -16,13 +16,13 @@ The **Verified** line records what I checked myself, separately from what the cr
 - **From:** all 8 (anthropic #1, emil #2, impeccable #1, ibelick #1, brand-ref #1, uiux-pro-max #1, taste #1, vercel n/a).
 - **Verified:** visible in `shots/light-mobile-income-setup.png`. In the code, `makeButton` calls `asControl`, which fixes the height at 32. `applyControlHeight()` only runs when the view switches, and the sheet is built later. The QSS radius is 22 (half of 44), which is more than half of 32, so Qt draws square corners. This is a build bug of mine.
 - **Change:** make `asControl` controls built while mobile view is on use the current height. Concretely, `showIncomeSetup` gives `addAnother` the height `height`. As a guard, `GlassSheet::exec()` runs a pass that sets every `control` widget in the panel to the current height. Then re-shoot the 390px views.
-- [ ] Approve  [ ] Reject — Note:
+- [x] Approve  [ ] Reject — Note: decided by Claude (delegated by Huy, 2026-11-30). Real build bug; all 8 critics agree.
 
 ### A2. Remove the dark band at the right edge of the mobile backdrop
 - **From:** 3 (anthropic #2, impeccable #4, taste #6).
 - **Verified:** pixel columns of every light mobile sheet shot fall from about 180 to 82 over the last 30px on the right only. This happens over pages with no scrollbar (Transactions, Spending) too, so it is **not** the blurred scrollbar Impeccable blamed. It is an edge artifact in `frostedSnapshot`: the blur pulls in the empty area past the image's right edge. Desktop and the other edges are clean.
 - **Change:** before blurring, pad the small image by copying its edge pixels outward by twice the blur radius, then crop back. Re-measure the edge columns. They should stay within about 5 of the neighbouring pixels.
-- [ ] Approve  [ ] Reject — Note:
+- [x] Approve  [ ] Reject — Note: decided by Claude (delegated by Huy, 2026-11-30). Verified artifact in my blur code.
 
 ### A3. Replace the black focus ring on the primary button
 - **From:** 5 (anthropic #3, impeccable #3, brand-ref #4, taste #5, uiux-pro-max #4 says keep it).
@@ -31,13 +31,13 @@ The **Verified** line records what I checked myself, separately from what the cr
 - **Option 1 (recommended):** use a 2px ring in the sheet or window colour inside a 1px accent outer edge. That needs `GlassSheet`'s panel to paint the ring for focused primary buttons, or a small `QProxyStyle` focus frame. Check: the ring contrast is 3:1 or better against both the fill and the sheet.
 - **Option 2:** use a 2px `accent.darker(160)` ring. It is simpler, but measure it first, because it may fall under 3:1 against the fill.
 - **Option 3:** keep black and record it as a documented exception to A9.
-- [ ] Approve option 1  [ ] Approve option 2  [ ] Keep (option 3)  [ ] Reject — Note:
+- [ ] Approve option 1  [x] Approve option 2  [ ] Keep (option 3)  [ ] Reject — Note: decided by Claude (delegated by Huy, 2026-11-30). Option 2 variant: a 2px **white** ring inside the capsule edge, because QSS can't paint option 1's gap ring, and darker(160) is too close to the fill. The ring pixels change from blue to white, which should be 3:1 or better against the fill. Measure it before shipping.
 
 ### A4. Make the mobile bottom-nav selection a true capsule
 - **From:** 3 (brand-ref #3, uiux-pro-max #6, taste A3/A5 compliance).
 - **Verified:** the tab is 62px tall with 3px margins, so the button is 56px. Its radius is 16, which gives a rounded rectangle (`shots/light-mobile-page-dashboard.png`).
 - **Change:** set the radius to 28 (half of 56) on `QToolButton[navButton]`. This also brings it onto the brief's scale (A3, A4).
-- [ ] Approve  [ ] Reject — Note:
+- [x] Approve  [ ] Reject — Note: decided by Claude (delegated by Huy, 2026-11-30). Makes the tab a true capsule, as A4 requires.
 
 ### A5. Put the income-setup error next to its field and link it
 - **From:** 3 (vercel #2, uiux-pro-max #3, ibelick #2).
@@ -46,13 +46,13 @@ The **Verified** line records what I checked myself, separately from what the cr
   - On a failed Save, move the error label directly under the field that failed.
   - Set that field's `accessibleDescription` to the error text, and give it an `invalid="true"` property with a 2px `%2` (error colour) border.
   - Clear all of this on the next edit.
-- [ ] Approve  [ ] Reject — Note:
+- [x] Approve  [ ] Reject — Note: decided by Claude (delegated by Huy, 2026-11-30). Done together with B3, so the error lands under the right field.
 
 ### A6. Keep dates on one line
 - **From:** 2 (impeccable #6, taste #4).
 - **Verified:** `shots/light-desktop-budget-conflict.png` wraps "Dec / 19, 2026", and `shots/dark-mobile-delete-confirm.png` wraps "29, / 2026?".
 - **Change:** join the date parts with U+00A0 (a non-breaking space) where the controller formats them into messages. This touches the date format in `BudgetController`. It is a text-only change, and the controller tests that compare message text get the same update.
-- [ ] Approve  [ ] Reject — Note:
+- [x] Approve  [ ] Reject — Note: decided by Claude (delegated by Huy, 2026-11-30). Only in sentence messages (conflict and delete). Dates in tables and rows keep normal spaces so the existing text tests still match.
 
 ### A7. Cut the per-frame drawing work of the sheet animation
 - **From:** 2 (emil #3, ibelick #3).
@@ -61,60 +61,60 @@ The **Verified** line records what I checked myself, separately from what the cr
   - In `capture()`, scale the snapshot to the window size once, into a `QPixmap`.
   - Work out the sheet size once per open and use only `move()` per frame.
   - Repaint only the old and new sheet areas.
-- [ ] Approve  [ ] Reject — Note:
+- [x] Approve  [ ] Reject — Note: decided by Claude (delegated by Huy, 2026-11-30). Internal only; the behaviour checks guard it.
 
 ### A8. Round the ends of the 4px progress bars
 - **From:** 2 (brand-ref #2, uiux-pro-max A3 compliance).
 - **Verified:** `makeSpendingProgress(..., 4)` at `BudgetView.cpp:718` uses the shared `border-radius: 3px`. 3 is more than half of 4, so Qt draws square ends (dashboard category bars).
 - **Change:** give the 4px bars a `slim="true"` property with `border-radius: 2px` on the bar and its chunk. The 6px overall bar keeps 3px.
-- [ ] Approve  [ ] Reject — Note:
+- [x] Approve  [ ] Reject — Note: decided by Claude (delegated by Huy, 2026-11-30). Small and on-brief.
 
 ## B. Single-critic findings
 
 | ID | From | Finding | Change | Decision |
 |---|---|---|---|---|
-| B1 | emil #1 | Under Reduce Motion the sheet has no fade at all | Keep the 200/150ms opacity fade when Reduce Motion is on; drop only the 8px rise (see C2) | [ ] Approve [ ] Reject |
-| B2 | vercel #3 | The sheet has no scroll area, so many bills get squashed in a 720px window | Wrap `content_` in a `QScrollArea`; keep the buttons fixed below it | [ ] Approve [ ] Reject |
-| B3 | vercel #1 | Focus goes to the first bill with an amount, not the invalid one | Have `saveIncomePlan` report which field failed, and focus that field | [ ] Approve [ ] Reject |
-| B4 | vercel #5 | VoiceOver hears neither a dialog role nor a heading | A small `QAccessibleInterface` giving the panel `Dialog` and the title `Heading` | [ ] Approve [ ] Reject |
-| B5 | vercel #6 | Amount fields accept any text | `QRegularExpressionValidator` for money and `ImhFormattedNumbersOnly` | [ ] Approve [ ] Reject |
-| B6 | vercel #10 | The error announcement is `Assertive` | Use `Polite`, since focus already moves | [ ] Approve [ ] Reject |
-| B7 | vercel #8 | Straight apostrophe in "what's" | Use the curly ’ | [ ] Approve [ ] Reject |
-| B8 | vercel #9 | Generic "Delete" and "Save" labels | Use "Delete expense" or "Delete budget", and "Save income & bills" (sentence case) | [ ] Approve [ ] Reject |
-| B9 | vercel #7 | Placeholders with no example | Use "e.g. Rent" for the bill name. Skip the ellipsis, which is a web convention | [ ] Approve [ ] Reject |
-| B10 | ibelick #4 | Income setup never sets an escape button | `sheet.setEscapeButton(skip)` | [ ] Approve [ ] Reject |
-| B11 | uiux-pro-max #2 | Bill amounts have only a placeholder as their label | A muted "Per month" caption above the amount column | [ ] Approve [ ] Reject |
-| B12 | uiux-pro-max #5 | Every × is named "Remove bill", and focus is lost after removing one | Name each "Remove <bill>", and move focus to the next row or "+ Add a bill" | [ ] Approve [ ] Reject |
-| B13 | taste #3 | Reading text (intro, bills hint) is muted grey | Make those labels ink; keep muted for meta such as dates and labels | [ ] Approve [ ] Reject |
-| B14 | impeccable #2 | × and + are text glyphs, unlike the drawn nav icons | Drawn x-mark and plus icons at the nav's stroke weight | [ ] Approve [ ] Reject |
-| B15 | impeccable #5 | "Expense saved." stays on screen forever | Fade it out after about 4s. The text stays readable by VoiceOver while it shows | [ ] Approve [ ] Reject |
-| B16 | impeccable (quieter note) | Category names use the accent colour and compete with the actions | Use the ink colour for category names; keep the accent for actions | [ ] Approve [ ] Reject |
-| B17 | brand-ref #5 | Two blues: the accent and a hard-coded link blue | Derive the link blue from the accent, keeping 4.5:1 | [ ] Approve [ ] Reject |
-| B18 | brand-ref B5 compliance | The dark nav is #2a2a2c; the brief said #272729 | Give the nav its own token, #272729 | [ ] Approve [ ] Reject |
-| B19 | brand-ref #6 | Primary label weight 600; Apple's pill text is 400 | Keep 600 (brief B7 heads use 600). Changing it is optional | [ ] Approve [ ] Reject |
-| B20 | anthropic #5 | "Ends Dec 19 · $3.84/day" uses a middle dot | Use "Ends Dec 19, $3.84 a day" | [ ] Approve [ ] Reject |
+| B1 | emil #1 | Under Reduce Motion the sheet has no fade at all | Keep the 200/150ms opacity fade when Reduce Motion is on; drop only the 8px rise (see C2) | [x] Approve [ ] Reject (decided by Claude (delegated by Huy, 2026-11-30): Apple's own Reduce Motion keeps crossfades.) |
+| B2 | vercel #3 | The sheet has no scroll area, so many bills get squashed in a 720px window | Wrap `content_` in a `QScrollArea`; keep the buttons fixed below it | [x] Approve [ ] Reject (decided by Claude (delegated by Huy, 2026-11-30): Real overflow risk with many bills.) |
+| B3 | vercel #1 | Focus goes to the first bill with an amount, not the invalid one | Have `saveIncomePlan` report which field failed, and focus that field | [x] Approve [ ] Reject (decided by Claude (delegated by Huy, 2026-11-30): Needed so A5 puts the error under the right field.) |
+| B4 | vercel #5 | VoiceOver hears neither a dialog role nor a heading | A small `QAccessibleInterface` giving the panel `Dialog` and the title `Heading` | [ ] Approve [x] Reject (decided by Claude (delegated by Huy, 2026-11-30): A custom QAccessibleInterface is outsized for now; revisit if VoiceOver testing shows a gap.) |
+| B5 | vercel #6 | Amount fields accept any text | `QRegularExpressionValidator` for money and `ImhFormattedNumbersOnly` | [ ] Approve [x] Reject (decided by Claude (delegated by Huy, 2026-11-30): The model already validates, and a validator would block typing mid-edit.) |
+| B6 | vercel #10 | The error announcement is `Assertive` | Use `Polite`, since focus already moves | [x] Approve [ ] Reject (decided by Claude (delegated by Huy, 2026-11-30): Focus already moves.) |
+| B7 | vercel #8 | Straight apostrophe in "what's" | Use the curly ’ | [x] Approve [ ] Reject (decided by Claude (delegated by Huy, 2026-11-30): Typography detail.) |
+| B8 | vercel #9 | Generic "Delete" and "Save" labels | Use "Delete expense" or "Delete budget", and "Save income & bills" (sentence case) | [ ] Approve [x] Reject (decided by Claude (delegated by Huy, 2026-11-30): The delete sheet doesn't know the item kind; the message already names it.) |
+| B9 | vercel #7 | Placeholders with no example | Use "e.g. Rent" for the bill name. Skip the ellipsis, which is a web convention | [x] Approve [ ] Reject (decided by Claude (delegated by Huy, 2026-11-30): Only for the empty row the student adds.) |
+| B10 | ibelick #4 | Income setup never sets an escape button | `sheet.setEscapeButton(skip)` | [x] Approve [ ] Reject (decided by Claude (delegated by Huy, 2026-11-30): Consistent escape handling.) |
+| B11 | uiux-pro-max #2 | Bill amounts have only a placeholder as their label | A muted "Per month" caption above the amount column | [x] Approve [ ] Reject (decided by Claude (delegated by Huy, 2026-11-30): Labels the amount column.) |
+| B12 | uiux-pro-max #5 | Every × is named "Remove bill", and focus is lost after removing one | Name each "Remove <bill>", and move focus to the next row or "+ Add a bill" | [x] Approve [ ] Reject (decided by Claude (delegated by Huy, 2026-11-30): Screen reader names and no lost focus.) |
+| B13 | taste #3 | Reading text (intro, bills hint) is muted grey | Make those labels ink; keep muted for meta such as dates and labels | [ ] Approve [x] Reject (decided by Claude (delegated by Huy, 2026-11-30): Apple uses secondary grey for explanatory text, and it measures 4.95:1 or better.) |
+| B14 | impeccable #2 | × and + are text glyphs, unlike the drawn nav icons | Drawn x-mark and plus icons at the nav's stroke weight | [ ] Approve [x] Reject (decided by Claude (delegated by Huy, 2026-11-30): Needs new icon assets; a follow-up.) |
+| B15 | impeccable #5 | "Expense saved." stays on screen forever | Fade it out after about 4s. The text stays readable by VoiceOver while it shows | [ ] Approve [x] Reject (decided by Claude (delegated by Huy, 2026-11-30): The status line also carries errors; fading could hide them.) |
+| B16 | impeccable (quieter note) | Category names use the accent colour and compete with the actions | Use the ink colour for category names; keep the accent for actions | [ ] Approve [x] Reject (decided by Claude (delegated by Huy, 2026-11-30): Category names are clickable, so the accent colour is correct.) |
+| B17 | brand-ref #5 | Two blues: the accent and a hard-coded link blue | Derive the link blue from the accent, keeping 4.5:1 | [ ] Approve [x] Reject (decided by Claude (delegated by Huy, 2026-11-30): The link blue is tuned for 4.5:1, and the system accent may not be.) |
+| B18 | brand-ref B5 compliance | The dark nav is #2a2a2c; the brief said #272729 | Give the nav its own token, #272729 | [x] Approve [ ] Reject (decided by Claude (delegated by Huy, 2026-11-30): The brief asked for it.) |
+| B19 | brand-ref #6 | Primary label weight 600; Apple's pill text is 400 | Keep 600 (brief B7 heads use 600). Changing it is optional | [ ] Approve [x] Reject (decided by Claude (delegated by Huy, 2026-11-30): Keep 600, per brief B7.) |
+| B20 | anthropic #5 | "Ends Dec 19 · $3.84/day" uses a middle dot | Use "Ends Dec 19, $3.84 a day" | [ ] Approve [x] Reject (decided by Claude (delegated by Huy, 2026-11-30): The middle dot is common in Apple's own UI.) |
 
 ## C. Disagreements
 
 | ID | Question | Positions | My recommendation | Decision |
 |---|---|---|---|---|
-| C1 | How strong should the glass be? | Anthropic #4: light mode looks like a solid grey card, so lower the tint to about 0.16 and raise saturation to 1.6–1.8. Taste #2: in dark mode the saturated blue smear competes with the sheet, so lower saturation. | **Do both, per mode.** Light: tint 0.18, saturation 1.6. Dark: saturation 1.1, tint unchanged. Then re-run `contrast.txt`; the floor stays 4.5:1. | |
-| C2 | What should Reduce Motion do? | Emil #1: keep the fade, drop the movement. Vercel: "no fade" already counts as meeting it. The brief allowed either. | **Fade only (B1).** Apple's own Reduce Motion replaces motion with a crossfade instead of removing it. | |
-| C3 | The primary focus ring | Change it (anthropic, impeccable, brand-ref, taste) or keep it and document it (uiux-pro-max) | **Option 1 in A3.** If that proves too fiddly in Qt, fall back to option 3 and record the exception. | |
+| C1 | How strong should the glass be? | Anthropic #4: light mode looks like a solid grey card, so lower the tint to about 0.16 and raise saturation to 1.6–1.8. Taste #2: in dark mode the saturated blue smear competes with the sheet, so lower saturation. | **Do both, per mode.** Light: tint 0.18, saturation 1.6. Dark: saturation 1.1, tint unchanged. Then re-run `contrast.txt`; the floor stays 4.5:1. | Approved: light tint 0.18 and saturation 1.6; dark saturation 1.1. Re-measure contrast. (decided by Claude (delegated by Huy, 2026-11-30)) |
+| C2 | What should Reduce Motion do? | Emil #1: keep the fade, drop the movement. Vercel: "no fade" already counts as meeting it. The brief allowed either. | **Fade only (B1).** Apple's own Reduce Motion replaces motion with a crossfade instead of removing it. | Approved: fade only (B1). (decided by Claude (delegated by Huy, 2026-11-30)) |
+| C3 | The primary focus ring | Change it (anthropic, impeccable, brand-ref, taste) or keep it and document it (uiux-pro-max) | **Option 1 in A3.** If that proves too fiddly in Qt, fall back to option 3 and record the exception. | Approved: A3 option 2 (white inner ring). (decided by Claude (delegated by Huy, 2026-11-30)) |
 
 ## D. Conflicts with project rules (Keep is the default)
 
 | ID | Critic source | Project rule | Default | Decision |
 |---|---|---|---|---|
-| D1 | vercel: warn before throwing away unsaved changes | A8: Escape and a scrim click always cancel | Keep A8. A softer option: on income setup only, a scrim click does nothing once a field has been edited, and Escape still cancels | [ ] Keep rule [ ] Change rule |
-| D2 | anthropic: avoid default typefaces | E2: system font | Keep | [ ] Keep rule [ ] Change rule |
-| D3 | impeccable and anthropic: avoid the hero-metric layout | B3: one hero figure per page | Keep | [ ] Keep rule [ ] Change rule |
-| D4 | brand-ref: Apple uses no shadows on chrome | D3: light-mode sheet shadow | Keep | [ ] Keep rule [ ] Change rule |
-| D5 | taste: warns about glass | E1 and A2: one glass surface allowed | Keep | [ ] Keep rule [ ] Change rule |
-| D6 | ibelick: no custom easing | D2: Emil bezier | Keep | [ ] Keep rule [ ] Change rule |
-| D7 | emil: a bottom sheet slides in from its full height | A7: at most an 8px rise | Keep | [ ] Keep rule [ ] Change rule |
-| D8 | uiux-pro-max: exit at 60–70% of entry; springs | D2: 200/150ms bezier | Keep | [ ] Keep rule [ ] Change rule |
-| D9 | vercel: Title Case | The app's sentence case | Keep | [ ] Keep rule [ ] Change rule |
+| D1 | vercel: warn before throwing away unsaved changes | A8: Escape and a scrim click always cancel | Keep A8. A softer option: on income setup only, a scrim click does nothing once a field has been edited, and Escape still cancels | [x] Keep rule [ ] Change rule (decided by Claude (delegated by Huy, 2026-11-30)) |
+| D2 | anthropic: avoid default typefaces | E2: system font | Keep | [x] Keep rule [ ] Change rule (decided by Claude (delegated by Huy, 2026-11-30)) |
+| D3 | impeccable and anthropic: avoid the hero-metric layout | B3: one hero figure per page | Keep | [x] Keep rule [ ] Change rule (decided by Claude (delegated by Huy, 2026-11-30)) |
+| D4 | brand-ref: Apple uses no shadows on chrome | D3: light-mode sheet shadow | Keep | [x] Keep rule [ ] Change rule (decided by Claude (delegated by Huy, 2026-11-30)) |
+| D5 | taste: warns about glass | E1 and A2: one glass surface allowed | Keep | [x] Keep rule [ ] Change rule (decided by Claude (delegated by Huy, 2026-11-30)) |
+| D6 | ibelick: no custom easing | D2: Emil bezier | Keep | [x] Keep rule [ ] Change rule (decided by Claude (delegated by Huy, 2026-11-30)) |
+| D7 | emil: a bottom sheet slides in from its full height | A7: at most an 8px rise | Keep | [x] Keep rule [ ] Change rule (decided by Claude (delegated by Huy, 2026-11-30)) |
+| D8 | uiux-pro-max: exit at 60–70% of entry; springs | D2: 200/150ms bezier | Keep | [x] Keep rule [ ] Change rule (decided by Claude (delegated by Huy, 2026-11-30)) |
+| D9 | vercel: Title Case | The app's sentence case | Keep | [x] Keep rule [ ] Change rule (decided by Claude (delegated by Huy, 2026-11-30)) |
 
 ## E. What already works (don't touch)
 
@@ -169,3 +169,40 @@ Every approved item in [brief.md](../../design-briefs/rounded-glass-ui/brief.md)
 | E1 Solid-surface rule overridden on this branch | Met | The original comment is kept, with the override comment beneath it |
 | E2 System font | Met | No `font-family` set |
 | E3 As close as Qt allows | Partly | Continuous corners and real translucency are in; the mobile edge band (A2 above) and the subdued light glass (C1) remain |
+
+---
+
+## Applied (2026-11-30, decided by Claude on Huy's delegation)
+
+Each approved item is listed below with what changed and how it was verified. "Driver" means the in-process checks in [after-behaviour-checks.txt](after-behaviour-checks.txt): 34 checks in each of light and dark, desktop and mobile, and all of them pass. Compare [before-shots/](before-shots/) with [after-shots/](after-shots/), and see the full code change in [changes.diff](changes.diff).
+
+| Item | What changed | Verified |
+|---|---|---|
+| A1 | `applyControlHeight(QWidget *root)` now runs on the sheet panel before it opens, so controls built inside it get the current height. | Driver: "+ Add a bill is 44px tall (want 44)" in mobile view and 32px on desktop. Screenshot shows a capsule. |
+| A2 | `edgeExtended()` repeats the edge pixels of the small snapshot by 3× the blur radius before blurring, and the old inset crop is gone. | The right-edge brightness spread on light mobile sheets is now 0–11, down from 98 before. |
+| A3 | Option 2 variant: the primary button's focus ring is 2px `#ffffff`. | Measured 5.08:1 against the fill (#0a60ff); the old black ring was 4.13:1. The ring reads lighter in `after-shots/light-desktop-budget-conflict.png`. |
+| A4 | Bottom-nav radius goes from 16 to 28, half of the 56px tab. | `after-shots/*-mobile-page-*.png` |
+| A5 + B3 | `saveIncomePlan` takes an optional `IncomeFieldError*`. The view moves the error label under that field, marks it `invalid` (2px error border), sets its accessible description, and clears both on the next edit. | New unit test "a failed save says which field to fix" passes. Driver: "the invalid field is marked" and "the error sits right under its field". |
+| A6 | Changed from the plan: the view's `keepDatesTogether()` joins date parts with U+00A0 before showing conflict and delete messages, so the controller and its message tests are unchanged. | `after-shots/light-desktop-budget-conflict.png` keeps "Dec 20, 2026" on one line. |
+| A7 | The snapshot is scaled to the window once, into a `QPixmap`. The sheet is measured once in `place()`, each frame only calls `move()`, and the backdrop repaints just the sheet and shadow area. | Driver: the close fade measures about 175ms, with no change in behaviour. |
+| A8 | Progress bars under 6px get `slim="true"` and a 2px radius. | `after-shots/*-page-dashboard.png` |
+| B1 / C2 | Reduce Motion now keeps the 200/150ms fade and drops only the 8px rise. | Code path only. **Not tested** with the real macOS setting. |
+| B2 | The sheet content sits in a `QScrollArea` sized to its content, and it shrinks only when the sheet would leave the window. The buttons stay outside it. The content widget's layout requests now re-place the sheet. | Driver: "a short form does not scroll when the window has room", "the long bill list scrolls", "Save stays visible below the scrolling list". See `after-shots/*-income-setup-long.png`. |
+| B6 | The error announcement is now `Polite`. | Code. VoiceOver **not tested**. |
+| B7 | "what's" becomes "what’s" (2 strings). | Screenshots. |
+| B9 | The bill-name placeholder is "Bill name, e.g. Rent". | Visible on new rows in `*-income-setup-long.png`. |
+| B10 | `sheet.setEscapeButton(skip)` in income setup. | Driver: Escape still records the skip on first run. |
+| B11 | A muted "Per month" caption above the amount column. | Screenshots. |
+| B12 | Each × is named "Remove <bill>". After a removal, focus moves to the next row, the previous row, or "+ Add a bill". | Code. The removal focus path is not covered by the driver. |
+| B18 | The nav has its own token, `%17`: #272729 in dark mode and #ffffff in light. | `after-shots/dark-*-page-*.png` |
+| C1 | Light tint 0.18 and saturation 1.6; dark saturation 1.1. | Re-measured: the worst sheet text contrast is now **5.13:1**, up from 4.95 ([after-contrast.txt](after-contrast.txt)). |
+
+Rejected items (B4, B5, B8, B13–B17, B19, B20) and every section D rule were left unchanged.
+
+**To revert the app code** to before this apply:
+
+```bash
+git checkout e9d7243 -- src tests
+```
+
+This restores `src/` and `tests/` to the commit before this apply.

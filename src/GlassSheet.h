@@ -1,6 +1,7 @@
 // Author: Huy Tran
 #pragma once
 
+#include <QPoint>
 #include <QPointer>
 #include <QString>
 #include <QVector>
@@ -10,6 +11,7 @@ class QBoxLayout;
 class QEventLoop;
 class QLabel;
 class QPushButton;
+class QScrollArea;
 class QVBoxLayout;
 class QVariantAnimation;
 class QWidget;
@@ -62,6 +64,7 @@ private:
 
     void finish(Result result);
     void place();
+    int sheetHeight(int width) const;
     void setProgress(double progress);
     void setBehindEnabled(bool enabled);
     void clickDefault();
@@ -71,6 +74,7 @@ private:
     GlassSheetDetail::Backdrop *backdrop_;
     GlassSheetDetail::Panel *panel_;
     QLabel *text_;
+    QScrollArea *scroll_;
     QVBoxLayout *content_;
     QBoxLayout *buttons_;
     QVector<QPushButton *> buttonList_;
@@ -85,6 +89,7 @@ private:
     QEventLoop *loop_ = nullptr;
     QVariantAnimation *animation_ = nullptr;
     double progress_ = 0.0;
+    QPoint rest_;  // where the sheet sits once fully open
     bool reduceMotion_ = false;
     bool closing_ = false;
     bool rejecting_ = false;

@@ -213,3 +213,24 @@ TEST_CASE("Income setup: a saved bill that is not whole cents is rejected") {
     CHECK_FALSE(store.load(model, &error));
     CHECK(error == "The saved income and bills were rejected. A bill is not whole cents.");
 }
+
+TEST_CASE("Income setup: a failed save says which field to fix") {
+    App app;
+    IncomeFieldError where;
+
+    CHECK_FALSE(app.controller.saveIncomePlan("abc", {{"Rent", "900"}}, &where));
+    CHECK(where.field == IncomeFieldError::Income);
+
+    // The first two bills are fine; the third has an amount but no name.
+    CHECK_FALSE(app.controller.saveIncomePlan(
+        "1200", {{"Rent", "900"}, {"Phone", ""}, {"", "45"}}, &where));
+    CHECK(where.field == IncomeFieldError::BillName);
+    CHECK(where.bill == 2);
+
+    CHECK_FALSE(app.controller.saveIncomePlan("1200", {{"Rent", "900"}, {"Phone", "4x"}}, &where));
+    CHECK(where.field == IncomeFieldError::BillAmount);
+    CHECK(where.bill == 1);
+
+    REQUIRE(app.controller.saveIncomePlan("1200", {{"Rent", "900"}}, &where));
+    CHECK(where.field == IncomeFieldError::None);
+}

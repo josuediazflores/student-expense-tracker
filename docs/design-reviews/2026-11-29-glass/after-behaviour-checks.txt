@@ -1,0 +1,144 @@
+## light-desktop
+PASS first-run income setup opens as a sheet
+PASS income setup puts focus in the sheet
+PASS invalid income keeps the sheet open
+PASS invalid income focuses the income field
+PASS the invalid field is marked
+PASS the error sits right under its field (gap 12px)
+PASS + Add a bill is 32px tall (want 32)
+PASS a short form does not scroll when the window has room
+PASS a long bill list keeps the sheet inside the window
+PASS the long bill list scrolls
+PASS Save stays visible below the scrolling list
+PASS Escape closes the income sheet and removes the backdrop
+PASS closing the first-run sheet records the skip
+PASS page-dashboard has no horizontal scrolling
+PASS page-recurring has no horizontal scrolling
+PASS page-spending has no horizontal scrolling
+PASS page-transactions has no horizontal scrolling
+PASS duplicate budget opens the conflict sheet
+PASS Return closes the conflict sheet
+PASS Return chose Update existing budget (total now $400.00): $400.00
+PASS second conflict sheet opens
+PASS a click on the scrim closes the sheet
+PASS scrim click cancelled the change
+PASS delete opens the confirmation sheet
+PASS delete sheet focuses Cancel (the default)
+PASS Tab stays inside the sheet
+PASS Return on the delete sheet closes it
+PASS the close fade plays (172 ms, expect about 150)
+PASS Return chose Cancel, nothing deleted
+PASS Escape during the open animation closes the sheet
+PASS Escape cancelled the delete
+PASS Delete closes the sheet
+PASS Delete deleted the expense
+PASS no backdrop is left behind
+FAILURES 0
+## light-mobile
+PASS first-run income setup opens as a sheet
+PASS income setup puts focus in the sheet
+PASS invalid income keeps the sheet open
+PASS invalid income focuses the income field
+PASS the invalid field is marked
+PASS the error sits right under its field (gap 12px)
+PASS + Add a bill is 44px tall (want 44)
+PASS a short form does not scroll when the window has room
+PASS a long bill list keeps the sheet inside the window
+PASS the long bill list scrolls
+PASS Save stays visible below the scrolling list
+PASS Escape closes the income sheet and removes the backdrop
+PASS closing the first-run sheet records the skip
+PASS page-dashboard has no horizontal scrolling
+PASS page-recurring has no horizontal scrolling
+PASS page-spending has no horizontal scrolling
+PASS page-transactions has no horizontal scrolling
+PASS duplicate budget opens the conflict sheet
+PASS Return closes the conflict sheet
+PASS Return chose Update existing budget (total now $400.00): $400.00
+PASS second conflict sheet opens
+PASS a click on the scrim closes the sheet
+PASS scrim click cancelled the change
+PASS delete opens the confirmation sheet
+PASS delete sheet focuses Cancel (the default)
+PASS Tab stays inside the sheet
+PASS Return on the delete sheet closes it
+PASS the close fade plays (169 ms, expect about 150)
+PASS Return chose Cancel, nothing deleted
+PASS Escape during the open animation closes the sheet
+PASS Escape cancelled the delete
+PASS Delete closes the sheet
+PASS Delete deleted the expense
+PASS no backdrop is left behind
+FAILURES 0
+## dark-desktop
+PASS first-run income setup opens as a sheet
+PASS income setup puts focus in the sheet
+PASS invalid income keeps the sheet open
+PASS invalid income focuses the income field
+PASS the invalid field is marked
+PASS the error sits right under its field (gap 12px)
+PASS + Add a bill is 32px tall (want 32)
+PASS a short form does not scroll when the window has room
+PASS a long bill list keeps the sheet inside the window
+PASS the long bill list scrolls
+PASS Save stays visible below the scrolling list
+PASS Escape closes the income sheet and removes the backdrop
+PASS closing the first-run sheet records the skip
+PASS page-dashboard has no horizontal scrolling
+PASS page-recurring has no horizontal scrolling
+PASS page-spending has no horizontal scrolling
+PASS page-transactions has no horizontal scrolling
+PASS duplicate budget opens the conflict sheet
+PASS Return closes the conflict sheet
+PASS Return chose Update existing budget (total now $400.00): $400.00
+PASS second conflict sheet opens
+PASS a click on the scrim closes the sheet
+PASS scrim click cancelled the change
+PASS delete opens the confirmation sheet
+PASS delete sheet focuses Cancel (the default)
+PASS Tab stays inside the sheet
+PASS Return on the delete sheet closes it
+PASS the close fade plays (172 ms, expect about 150)
+PASS Return chose Cancel, nothing deleted
+PASS Escape during the open animation closes the sheet
+PASS Escape cancelled the delete
+PASS Delete closes the sheet
+PASS Delete deleted the expense
+PASS no backdrop is left behind
+FAILURES 0
+## dark-mobile
+PASS first-run income setup opens as a sheet
+PASS income setup puts focus in the sheet
+PASS invalid income keeps the sheet open
+PASS invalid income focuses the income field
+PASS the invalid field is marked
+PASS the error sits right under its field (gap 12px)
+PASS + Add a bill is 44px tall (want 44)
+PASS a short form does not scroll when the window has room
+PASS a long bill list keeps the sheet inside the window
+PASS the long bill list scrolls
+PASS Save stays visible below the scrolling list
+PASS Escape closes the income sheet and removes the backdrop
+PASS closing the first-run sheet records the skip
+PASS page-dashboard has no horizontal scrolling
+PASS page-recurring has no horizontal scrolling
+PASS page-spending has no horizontal scrolling
+PASS page-transactions has no horizontal scrolling
+PASS duplicate budget opens the conflict sheet
+PASS Return closes the conflict sheet
+PASS Return chose Update existing budget (total now $400.00): $400.00
+PASS second conflict sheet opens
+PASS a click on the scrim closes the sheet
+PASS scrim click cancelled the change
+PASS delete opens the confirmation sheet
+PASS delete sheet focuses Cancel (the default)
+PASS Tab stays inside the sheet
+PASS Return on the delete sheet closes it
+PASS the close fade plays (171 ms, expect about 150)
+PASS Return chose Cancel, nothing deleted
+PASS Escape during the open animation closes the sheet
+PASS Escape cancelled the delete
+PASS Delete closes the sheet
+PASS Delete deleted the expense
+PASS no backdrop is left behind
+FAILURES 0

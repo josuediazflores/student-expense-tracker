@@ -24,6 +24,7 @@
 #include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QScrollArea>
@@ -171,6 +172,14 @@ QString textOnAccent(const QColor &accent) {
     return luminance > 0.179 ? QStringLiteral("#000000") : QStringLiteral("#ffffff");
 }
 
+// Joins the parts of each "Nov 29, 2026" date with non-breaking spaces, so a wrapped
+// sentence never splits a date across lines (design review A6). Display only: the
+// controller's message text is unchanged.
+QString keepDatesTogether(QString text) {
+    static const QRegularExpression date(QStringLiteral("\\b([A-Z][a-z]{2}) (\\d{1,2}), (\\d{4})\\b"));
+    return text.replace(date, QStringLiteral("\\1\u00a0\\2,\u00a0\\3"));
+}
+
 // Marks a button or field so setMobileView can give it the touch-target height.
 template <typename Widget>
 Widget *asControl(Widget *widget) {
@@ -196,6 +205,8 @@ QProgressBar *makeSpendingProgress(const QString &accessibleName, int height) {
     progress->setAccessibleName(accessibleName);
     progress->setTextVisible(false);
     progress->setFixedHeight(height);
+    // The radius must stay at half the height, or Qt draws square ends.
+    progress->setProperty("slim", height < 6);
     progress->setValue(0);
     return progress;
 }
@@ -533,8 +544,8 @@ int BudgetView::controlHeight() const {
     return mobileView_ ? kMobileControlHeight : kDesktopControlHeight;
 }
 
-void BudgetView::applyControlHeight() {
-    for (QWidget *widget : findChildren<QWidget *>()) {
+void BudgetView::applyControlHeight(QWidget *root) {
+    for (QWidget *widget : (root ? root : this)->findChildren<QWidget *>()) {
         if (widget->property("control").toBool()) widget->setFixedHeight(controlHeight());
     }
 }
@@ -1116,8 +1127,9 @@ void BudgetView::applyAppearance() {
         QLabel[warning="true"] { color: %13; }
         QLabel, QLineEdit, QComboBox, QDateEdit, QTableWidget { color: %16; }
         QWidget#content { background: %10; }
-        QWidget#sideNav { background: %12; border-right: 1px solid %3; }
-        QWidget#bottomNav { background: %12; border-top: 1px solid %3; }
+        QScrollArea#glassSheetScroll, QWidget#glassSheetContent { background: transparent; border: none; }
+        QWidget#sideNav { background: %17; border-right: 1px solid %3; }
+        QWidget#bottomNav { background: %17; border-top: 1px solid %3; }
         QScrollArea#homeScroll, QWidget#homePage,
         QScrollArea#recurringScroll, QWidget#recurringPage,
         QScrollArea#expenseScroll, QWidget#expensePage { background: %10; border: none; }
@@ -1128,6 +1140,8 @@ void BudgetView::applyAppearance() {
         QProgressBar#homeSpendingProgress::chunk { background: %4; border-radius: 3px; }
         QProgressBar#homeSpendingProgress[negative="true"]::chunk { background: %2; }
         QProgressBar#homeSpendingProgress[warning="true"]::chunk { background: %13; }
+        QProgressBar#homeSpendingProgress[slim="true"],
+        QProgressBar#homeSpendingProgress[slim="true"]::chunk { border-radius: 2px; }
         QGroupBox { background: %12; border: none; border-radius: 14px; margin-top: 8px; padding-top: 8px; }
         QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 4px; }
         QLineEdit[amountField="true"], QComboBox, QDateEdit {
@@ -1145,6 +1159,7 @@ void BudgetView::applyAppearance() {
         QLineEdit[amountField="true"]:focus, QComboBox:focus, QDateEdit:focus {
             border: 2px solid %4; padding: 0 9px;
         }
+        QLineEdit[amountField="true"][invalid="true"] { border: 2px solid %2; padding: 0 9px; }
         QComboBox:focus, QDateEdit:focus { padding-right: 26px; }
         QLineEdit#quickExpenseAmount {
             background: %11; border: 2px solid %11;
@@ -1163,7 +1178,7 @@ void BudgetView::applyAppearance() {
         }
         QPushButton[primary="true"]:hover { background: %6; }
         QPushButton[primary="true"]:pressed { background: %7; }
-        QPushButton[primary="true"]:focus { border: 2px solid palette(text); }
+        QPushButton[primary="true"]:focus { border: 2px solid #ffffff; }
         QPushButton[destructive="true"] { color: %2; font-weight: 600; }
         QPushButton:disabled { color: %8; background: palette(window); border-color: %3; }
         QPushButton#removeBill { padding: 0; }
@@ -1189,7 +1204,7 @@ void BudgetView::applyAppearance() {
         QPushButton[navButton="true"]:focus { border-color: %4; padding: 0 12px; }
         QToolButton[navButton="true"] {
             background: transparent; color: %1; font-size: 13pt;
-            border: 2px solid transparent; border-radius: 16px; padding: 4px 0 6px; margin: 3px 3px;
+            border: 2px solid transparent; border-radius: 28px; padding: 4px 0 6px; margin: 3px 3px;
         }
         QToolButton[navButton="true"]:pressed { background: %15; }
         QToolButton[navButton="true"]:checked { background: %11; color: %9; font-weight: 600; }
@@ -1222,7 +1237,9 @@ void BudgetView::applyAppearance() {
              dark ? QStringLiteral("#2a2a2c") : QStringLiteral("#ffffff"),
              warningColor().name())
         .arg(QString::number(capsule), selected.darker(108).name(),
-             dark ? colors.color(QPalette::Text).name() : QStringLiteral("#1d1d1f")));
+             dark ? colors.color(QPalette::Text).name() : QStringLiteral("#1d1d1f"),
+             // The nav has its own surface: Apple's #272729 in dark mode (brief B5).
+             dark ? QStringLiteral("#272729") : QStringLiteral("#ffffff")));
     applyNavigationIcons();
 }
 
@@ -1325,7 +1342,7 @@ void BudgetView::showHome(const BudgetScreen &screen) {
         parts << QStringLiteral("Fixed bills %1").arg(screen.monthlyBills);
     incomePlanSummary_->setText(hasPlan
         ? parts.join(QStringLiteral(" \u00b7 ")) + QStringLiteral(" per month")
-        : QStringLiteral("Add your income and fixed bills, such as rent, to see what's left "
+        : QStringLiteral("Add your income and fixed bills, such as rent, to see what’s left "
                          "to spend each month. On an irregular allowance? You can leave this "
                          "out and use budgets."));
     leftAfterBills_->setVisible(!screen.leftAfterBills.isEmpty());
@@ -1437,7 +1454,7 @@ void BudgetView::askBudgetConflict(const QString &message) {
 
 void BudgetView::showBudgetConflict(const QString &message) {
     GlassSheet sheet(this, QStringLiteral("Budget already exists"), mobileView_);
-    sheet.setText(message);
+    sheet.setText(keepDatesTogether(message));
     QPushButton *cancel = sheet.addButton(QStringLiteral("Cancel"));
     QPushButton *another = sheet.addButton(QStringLiteral("Choose another category"));
     QPushButton *update = sheet.addButton(QStringLiteral("Update existing budget"), GlassSheet::Primary);
@@ -1465,7 +1482,7 @@ void BudgetView::askDeleteConfirmation(const QString &message) {
 
 void BudgetView::showDeleteConfirmation(const QString &message) {
     GlassSheet sheet(this, QStringLiteral("Confirm delete"), mobileView_);
-    sheet.setText(message);
+    sheet.setText(keepDatesTogether(message));
     QPushButton *del = sheet.addButton(QStringLiteral("Delete"), GlassSheet::Destructive);
     QPushButton *cancel = sheet.addButton(QStringLiteral("Cancel"));
     // Cancel is the default so a stray Enter cannot delete; there is no undo.
@@ -1491,7 +1508,7 @@ void BudgetView::showIncomeSetup(bool firstRun) {
 
     QLabel *intro = makeLabel(
         QStringLiteral("Enter what you earn each month and the bills that cost the same every "
-                       "month. Home then shows what's left for everything else.\n\n"
+                       "month. Home then shows what’s left for everything else.\n\n"
                        "Only get an allowance now and then? Skip this and track spending with "
                        "budgets. You can add it later from Home."),
         13, false, true);
@@ -1500,11 +1517,29 @@ void BudgetView::showIncomeSetup(bool firstRun) {
 
     const IncomeForm saved = controller_.incomeForm();
     const int height = controlHeight();
-    const auto makeAmountField = [height](const QString &text, const QString &placeholder) {
+    // The field the last error is about, so the next edit can clear its error look.
+    auto invalidField = std::make_shared<QPointer<QLineEdit>>();
+    const auto markInvalid = [invalidField](QLineEdit *field, const QString &message) {
+        if (QLineEdit *old = invalidField->data()) {
+            old->setProperty("invalid", false);
+            old->setAccessibleDescription(QString());
+            old->style()->polish(old);
+        }
+        *invalidField = field;
+        if (!field) return;
+        field->setProperty("invalid", true);
+        field->setAccessibleDescription(message);
+        field->style()->polish(field);
+    };
+    const auto makeAmountField = [height, dialog, invalidField, markInvalid](
+                                     const QString &text, const QString &placeholder) {
         auto *field = new QLineEdit(text);
         field->setProperty("amountField", true);
         field->setPlaceholderText(placeholder);
         field->setFixedHeight(height);
+        QObject::connect(field, &QLineEdit::textEdited, dialog, [field, invalidField, markInvalid] {
+            if (invalidField->data() == field) markInvalid(nullptr, QString());
+        });
         return field;
     };
 
@@ -1527,15 +1562,27 @@ void BudgetView::showIncomeSetup(bool firstRun) {
         QLineEdit *amount;
     };
     auto bills = std::make_shared<QVector<BillFields>>();
+    // Names the amount column, so the placeholder is not its only label (review B11).
+    auto *captions = new QHBoxLayout;
+    captions->setSpacing(8);
+    captions->addStretch(1);
+    QLabel *perMonth = makeLabel(QStringLiteral("Per month"), 13, false, true);
+    perMonth->setFixedWidth(110);
+    captions->addWidget(perMonth);
+    captions->addSpacing(height);
+    layout->addLayout(captions);
     auto *billRows = new QVBoxLayout;
     billRows->setSpacing(8);
     layout->addLayout(billRows);
-    const auto addBill = [dialog, bills, billRows, makeAmountField, height](const BillEntry &entry) {
+    // Where focus goes when the last bill row is removed; set once "+ Add a bill" exists.
+    auto afterLastRemoved = std::make_shared<QPointer<QWidget>>();
+    const auto addBill = [dialog, bills, billRows, makeAmountField, height,
+                          afterLastRemoved](const BillEntry &entry) {
         auto *row = new QWidget;
         auto *fields = new QHBoxLayout(row);
         fields->setContentsMargins(0, 0, 0, 0);
         fields->setSpacing(8);
-        QLineEdit *name = makeAmountField(entry.name, QStringLiteral("Bill name"));
+        QLineEdit *name = makeAmountField(entry.name, QStringLiteral("Bill name, e.g. Rent"));
         name->setAccessibleName(QStringLiteral("Bill name"));
         QLineEdit *amount = makeAmountField(entry.amount, QStringLiteral("0.00"));
         amount->setAccessibleName(QStringLiteral("%1 amount per month")
@@ -1544,18 +1591,30 @@ void BudgetView::showIncomeSetup(bool firstRun) {
         auto *remove = new QPushButton(QStringLiteral("\u00d7"));
         remove->setObjectName(QStringLiteral("removeBill"));
         remove->setFixedSize(height, height);
-        remove->setAccessibleName(QStringLiteral("Remove bill"));
-        remove->setToolTip(QStringLiteral("Remove bill"));
+        // Each × names its own bill for VoiceOver (review B12).
+        const auto nameRemove = [remove](const QString &bill) {
+            const QString label = bill.trimmed().isEmpty() ? QStringLiteral("Remove bill")
+                                                           : QStringLiteral("Remove %1").arg(bill.trimmed());
+            remove->setAccessibleName(label);
+            remove->setToolTip(label);
+        };
+        nameRemove(entry.name);
+        QObject::connect(name, &QLineEdit::textChanged, remove, nameRemove);
         fields->addWidget(name, 1);
         fields->addWidget(amount);
         fields->addWidget(remove);
         billRows->addWidget(row);
         bills->append({row, name, amount});
         // The sheet grows for the new row on its own.
-        QObject::connect(remove, &QPushButton::clicked, dialog, [bills, row] {
+        QObject::connect(remove, &QPushButton::clicked, dialog, [bills, row, afterLastRemoved] {
             for (qsizetype i = 0; i < bills->size(); ++i) {
                 if (bills->at(i).row != row) continue;
                 bills->removeAt(i);
+                // Keep focus in the form: the next row, else the one before, else "+ Add a bill".
+                QWidget *next = i < bills->size() ? bills->at(i).name
+                              : i > 0             ? bills->at(i - 1).name
+                                                  : afterLastRemoved->data();
+                if (next) next->setFocus();
                 break;
             }
             row->deleteLater();
@@ -1577,6 +1636,7 @@ void BudgetView::showIncomeSetup(bool firstRun) {
     connect(addAnother, &QPushButton::clicked, dialog,
             [addBill] { addBill({})->parentWidget()->findChild<QLineEdit *>()->setFocus(); });
     layout->addWidget(addAnother, 0, Qt::AlignLeft);
+    *afterLastRemoved = addAnother;
 
     QLabel *error = makeLabel(QString(), 13);
     error->setProperty("error", true);
@@ -1590,31 +1650,41 @@ void BudgetView::showIncomeSetup(bool firstRun) {
     QPushButton *save = sheet.addButton(QStringLiteral("Save"), GlassSheet::Primary, false);
     sheet.setDefaultButton(save);
 
+    sheet.setEscapeButton(skip);
     connect(skip, &QPushButton::clicked, dialog, [&sheet] { sheet.reject(); });
-    connect(save, &QPushButton::clicked, dialog, [this, &sheet, income, bills, error] {
+    connect(save, &QPushButton::clicked, dialog,
+            [this, &sheet, layout, billRows, income, bills, error, markInvalid] {
         QVector<BillEntry> entries;
         for (const BillFields &bill : *bills)
             entries.append({bill.name->text(), bill.amount->text()});
-        if (controller_.saveIncomePlan(income->text(), entries)) {
+        IncomeFieldError where;
+        if (controller_.saveIncomePlan(income->text(), entries, &where)) {
             sheet.accept();
             return;
         }
-        // Brief B9: take the student to the field to fix, and read the error out.
-        QWidget *target = income;
-        if (!error->text().contains(QStringLiteral("income"), Qt::CaseInsensitive)) {
-            for (const BillFields &bill : *bills) {
-                if (bill.amount->text().trimmed().isEmpty()) continue;
-                target = bill.name->text().trimmed().isEmpty() ? bill.name : bill.amount;
-                break;
-            }
+        // Brief B9, review A5 and B3: put the error right under the field it is about, mark
+        // that field, move focus there, and read the error out.
+        QLineEdit *target = income;
+        if (where.bill >= 0 && where.bill < bills->size()) {
+            const BillFields &bill = bills->at(where.bill);
+            target = where.field == IncomeFieldError::BillName ? bill.name : bill.amount;
         }
+        error->parentWidget()->layout()->removeWidget(error);
+        if (target == income) {
+            layout->insertWidget(layout->indexOf(income) + 1, error);
+        } else {
+            billRows->insertWidget(billRows->indexOf(target->parentWidget()) + 1, error);
+        }
+        markInvalid(target, error->text());
         target->setFocus();
         QAccessibleAnnouncementEvent announcement(error, error->text());
-        announcement.setPoliteness(QAccessible::AnnouncementPoliteness::Assertive);
+        announcement.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
         QAccessible::updateAccessibility(&announcement);
     });
 
     sheet.setInitialFocus(income);
+    // Buttons built here start at the desktop height; give them this view's (brief A1, B2).
+    applyControlHeight(sheet.panel());
     incomeSetupError_ = error;
     sheet.exec();
     incomeSetupError_ = nullptr;

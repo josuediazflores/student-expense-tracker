@@ -1,0 +1,25 @@
+Text contrast on the composited sheet after the apply (tint 0.18 light, saturation 1.6 light / 1.1 dark).
+
+light desktop budget-conflict      bg (242, 242, 244): body #1d1d1f 14.87, muted #5b6169 5.52, error #b3261e 5.77
+light desktop delete-confirm       bg (244, 244, 246): body #1d1d1f 15.29, muted #5b6169 5.68, error #b3261e 5.94
+light desktop income-setup         bg (244, 244, 246): body #1d1d1f 13.83, muted #5b6169 5.14, error #b3261e 5.37
+light desktop income-setup-error   bg (243, 244, 246): body #1d1d1f 13.82, muted #5b6169 5.13, error #b3261e 5.37
+light desktop income-setup-long    bg (244, 244, 246): body #1d1d1f 13.82, muted #5b6169 5.13, error #b3261e 5.37
+light mobile  budget-conflict      bg (244, 244, 245): body #1d1d1f 15.31, muted #5b6169 5.69, error #b3261e 5.95
+light mobile  delete-confirm       bg (244, 244, 245): body #1d1d1f 15.31, muted #5b6169 5.69, error #b3261e 5.95
+light mobile  income-setup         bg (244, 244, 245): body #1d1d1f 15.17, muted #5b6169 5.64, error #b3261e 5.89
+light mobile  income-setup-error   bg (244, 244, 245): body #1d1d1f 15.17, muted #5b6169 5.64, error #b3261e 5.89
+light mobile  income-setup-long    bg (244, 244, 245): body #1d1d1f 15.26, muted #5b6169 5.67, error #b3261e 5.93
+dark  desktop budget-conflict      bg (41, 41, 43): body #ffffff 14.52, muted #afb3ba 6.90, error #ff8a80 6.36
+dark  desktop delete-confirm       bg (39, 40, 42): body #ffffff 14.71, muted #afb3ba 6.99, error #ff8a80 6.45
+dark  desktop income-setup         bg (40, 40, 42): body #ffffff 13.99, muted #afb3ba 6.65, error #ff8a80 6.13
+dark  desktop income-setup-error   bg (40, 40, 42): body #ffffff 13.99, muted #afb3ba 6.65, error #ff8a80 6.13
+dark  desktop income-setup-long    bg (40, 40, 43): body #ffffff 13.99, muted #afb3ba 6.65, error #ff8a80 6.13
+dark  mobile  budget-conflict      bg (39, 39, 41): body #ffffff 14.71, muted #afb3ba 6.99, error #ff8a80 6.45
+dark  mobile  delete-confirm       bg (40, 40, 42): body #ffffff 14.71, muted #afb3ba 6.99, error #ff8a80 6.45
+dark  mobile  income-setup         bg (39, 40, 42): body #ffffff 14.72, muted #afb3ba 7.00, error #ff8a80 6.45
+dark  mobile  income-setup-error   bg (39, 40, 42): body #ffffff 14.72, muted #afb3ba 7.00, error #ff8a80 6.45
+dark  mobile  income-setup-long    bg (39, 40, 42): body #ffffff 14.72, muted #afb3ba 7.00, error #ff8a80 6.45
+
+WORST 5.13 (minimum required 4.5)
+Primary focus ring: white vs fill #0a60ff = 5.08:1 (old black ring 4.13:1)

@@ -355,7 +355,8 @@ IncomeForm BudgetController::incomeForm() const {
 }
 
 bool BudgetController::saveIncomePlan(const QString &incomeText,
-                                      const QVector<BillEntry> &bills) {
+                                      const QVector<BillEntry> &bills, IncomeFieldError *where) {
+    IncomeFieldError found;
     QString error;
     IncomePlan plan;
     bool parsed = true;
@@ -364,6 +365,7 @@ bool BudgetController::saveIncomePlan(const QString &incomeText,
             BudgetModel::parseWholeCents(incomeText, QStringLiteral("Monthly income"), &error);
         parsed = income.has_value();
         if (income) plan.monthlyIncomeCents = *income;
+        else found.field = IncomeFieldError::Income;
     }
     for (qsizetype i = 0; parsed && i < bills.size(); ++i) {
         const BillEntry &entry = bills.at(i);
@@ -372,13 +374,16 @@ bool BudgetController::saveIncomePlan(const QString &incomeText,
         if (name.isEmpty()) {
             error = QStringLiteral("Give each bill that has an amount a name.");
             parsed = false;
+            found = {IncomeFieldError::BillName, int(i)};
             break;
         }
         const auto cents = BudgetModel::parseWholeCents(entry.amount, name, &error);
         parsed = cents.has_value();
         if (cents) plan.bills.append({name, *cents});
+        else found = {IncomeFieldError::BillAmount, int(i)};
     }
     const bool saved = parsed && model_.setIncomePlan(plan, &error);
+    if (where) *where = found;
     return commitAndShow(saved, error, QStringLiteral("Income and bills saved."));
 }
 

@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QLabel>
 #include <QPushButton>
 #include <QSettings>
 #include <QStyleHints>
@@ -75,7 +76,7 @@ int main(int argc, char **argv) {
         }
     };
     const auto key = [&](Qt::Key k) {
-        QWidget *target = QApplication::focusWidget() ? QApplication::focusWidget() : &view;
+        QWidget *target = view.focusWidget() ? view.focusWidget() : &view;
         QTest::keyClick(target, k);
     };
     const auto insideSheet = [&](QWidget *w) {
@@ -103,18 +104,43 @@ int main(int argc, char **argv) {
     int wait = 500;
     steps << [&] {
         check(sheetOpen(), "first-run income setup opens as a sheet");
-        check(insideSheet(QApplication::focusWidget()), "income setup puts focus in the sheet");
+        check(insideSheet(view.focusWidget()), "income setup puts focus in the sheet");
         shot("income-setup");
         // Save with an invalid amount: the sheet stays open and focus goes to the bad field.
-        auto *income = qobject_cast<QLineEdit *>(QApplication::focusWidget());
+        auto *income = qobject_cast<QLineEdit *>(view.focusWidget());
         if (income) income->setText(QStringLiteral("abc"));
         sheetButton(QStringLiteral("Save"))->click();
     };
     steps << [&] {
         check(sheetOpen(), "invalid income keeps the sheet open");
-        auto *field = qobject_cast<QLineEdit *>(QApplication::focusWidget());
+        auto *field = qobject_cast<QLineEdit *>(view.focusWidget());
         check(field && field->text() == "abc", "invalid income focuses the income field");
+        check(field && field->property("invalid").toBool(), "the invalid field is marked");
+        QLabel *error = nullptr;
+        for (QLabel *l : view.findChild<QWidget *>(QStringLiteral("glassSheet"))->findChildren<QLabel *>())
+            if (l->property("error").toBool() && l->isVisible()) error = l;
+        const int gap = error && field ? error->mapTo(&view, QPoint(0, 0)).y() - field->mapTo(&view, QPoint(0, field->height())).y() : -1;
+        check(error && gap >= 0 && gap <= 16, QStringLiteral("the error sits right under its field (gap %1px)").arg(gap));
+        QPushButton *addBill = sheetOpen() ? sheetButton(QStringLiteral("+ Add a bill")) : nullptr;
+        const int want = mobile ? 44 : 32;
+        check(addBill && addBill->height() == want,
+              QStringLiteral("+ Add a bill is %1px tall (want %2)").arg(addBill ? addBill->height() : -1).arg(want));
+        auto *scrollArea = view.findChild<QScrollArea *>(QStringLiteral("glassSheetScroll"));
+        check(scrollArea && scrollArea->verticalScrollBar()->maximum() == 0,
+              "a short form does not scroll when the window has room");
         shot("income-setup-error");
+        for (int i = 0; addBill && i < 12; ++i) addBill->click();
+    };
+    steps << [&] {
+        QWidget *panel = view.findChild<QWidget *>(QStringLiteral("glassSheet"));
+        auto *scroll = view.findChild<QScrollArea *>(QStringLiteral("glassSheetScroll"));
+        check(panel && panel->mapTo(&view, QPoint(0, 0)).y() >= 0 && panel->mapTo(&view, QPoint(0, panel->height())).y() <= view.height(),
+              "a long bill list keeps the sheet inside the window");
+        check(scroll && scroll->verticalScrollBar()->maximum() > 0, "the long bill list scrolls");
+        QPushButton *save = sheetButton(QStringLiteral("Save"));
+        check(save && save->isVisible() && save->mapTo(&view, QPoint(0, save->height())).y() <= view.height(),
+              "Save stays visible below the scrolling list");
+        shot("income-setup-long");
         key(Qt::Key_Escape);
     };
     steps << [&] {
@@ -173,9 +199,9 @@ int main(int argc, char **argv) {
     steps << [&] {
         check(sheetOpen(), "delete opens the confirmation sheet");
         QPushButton *cancel = sheetButton(QStringLiteral("Cancel"));
-        check(QApplication::focusWidget() == cancel, "delete sheet focuses Cancel (the default)");
+        check(view.focusWidget() == cancel, "delete sheet focuses Cancel (the default)");
         bool trapped = true;
-        for (int i = 0; i < 6; ++i) { key(Qt::Key_Tab); trapped = trapped && insideSheet(QApplication::focusWidget()); }
+        for (int i = 0; i < 6; ++i) { key(Qt::Key_Tab); trapped = trapped && insideSheet(view.focusWidget()); }
         check(trapped, "Tab stays inside the sheet");
         shot("delete-confirm");
         cancel->setFocus();

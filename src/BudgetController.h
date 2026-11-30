@@ -48,7 +48,9 @@ public:
     IncomeForm incomeForm() const;
     // Empty income text means no regular income. A bill line with no amount is left out, so
     // a suggested name the student did not use costs nothing; an amount needs a name.
-    bool saveIncomePlan(const QString &incomeText, const QVector<BillEntry> &bills);
+    // where, when given, says which field to fix after a failed save.
+    bool saveIncomePlan(const QString &incomeText, const QVector<BillEntry> &bills,
+                        IncomeFieldError *where = nullptr);
     // Records that the setup was answered without income or bills, so it is not asked again.
     bool skipIncomeSetup();
     // shownRow counts rows as the screen shows them. A valid row asks the display to confirm

@@ -1,0 +1,767 @@
+diff --git a/src/BudgetController.cpp b/src/BudgetController.cpp
+index 4cc60d1..61b6c24 100644
+--- a/src/BudgetController.cpp
++++ b/src/BudgetController.cpp
+@@ -355,7 +355,8 @@ IncomeForm BudgetController::incomeForm() const {
+ }
+ 
+ bool BudgetController::saveIncomePlan(const QString &incomeText,
+-                                      const QVector<BillEntry> &bills) {
++                                      const QVector<BillEntry> &bills, IncomeFieldError *where) {
++    IncomeFieldError found;
+     QString error;
+     IncomePlan plan;
+     bool parsed = true;
+@@ -364,6 +365,7 @@ bool BudgetController::saveIncomePlan(const QString &incomeText,
+             BudgetModel::parseWholeCents(incomeText, QStringLiteral("Monthly income"), &error);
+         parsed = income.has_value();
+         if (income) plan.monthlyIncomeCents = *income;
++        else found.field = IncomeFieldError::Income;
+     }
+     for (qsizetype i = 0; parsed && i < bills.size(); ++i) {
+         const BillEntry &entry = bills.at(i);
+@@ -372,13 +374,16 @@ bool BudgetController::saveIncomePlan(const QString &incomeText,
+         if (name.isEmpty()) {
+             error = QStringLiteral("Give each bill that has an amount a name.");
+             parsed = false;
++            found = {IncomeFieldError::BillName, int(i)};
+             break;
+         }
+         const auto cents = BudgetModel::parseWholeCents(entry.amount, name, &error);
+         parsed = cents.has_value();
+         if (cents) plan.bills.append({name, *cents});
++        else found = {IncomeFieldError::BillAmount, int(i)};
+     }
+     const bool saved = parsed && model_.setIncomePlan(plan, &error);
++    if (where) *where = found;
+     return commitAndShow(saved, error, QStringLiteral("Income and bills saved."));
+ }
+ 
+diff --git a/src/BudgetController.h b/src/BudgetController.h
+index 1c5f4dc..834d401 100644
+--- a/src/BudgetController.h
++++ b/src/BudgetController.h
+@@ -48,7 +48,9 @@ public:
+     IncomeForm incomeForm() const;
+     // Empty income text means no regular income. A bill line with no amount is left out, so
+     // a suggested name the student did not use costs nothing; an amount needs a name.
+-    bool saveIncomePlan(const QString &incomeText, const QVector<BillEntry> &bills);
++    // where, when given, says which field to fix after a failed save.
++    bool saveIncomePlan(const QString &incomeText, const QVector<BillEntry> &bills,
++                        IncomeFieldError *where = nullptr);
+     // Records that the setup was answered without income or bills, so it is not asked again.
+     bool skipIncomeSetup();
+     // shownRow counts rows as the screen shows them. A valid row asks the display to confirm
+diff --git a/src/BudgetDisplay.h b/src/BudgetDisplay.h
+index 38ad4e2..eb8b844 100644
+--- a/src/BudgetDisplay.h
++++ b/src/BudgetDisplay.h
+@@ -30,6 +30,14 @@ struct BillEntry {
+     QString amount;
+ };
+ 
++// Which income-setup field a failed save is about, so the view can put the student there.
++// bill counts the entered rows from 0.
++struct IncomeFieldError {
++    enum Field { None, Income, BillName, BillAmount };
++    Field field = None;
++    int bill = -1;
++};
++
+ // The saved income and bills, ready to fill the form again.
+ struct IncomeForm {
+     QString monthlyIncome;  // plain dollars such as "1200.00"; empty when none was given
+diff --git a/src/BudgetView.cpp b/src/BudgetView.cpp
+index 8ca6086..57e8adb 100644
+--- a/src/BudgetView.cpp
++++ b/src/BudgetView.cpp
+@@ -24,6 +24,7 @@
+ #include <QPixmap>
+ #include <QProgressBar>
+ #include <QPushButton>
++#include <QRegularExpression>
+ #include <QResizeEvent>
+ #include <QScreen>
+ #include <QScrollArea>
+@@ -171,6 +172,14 @@ QString textOnAccent(const QColor &accent) {
+     return luminance > 0.179 ? QStringLiteral("#000000") : QStringLiteral("#ffffff");
+ }
+ 
++// Joins the parts of each "Nov 29, 2026" date with non-breaking spaces, so a wrapped
++// sentence never splits a date across lines (design review A6). Display only: the
++// controller's message text is unchanged.
++QString keepDatesTogether(QString text) {
++    static const QRegularExpression date(QStringLiteral("\\b([A-Z][a-z]{2}) (\\d{1,2}), (\\d{4})\\b"));
++    return text.replace(date, QStringLiteral("\\1\u00a0\\2,\u00a0\\3"));
++}
++
+ // Marks a button or field so setMobileView can give it the touch-target height.
+ template <typename Widget>
+ Widget *asControl(Widget *widget) {
+@@ -196,6 +205,8 @@ QProgressBar *makeSpendingProgress(const QString &accessibleName, int height) {
+     progress->setAccessibleName(accessibleName);
+     progress->setTextVisible(false);
+     progress->setFixedHeight(height);
++    // The radius must stay at half the height, or Qt draws square ends.
++    progress->setProperty("slim", height < 6);
+     progress->setValue(0);
+     return progress;
+ }
+@@ -533,8 +544,8 @@ int BudgetView::controlHeight() const {
+     return mobileView_ ? kMobileControlHeight : kDesktopControlHeight;
+ }
+ 
+-void BudgetView::applyControlHeight() {
+-    for (QWidget *widget : findChildren<QWidget *>()) {
++void BudgetView::applyControlHeight(QWidget *root) {
++    for (QWidget *widget : (root ? root : this)->findChildren<QWidget *>()) {
+         if (widget->property("control").toBool()) widget->setFixedHeight(controlHeight());
+     }
+ }
+@@ -1116,8 +1127,9 @@ void BudgetView::applyAppearance() {
+         QLabel[warning="true"] { color: %13; }
+         QLabel, QLineEdit, QComboBox, QDateEdit, QTableWidget { color: %16; }
+         QWidget#content { background: %10; }
+-        QWidget#sideNav { background: %12; border-right: 1px solid %3; }
+-        QWidget#bottomNav { background: %12; border-top: 1px solid %3; }
++        QScrollArea#glassSheetScroll, QWidget#glassSheetContent { background: transparent; border: none; }
++        QWidget#sideNav { background: %17; border-right: 1px solid %3; }
++        QWidget#bottomNav { background: %17; border-top: 1px solid %3; }
+         QScrollArea#homeScroll, QWidget#homePage,
+         QScrollArea#recurringScroll, QWidget#recurringPage,
+         QScrollArea#expenseScroll, QWidget#expensePage { background: %10; border: none; }
+@@ -1128,6 +1140,8 @@ void BudgetView::applyAppearance() {
+         QProgressBar#homeSpendingProgress::chunk { background: %4; border-radius: 3px; }
+         QProgressBar#homeSpendingProgress[negative="true"]::chunk { background: %2; }
+         QProgressBar#homeSpendingProgress[warning="true"]::chunk { background: %13; }
++        QProgressBar#homeSpendingProgress[slim="true"],
++        QProgressBar#homeSpendingProgress[slim="true"]::chunk { border-radius: 2px; }
+         QGroupBox { background: %12; border: none; border-radius: 14px; margin-top: 8px; padding-top: 8px; }
+         QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 4px; }
+         QLineEdit[amountField="true"], QComboBox, QDateEdit {
+@@ -1145,6 +1159,7 @@ void BudgetView::applyAppearance() {
+         QLineEdit[amountField="true"]:focus, QComboBox:focus, QDateEdit:focus {
+             border: 2px solid %4; padding: 0 9px;
+         }
++        QLineEdit[amountField="true"][invalid="true"] { border: 2px solid %2; padding: 0 9px; }
+         QComboBox:focus, QDateEdit:focus { padding-right: 26px; }
+         QLineEdit#quickExpenseAmount {
+             background: %11; border: 2px solid %11;
+@@ -1163,7 +1178,7 @@ void BudgetView::applyAppearance() {
+         }
+         QPushButton[primary="true"]:hover { background: %6; }
+         QPushButton[primary="true"]:pressed { background: %7; }
+-        QPushButton[primary="true"]:focus { border: 2px solid palette(text); }
++        QPushButton[primary="true"]:focus { border: 2px solid #ffffff; }
+         QPushButton[destructive="true"] { color: %2; font-weight: 600; }
+         QPushButton:disabled { color: %8; background: palette(window); border-color: %3; }
+         QPushButton#removeBill { padding: 0; }
+@@ -1189,7 +1204,7 @@ void BudgetView::applyAppearance() {
+         QPushButton[navButton="true"]:focus { border-color: %4; padding: 0 12px; }
+         QToolButton[navButton="true"] {
+             background: transparent; color: %1; font-size: 13pt;
+-            border: 2px solid transparent; border-radius: 16px; padding: 4px 0 6px; margin: 3px 3px;
++            border: 2px solid transparent; border-radius: 28px; padding: 4px 0 6px; margin: 3px 3px;
+         }
+         QToolButton[navButton="true"]:pressed { background: %15; }
+         QToolButton[navButton="true"]:checked { background: %11; color: %9; font-weight: 600; }
+@@ -1222,7 +1237,9 @@ void BudgetView::applyAppearance() {
+              dark ? QStringLiteral("#2a2a2c") : QStringLiteral("#ffffff"),
+              warningColor().name())
+         .arg(QString::number(capsule), selected.darker(108).name(),
+-             dark ? colors.color(QPalette::Text).name() : QStringLiteral("#1d1d1f")));
++             dark ? colors.color(QPalette::Text).name() : QStringLiteral("#1d1d1f"),
++             // The nav has its own surface: Apple's #272729 in dark mode (brief B5).
++             dark ? QStringLiteral("#272729") : QStringLiteral("#ffffff")));
+     applyNavigationIcons();
+ }
+ 
+@@ -1325,7 +1342,7 @@ void BudgetView::showHome(const BudgetScreen &screen) {
+         parts << QStringLiteral("Fixed bills %1").arg(screen.monthlyBills);
+     incomePlanSummary_->setText(hasPlan
+         ? parts.join(QStringLiteral(" \u00b7 ")) + QStringLiteral(" per month")
+-        : QStringLiteral("Add your income and fixed bills, such as rent, to see what's left "
++        : QStringLiteral("Add your income and fixed bills, such as rent, to see what’s left "
+                          "to spend each month. On an irregular allowance? You can leave this "
+                          "out and use budgets."));
+     leftAfterBills_->setVisible(!screen.leftAfterBills.isEmpty());
+@@ -1437,7 +1454,7 @@ void BudgetView::askBudgetConflict(const QString &message) {
+ 
+ void BudgetView::showBudgetConflict(const QString &message) {
+     GlassSheet sheet(this, QStringLiteral("Budget already exists"), mobileView_);
+-    sheet.setText(message);
++    sheet.setText(keepDatesTogether(message));
+     QPushButton *cancel = sheet.addButton(QStringLiteral("Cancel"));
+     QPushButton *another = sheet.addButton(QStringLiteral("Choose another category"));
+     QPushButton *update = sheet.addButton(QStringLiteral("Update existing budget"), GlassSheet::Primary);
+@@ -1465,7 +1482,7 @@ void BudgetView::askDeleteConfirmation(const QString &message) {
+ 
+ void BudgetView::showDeleteConfirmation(const QString &message) {
+     GlassSheet sheet(this, QStringLiteral("Confirm delete"), mobileView_);
+-    sheet.setText(message);
++    sheet.setText(keepDatesTogether(message));
+     QPushButton *del = sheet.addButton(QStringLiteral("Delete"), GlassSheet::Destructive);
+     QPushButton *cancel = sheet.addButton(QStringLiteral("Cancel"));
+     // Cancel is the default so a stray Enter cannot delete; there is no undo.
+@@ -1491,7 +1508,7 @@ void BudgetView::showIncomeSetup(bool firstRun) {
+ 
+     QLabel *intro = makeLabel(
+         QStringLiteral("Enter what you earn each month and the bills that cost the same every "
+-                       "month. Home then shows what's left for everything else.\n\n"
++                       "month. Home then shows what’s left for everything else.\n\n"
+                        "Only get an allowance now and then? Skip this and track spending with "
+                        "budgets. You can add it later from Home."),
+         13, false, true);
+@@ -1500,11 +1517,29 @@ void BudgetView::showIncomeSetup(bool firstRun) {
+ 
+     const IncomeForm saved = controller_.incomeForm();
+     const int height = controlHeight();
+-    const auto makeAmountField = [height](const QString &text, const QString &placeholder) {
++    // The field the last error is about, so the next edit can clear its error look.
++    auto invalidField = std::make_shared<QPointer<QLineEdit>>();
++    const auto markInvalid = [invalidField](QLineEdit *field, const QString &message) {
++        if (QLineEdit *old = invalidField->data()) {
++            old->setProperty("invalid", false);
++            old->setAccessibleDescription(QString());
++            old->style()->polish(old);
++        }
++        *invalidField = field;
++        if (!field) return;
++        field->setProperty("invalid", true);
++        field->setAccessibleDescription(message);
++        field->style()->polish(field);
++    };
++    const auto makeAmountField = [height, dialog, invalidField, markInvalid](
++                                     const QString &text, const QString &placeholder) {
+         auto *field = new QLineEdit(text);
+         field->setProperty("amountField", true);
+         field->setPlaceholderText(placeholder);
+         field->setFixedHeight(height);
++        QObject::connect(field, &QLineEdit::textEdited, dialog, [field, invalidField, markInvalid] {
++            if (invalidField->data() == field) markInvalid(nullptr, QString());
++        });
+         return field;
+     };
+ 
+@@ -1527,15 +1562,27 @@ void BudgetView::showIncomeSetup(bool firstRun) {
+         QLineEdit *amount;
+     };
+     auto bills = std::make_shared<QVector<BillFields>>();
++    // Names the amount column, so the placeholder is not its only label (review B11).
++    auto *captions = new QHBoxLayout;
++    captions->setSpacing(8);
++    captions->addStretch(1);
++    QLabel *perMonth = makeLabel(QStringLiteral("Per month"), 13, false, true);
++    perMonth->setFixedWidth(110);
++    captions->addWidget(perMonth);
++    captions->addSpacing(height);
++    layout->addLayout(captions);
+     auto *billRows = new QVBoxLayout;
+     billRows->setSpacing(8);
+     layout->addLayout(billRows);
+-    const auto addBill = [dialog, bills, billRows, makeAmountField, height](const BillEntry &entry) {
++    // Where focus goes when the last bill row is removed; set once "+ Add a bill" exists.
++    auto afterLastRemoved = std::make_shared<QPointer<QWidget>>();
++    const auto addBill = [dialog, bills, billRows, makeAmountField, height,
++                          afterLastRemoved](const BillEntry &entry) {
+         auto *row = new QWidget;
+         auto *fields = new QHBoxLayout(row);
+         fields->setContentsMargins(0, 0, 0, 0);
+         fields->setSpacing(8);
+-        QLineEdit *name = makeAmountField(entry.name, QStringLiteral("Bill name"));
++        QLineEdit *name = makeAmountField(entry.name, QStringLiteral("Bill name, e.g. Rent"));
+         name->setAccessibleName(QStringLiteral("Bill name"));
+         QLineEdit *amount = makeAmountField(entry.amount, QStringLiteral("0.00"));
+         amount->setAccessibleName(QStringLiteral("%1 amount per month")
+@@ -1544,18 +1591,30 @@ void BudgetView::showIncomeSetup(bool firstRun) {
+         auto *remove = new QPushButton(QStringLiteral("\u00d7"));
+         remove->setObjectName(QStringLiteral("removeBill"));
+         remove->setFixedSize(height, height);
+-        remove->setAccessibleName(QStringLiteral("Remove bill"));
+-        remove->setToolTip(QStringLiteral("Remove bill"));
++        // Each × names its own bill for VoiceOver (review B12).
++        const auto nameRemove = [remove](const QString &bill) {
++            const QString label = bill.trimmed().isEmpty() ? QStringLiteral("Remove bill")
++                                                           : QStringLiteral("Remove %1").arg(bill.trimmed());
++            remove->setAccessibleName(label);
++            remove->setToolTip(label);
++        };
++        nameRemove(entry.name);
++        QObject::connect(name, &QLineEdit::textChanged, remove, nameRemove);
+         fields->addWidget(name, 1);
+         fields->addWidget(amount);
+         fields->addWidget(remove);
+         billRows->addWidget(row);
+         bills->append({row, name, amount});
+         // The sheet grows for the new row on its own.
+-        QObject::connect(remove, &QPushButton::clicked, dialog, [bills, row] {
++        QObject::connect(remove, &QPushButton::clicked, dialog, [bills, row, afterLastRemoved] {
+             for (qsizetype i = 0; i < bills->size(); ++i) {
+                 if (bills->at(i).row != row) continue;
+                 bills->removeAt(i);
++                // Keep focus in the form: the next row, else the one before, else "+ Add a bill".
++                QWidget *next = i < bills->size() ? bills->at(i).name
++                              : i > 0             ? bills->at(i - 1).name
++                                                  : afterLastRemoved->data();
++                if (next) next->setFocus();
+                 break;
+             }
+             row->deleteLater();
+@@ -1577,6 +1636,7 @@ void BudgetView::showIncomeSetup(bool firstRun) {
+     connect(addAnother, &QPushButton::clicked, dialog,
+             [addBill] { addBill({})->parentWidget()->findChild<QLineEdit *>()->setFocus(); });
+     layout->addWidget(addAnother, 0, Qt::AlignLeft);
++    *afterLastRemoved = addAnother;
+ 
+     QLabel *error = makeLabel(QString(), 13);
+     error->setProperty("error", true);
+@@ -1590,31 +1650,41 @@ void BudgetView::showIncomeSetup(bool firstRun) {
+     QPushButton *save = sheet.addButton(QStringLiteral("Save"), GlassSheet::Primary, false);
+     sheet.setDefaultButton(save);
+ 
++    sheet.setEscapeButton(skip);
+     connect(skip, &QPushButton::clicked, dialog, [&sheet] { sheet.reject(); });
+-    connect(save, &QPushButton::clicked, dialog, [this, &sheet, income, bills, error] {
++    connect(save, &QPushButton::clicked, dialog,
++            [this, &sheet, layout, billRows, income, bills, error, markInvalid] {
+         QVector<BillEntry> entries;
+         for (const BillFields &bill : *bills)
+             entries.append({bill.name->text(), bill.amount->text()});
+-        if (controller_.saveIncomePlan(income->text(), entries)) {
++        IncomeFieldError where;
++        if (controller_.saveIncomePlan(income->text(), entries, &where)) {
+             sheet.accept();
+             return;
+         }
+-        // Brief B9: take the student to the field to fix, and read the error out.
+-        QWidget *target = income;
+-        if (!error->text().contains(QStringLiteral("income"), Qt::CaseInsensitive)) {
+-            for (const BillFields &bill : *bills) {
+-                if (bill.amount->text().trimmed().isEmpty()) continue;
+-                target = bill.name->text().trimmed().isEmpty() ? bill.name : bill.amount;
+-                break;
+-            }
++        // Brief B9, review A5 and B3: put the error right under the field it is about, mark
++        // that field, move focus there, and read the error out.
++        QLineEdit *target = income;
++        if (where.bill >= 0 && where.bill < bills->size()) {
++            const BillFields &bill = bills->at(where.bill);
++            target = where.field == IncomeFieldError::BillName ? bill.name : bill.amount;
++        }
++        error->parentWidget()->layout()->removeWidget(error);
++        if (target == income) {
++            layout->insertWidget(layout->indexOf(income) + 1, error);
++        } else {
++            billRows->insertWidget(billRows->indexOf(target->parentWidget()) + 1, error);
+         }
++        markInvalid(target, error->text());
+         target->setFocus();
+         QAccessibleAnnouncementEvent announcement(error, error->text());
+-        announcement.setPoliteness(QAccessible::AnnouncementPoliteness::Assertive);
++        announcement.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
+         QAccessible::updateAccessibility(&announcement);
+     });
+ 
+     sheet.setInitialFocus(income);
++    // Buttons built here start at the desktop height; give them this view's (brief A1, B2).
++    applyControlHeight(sheet.panel());
+     incomeSetupError_ = error;
+     sheet.exec();
+     incomeSetupError_ = nullptr;
+diff --git a/src/BudgetView.h b/src/BudgetView.h
+index 01fb3ab..f593037 100644
+--- a/src/BudgetView.h
++++ b/src/BudgetView.h
+@@ -76,7 +76,7 @@ private:
+     void applyAppearance();
+     int controlHeight() const;
+     // Gives every button and field the height for the current view.
+-    void applyControlHeight();
++    void applyControlHeight(QWidget *root = nullptr);
+     void saveBudget();
+     void updateSelectedBudget();
+     void saveExpense();
+diff --git a/src/GlassSheet.cpp b/src/GlassSheet.cpp
+index 7e412e4..cb42ff3 100644
+--- a/src/GlassSheet.cpp
++++ b/src/GlassSheet.cpp
+@@ -19,6 +19,7 @@
+ #include <QPainter>
+ #include <QPainterPath>
+ #include <QPushButton>
++#include <QScrollArea>
+ #include <QSignalBlocker>
+ #include <QVariantAnimation>
+ 
+@@ -27,13 +28,15 @@
+ namespace {
+ 
+ // Brief A1: tint over the blurred window, and the blur at a quarter of the window's size.
+-constexpr double kLightTint = 0.22;
++constexpr double kLightTint = 0.18;
+ constexpr double kDarkTint = 0.42;
+ constexpr double kReducedTransparencyTint = 0.5;
+ constexpr int kBlurScale = 4;
+ constexpr qreal kBlurRadius = 7;
+-// Apple uses saturate(180%); the tint already adds depth, so this is gentler.
+-constexpr double kSaturation = 1.4;
++// Apple uses saturate(180%). Light mode comes close; dark mode stays near neutral, so a
++// saturated accent behind the sheet does not compete with it (design review C1).
++constexpr double kLightSaturation = 1.6;
++constexpr double kDarkSaturation = 1.1;
+ // Brief D1, D2, D3 and B8.
+ constexpr qreal kSheetRadius = 20;
+ constexpr int kDesktopWidth = 460;
+@@ -64,8 +67,9 @@ QImage saturated(QImage image, double amount) {
+     return image;
+ }
+ 
+-// Blurs `image` once and renders the `source` part of the result at the image's size.
+-QImage blurred(const QImage &image, qreal radius, const QRectF &source, const QColor &ground) {
++// Blurs `image` once and renders its `source` part into an image of `size`.
++QImage blurred(const QImage &image, qreal radius, const QRectF &source, const QSize &size,
++               const QColor &ground) {
+     QGraphicsScene scene;
+     QGraphicsPixmapItem *item = scene.addPixmap(QPixmap::fromImage(image));
+     auto *effect = new QGraphicsBlurEffect;
+@@ -73,14 +77,34 @@ QImage blurred(const QImage &image, qreal radius, const QRectF &source, const QC
+     effect->setBlurHints(QGraphicsBlurEffect::QualityHint);
+     item->setGraphicsEffect(effect);
+ 
+-    QImage result(image.size(), QImage::Format_ARGB32_Premultiplied);
++    QImage result(size, QImage::Format_ARGB32_Premultiplied);
+     result.fill(ground);
+     QPainter painter(&result);
+     painter.setRenderHint(QPainter::SmoothPixmapTransform);
+-    scene.render(&painter, QRectF(QPointF(0, 0), QSizeF(image.size())), source);
++    scene.render(&painter, QRectF(QPointF(0, 0), QSizeF(size)), source);
+     return result;
+ }
+ 
++// `image` with its edge pixels repeated outwards by `pad`, so a blur near the border averages
++// real colours instead of the empty space past it (design review A2).
++QImage edgeExtended(const QImage &image, int pad) {
++    const int w = image.width();
++    const int h = image.height();
++    QImage out(w + 2 * pad, h + 2 * pad, QImage::Format_ARGB32_Premultiplied);
++    QPainter painter(&out);
++    painter.setCompositionMode(QPainter::CompositionMode_Source);
++    painter.drawImage(QRect(pad, pad, w, h), image);
++    painter.drawImage(QRect(0, pad, pad, h), image, QRect(0, 0, 1, h));
++    painter.drawImage(QRect(pad + w, pad, pad, h), image, QRect(w - 1, 0, 1, h));
++    painter.drawImage(QRect(pad, 0, w, pad), image, QRect(0, 0, w, 1));
++    painter.drawImage(QRect(pad, pad + h, w, pad), image, QRect(0, h - 1, w, 1));
++    painter.fillRect(QRect(0, 0, pad, pad), image.pixelColor(0, 0));
++    painter.fillRect(QRect(pad + w, 0, pad, pad), image.pixelColor(w - 1, 0));
++    painter.fillRect(QRect(0, pad + h, pad, pad), image.pixelColor(0, h - 1));
++    painter.fillRect(QRect(pad + w, pad + h, pad, pad), image.pixelColor(w - 1, h - 1));
++    return out;
++}
++
+ // One blurred snapshot of the window. It is made once per sheet and never animated (brief C2).
+ QImage frostedSnapshot(QWidget *window, bool blur) {
+     QImage shot = window->grab().toImage();
+@@ -89,10 +113,10 @@ QImage frostedSnapshot(QWidget *window, bool blur) {
+ 
+     const QSize small = (window->size() / kBlurScale).expandedTo(QSize(1, 1));
+     const QImage image = shot.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+-    // Render from inside the item so the blur never pulls transparent edges in.
+-    const qreal inset = qMin<qreal>(2 * kBlurRadius, qMin(small.width(), small.height()) / 4.0);
+-    const QRectF inside(inset, inset, small.width() - 2 * inset, small.height() - 2 * inset);
+-    return saturated(blurred(image, kBlurRadius, inside, Qt::black), kSaturation);
++    const int pad = int(std::ceil(3 * kBlurRadius));
++    const QRectF inside(pad, pad, small.width(), small.height());
++    const QImage frosted = blurred(edgeExtended(image, pad), kBlurRadius, inside, small, Qt::black);
++    return saturated(frosted, isDark(window) ? kDarkSaturation : kLightSaturation);
+ }
+ 
+ QPainterPath sheetPath(const QRectF &rect, bool bottomSheet) {
+@@ -120,7 +144,8 @@ QImage sheetShadow(const QSize &size, bool bottomSheet) {
+     painter.fillPath(sheetPath(QRectF(pad, pad, size.width(), size.height()), bottomSheet),
+                      QColor(0, 0, 0, kShadowAlpha));
+     painter.end();
+-    return blurred(shape, kShadowBlur, QRectF(QPointF(0, 0), QSizeF(shape.size())), Qt::transparent);
++    return blurred(shape, kShadowBlur, QRectF(QPointF(0, 0), QSizeF(shape.size())), shape.size(),
++                   Qt::transparent);
+ }
+ 
+ }  // namespace
+@@ -140,22 +165,25 @@ public:
+         reduceTransparency_ = reduceTransparency;
+         snapshot_ = frostedSnapshot(parentWidget(), !reduceTransparency);
+         setGeometry(parentWidget()->rect());
++        rescale();
+     }
+ 
+-    // Where the sheet sits, so its shadow can be drawn under it. Rebuilt only on a new size.
++    // Where the sheet sits, so its shadow can be drawn under it. The shadow is rebuilt only on
++    // a new size, and only the area the sheet and its shadow cover is repainted.
+     void setSheetGeometry(const QRect &geometry, bool bottomSheet) {
+-        if (geometry.size() != sheetGeometry_.size() || shadow_.isNull())
+-            shadow_ = sheetShadow(geometry.size(), bottomSheet);
++        const bool resized = geometry.size() != sheetGeometry_.size() || shadow_.isNull();
++        if (resized) shadow_ = sheetShadow(geometry.size(), bottomSheet);
++        const int pad = 2 * kShadowBlur + kShadowOffset;
++        const QRect old = sheetGeometry_.adjusted(-pad, -pad, pad, pad);
+         sheetGeometry_ = geometry;
+         bottomSheet_ = bottomSheet;
+-        update();
++        update(old.united(geometry.adjusted(-pad, -pad, pad, pad)));
+     }
+ 
+ protected:
+     void paintEvent(QPaintEvent *) override {
+         QPainter painter(this);
+-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+-        painter.drawImage(rect(), snapshot_);
++        painter.drawPixmap(0, 0, frosted_);
+         const double tint = reduceTransparency_ ? kReducedTransparencyTint
+                                                 : (isDark(this) ? kDarkTint : kLightTint);
+         painter.fillRect(rect(), QColor(0, 0, 0, int(std::lround(255 * tint))));
+@@ -179,14 +207,30 @@ protected:
+     bool eventFilter(QObject *watched, QEvent *event) override {
+         if (watched == parentWidget() && event->type() == QEvent::Resize) {
+             setGeometry(parentWidget()->rect());
++            rescale();
++            sheet_->place();
++        } else if (watched != parentWidget() && event->type() == QEvent::LayoutRequest) {
++            // The scroll area keeps its content's layout requests to itself, so the sheet
++            // watches the content directly to grow when an error or a bill row appears.
+             sheet_->place();
+         }
+         return QWidget::eventFilter(watched, event);
+     }
+ 
+ private:
++    // Scales the small blurred snapshot to the window once, so frames only copy pixels.
++    void rescale() {
++        if (snapshot_.isNull()) return;
++        const qreal ratio = devicePixelRatioF();
++        frosted_ = QPixmap::fromImage(snapshot_.scaled(size() * ratio, Qt::IgnoreAspectRatio,
++                                                       Qt::SmoothTransformation));
++        frosted_.setDevicePixelRatio(ratio);
++        update();
++    }
++
+     GlassSheet *sheet_;
+     QImage snapshot_;
++    QPixmap frosted_;
+     QImage shadow_;
+     QRect sheetGeometry_;
+     bool bottomSheet_ = false;
+@@ -278,10 +322,23 @@ GlassSheet::GlassSheet(QWidget *window, const QString &title, bool bottomSheet)
+     text_->setWordWrap(true);
+     text_->hide();
+     layout->addWidget(text_);
+-    content_ = new QVBoxLayout;
++    // Long content (many bills) scrolls inside the sheet; the buttons stay put (review B2).
++    scroll_ = new QScrollArea;
++    scroll_->setObjectName(QStringLiteral("glassSheetScroll"));
++    scroll_->setFrameShape(QFrame::NoFrame);
++    scroll_->setWidgetResizable(true);
++    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
++    scroll_->viewport()->setAutoFillBackground(false);
++    auto *contentWidget = new QWidget;
++    contentWidget->setObjectName(QStringLiteral("glassSheetContent"));
++    contentWidget->setAutoFillBackground(false);
++    content_ = new QVBoxLayout(contentWidget);
+     content_->setContentsMargins(0, 0, 0, 0);
+     content_->setSpacing(kSpacing);
+-    layout->addLayout(content_);
++    scroll_->setWidget(contentWidget);
++    contentWidget->installEventFilter(backdrop_);
++    scroll_->hide();
++    layout->addWidget(scroll_);
+     // Desktop: a row ending in the default button. Bottom sheet: full-width buttons stacked
+     // with the default on top and Cancel at the bottom, as on a phone.
+     buttons_ = new QBoxLayout(bottomSheet ? QBoxLayout::BottomToTop : QBoxLayout::LeftToRight);
+@@ -340,35 +397,54 @@ void GlassSheet::clickDefault() {
+     if (default_ && default_->isEnabled()) default_->click();
+ }
+ 
++int GlassSheet::sheetHeight(int width) const {
++    QLayout *layout = panel_->layout();
++    return layout->hasHeightForWidth() ? layout->heightForWidth(width) : layout->sizeHint().height();
++}
++
+ void GlassSheet::place() {
+     if (!window_) return;
+     const QRect area = backdrop_->rect();
+-    QSize size;
+-    if (bottomSheet_) {
+-        const int width = area.width();
+-        const int height = qMin(panel_->layout()->heightForWidth(width), area.height() - kWindowGap);
+-        size = QSize(width, qMax(height, panel_->layout()->minimumSize().height()));
+-    } else {
+-        const int width = qMin(qMax(kDesktopWidth, panel_->layout()->minimumSize().width()),
+-                               area.width() - 2 * kWindowGap);
+-        const int height = panel_->layout()->hasHeightForWidth()
+-                               ? panel_->layout()->heightForWidth(width)
+-                               : panel_->layout()->sizeHint().height();
+-        size = QSize(width, qMin(height, area.height() - 2 * kWindowGap));
++    const int width = bottomSheet_
++        ? area.width()
++        : qMin(qMax(kDesktopWidth, panel_->layout()->minimumSize().width()),
++               area.width() - 2 * kWindowGap);
++    const int maxHeight = area.height() - (bottomSheet_ ? kWindowGap : 2 * kWindowGap);
++
++    // The content area is as tall as its content, unless that would push the sheet past the
++    // window; then it shrinks and scrolls.
++    const bool hasContent = content_->count() > 0;
++    scroll_->setVisible(hasContent);
++    if (hasContent) {
++        const int inner = width - 2 * kMargin;
++        const int wanted = content_->hasHeightForWidth() ? content_->totalHeightForWidth(inner)
++                                                         : content_->totalSizeHint().height();
++        // Everything but the content area, measured with the content area as it is now.
++        // The layout gives the scroll area its size hint, held between its min and max.
++        const int current =
++            qBound(scroll_->minimumHeight(), scroll_->sizeHint().height(), scroll_->maximumHeight());
++        const int chrome = sheetHeight(width) - current;
++        const int target = qMax(kMargin * 3, qMin(wanted, maxHeight - chrome));
++        // Set only on a change: each set requests a layout, which calls place() again.
++        if (scroll_->minimumHeight() != target || scroll_->maximumHeight() != target)
++            scroll_->setFixedHeight(target);
+     }
+-    const int x = (area.width() - size.width()) / 2;
+-    const int restingY = bottomSheet_ ? area.height() - size.height()
+-                                      : (area.height() - size.height()) / 2;
+-    const int rise = reduceMotion_ ? 0 : int(std::lround((1.0 - progress_) * kRise));
+-    panel_->setGeometry(x, restingY + rise, size.width(), size.height());
+-    backdrop_->setSheetGeometry(panel_->geometry(), bottomSheet_);
++    const QSize size(width, qMin(sheetHeight(width), maxHeight));
++    rest_ = QPoint((area.width() - size.width()) / 2,
++                   bottomSheet_ ? area.height() - size.height()
++                                : (area.height() - size.height()) / 2);
++    panel_->resize(size);
++    setProgress(progress_);
+ }
+ 
+ void GlassSheet::setProgress(double progress) {
+     progress_ = progress;
+     if (auto *fade = qobject_cast<QGraphicsOpacityEffect *>(backdrop_->graphicsEffect()))
+         fade->setOpacity(progress);
+-    place();
++    // Reduce Motion keeps the fade but drops the rise (review B1).
++    const int rise = reduceMotion_ ? 0 : int(std::lround((1.0 - progress) * kRise));
++    panel_->move(rest_ + QPoint(0, rise));
++    backdrop_->setSheetGeometry(panel_->geometry(), bottomSheet_);
+ }
+ 
+ void GlassSheet::setBehindEnabled(bool enabled) {
+@@ -405,11 +481,11 @@ QAbstractButton *GlassSheet::exec() {
+     backdrop_->capture(reduceTransparency);
+     setBehindEnabled(false);
+ 
+-    progress_ = reduceMotion_ ? 1.0 : 0.0;
+-    if (!reduceMotion_) backdrop_->setGraphicsEffect(new QGraphicsOpacityEffect);
++    progress_ = 0.0;
++    backdrop_->setGraphicsEffect(new QGraphicsOpacityEffect);
+     backdrop_->show();
+     backdrop_->raise();
+-    setProgress(progress_);
++    place();
+     if (initialFocus_) initialFocus_->setFocus();
+     else if (default_) default_->setFocus();
+     else panel_->setFocus();
+@@ -428,12 +504,10 @@ QAbstractButton *GlassSheet::exec() {
+             backdrop_->setGraphicsEffect(nullptr);
+         }
+     });
+-    if (!reduceMotion_) {
+-        animation_->setStartValue(0.0);
+-        animation_->setEndValue(1.0);
+-        animation_->setDuration(kOpenMs);
+-        animation_->start();
+-    }
++    animation_->setStartValue(0.0);
++    animation_->setEndValue(1.0);
++    animation_->setDuration(kOpenMs);
++    animation_->start();
+ 
+     QEventLoop loop;
+     loop_ = &loop;
+@@ -451,10 +525,6 @@ void GlassSheet::finish(Result result) {
+     closing_ = true;
+     result_ = result;
+     if (!loop_) return;
+-    if (reduceMotion_) {
+-        loop_->quit();
+-        return;
+-    }
+     // Reverse from wherever the sheet is, so closing mid-open never jumps (brief A8).
+     const double from = progress_;
+     if (!backdrop_->graphicsEffect()) {
+diff --git a/src/GlassSheet.h b/src/GlassSheet.h
+index 1752d94..9752c7d 100644
+--- a/src/GlassSheet.h
++++ b/src/GlassSheet.h
+@@ -1,6 +1,7 @@
+ // Author: Huy Tran
+ #pragma once
+ 
++#include <QPoint>
+ #include <QPointer>
+ #include <QString>
+ #include <QVector>
+@@ -10,6 +11,7 @@ class QBoxLayout;
+ class QEventLoop;
+ class QLabel;
+ class QPushButton;
++class QScrollArea;
+ class QVBoxLayout;
+ class QVariantAnimation;
+ class QWidget;
+@@ -62,6 +64,7 @@ private:
+ 
+     void finish(Result result);
+     void place();
++    int sheetHeight(int width) const;
+     void setProgress(double progress);
+     void setBehindEnabled(bool enabled);
+     void clickDefault();
+@@ -71,6 +74,7 @@ private:
+     GlassSheetDetail::Backdrop *backdrop_;
+     GlassSheetDetail::Panel *panel_;
+     QLabel *text_;
++    QScrollArea *scroll_;
+     QVBoxLayout *content_;
+     QBoxLayout *buttons_;
+     QVector<QPushButton *> buttonList_;
+@@ -85,6 +89,7 @@ private:
+     QEventLoop *loop_ = nullptr;
+     QVariantAnimation *animation_ = nullptr;
+     double progress_ = 0.0;
++    QPoint rest_;  // where the sheet sits once fully open
+     bool reduceMotion_ = false;
+     bool closing_ = false;
+     bool rejecting_ = false;
+diff --git a/tests/test_income_setup.cpp b/tests/test_income_setup.cpp
+index 9564bf0..04adbe8 100644
+--- a/tests/test_income_setup.cpp
++++ b/tests/test_income_setup.cpp
+@@ -213,3 +213,24 @@ TEST_CASE("Income setup: a saved bill that is not whole cents is rejected") {
+     CHECK_FALSE(store.load(model, &error));
+     CHECK(error == "The saved income and bills were rejected. A bill is not whole cents.");
+ }
++
++TEST_CASE("Income setup: a failed save says which field to fix") {
++    App app;
++    IncomeFieldError where;
++
++    CHECK_FALSE(app.controller.saveIncomePlan("abc", {{"Rent", "900"}}, &where));
++    CHECK(where.field == IncomeFieldError::Income);
++
++    // The first two bills are fine; the third has an amount but no name.
++    CHECK_FALSE(app.controller.saveIncomePlan(
++        "1200", {{"Rent", "900"}, {"Phone", ""}, {"", "45"}}, &where));
++    CHECK(where.field == IncomeFieldError::BillName);
++    CHECK(where.bill == 2);
++
++    CHECK_FALSE(app.controller.saveIncomePlan("1200", {{"Rent", "900"}, {"Phone", "4x"}}, &where));
++    CHECK(where.field == IncomeFieldError::BillAmount);
++    CHECK(where.bill == 1);
++
++    REQUIRE(app.controller.saveIncomePlan("1200", {{"Rent", "900"}}, &where));
++    CHECK(where.field == IncomeFieldError::None);
++}

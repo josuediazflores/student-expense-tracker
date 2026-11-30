@@ -30,6 +30,14 @@ struct BillEntry {
     QString amount;
 };
 
+// Which income-setup field a failed save is about, so the view can put the student there.
+// bill counts the entered rows from 0.
+struct IncomeFieldError {
+    enum Field { None, Income, BillName, BillAmount };
+    Field field = None;
+    int bill = -1;
+};
+
 // The saved income and bills, ready to fill the form again.
 struct IncomeForm {
     QString monthlyIncome;  // plain dollars such as "1200.00"; empty when none was given

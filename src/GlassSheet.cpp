@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QVariantAnimation>
 
@@ -27,13 +28,15 @@
 namespace {
 
 // Brief A1: tint over the blurred window, and the blur at a quarter of the window's size.
-constexpr double kLightTint = 0.22;
+constexpr double kLightTint = 0.18;
 constexpr double kDarkTint = 0.42;
 constexpr double kReducedTransparencyTint = 0.5;
 constexpr int kBlurScale = 4;
 constexpr qreal kBlurRadius = 7;
-// Apple uses saturate(180%); the tint already adds depth, so this is gentler.
-constexpr double kSaturation = 1.4;
+// Apple uses saturate(180%). Light mode comes close; dark mode stays near neutral, so a
+// saturated accent behind the sheet does not compete with it (design review C1).
+constexpr double kLightSaturation = 1.6;
+constexpr double kDarkSaturation = 1.1;
 // Brief D1, D2, D3 and B8.
 constexpr qreal kSheetRadius = 20;
 constexpr int kDesktopWidth = 460;
@@ -64,8 +67,9 @@ QImage saturated(QImage image, double amount) {
     return image;
 }
 
-// Blurs `image` once and renders the `source` part of the result at the image's size.
-QImage blurred(const QImage &image, qreal radius, const QRectF &source, const QColor &ground) {
+// Blurs `image` once and renders its `source` part into an image of `size`.
+QImage blurred(const QImage &image, qreal radius, const QRectF &source, const QSize &size,
+               const QColor &ground) {
     QGraphicsScene scene;
     QGraphicsPixmapItem *item = scene.addPixmap(QPixmap::fromImage(image));
     auto *effect = new QGraphicsBlurEffect;
@@ -73,12 +77,32 @@ QImage blurred(const QImage &image, qreal radius, const QRectF &source, const QC
     effect->setBlurHints(QGraphicsBlurEffect::QualityHint);
     item->setGraphicsEffect(effect);
 
-    QImage result(image.size(), QImage::Format_ARGB32_Premultiplied);
+    QImage result(size, QImage::Format_ARGB32_Premultiplied);
     result.fill(ground);
     QPainter painter(&result);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    scene.render(&painter, QRectF(QPointF(0, 0), QSizeF(image.size())), source);
+    scene.render(&painter, QRectF(QPointF(0, 0), QSizeF(size)), source);
     return result;
+}
+
+// `image` with its edge pixels repeated outwards by `pad`, so a blur near the border averages
+// real colours instead of the empty space past it (design review A2).
+QImage edgeExtended(const QImage &image, int pad) {
+    const int w = image.width();
+    const int h = image.height();
+    QImage out(w + 2 * pad, h + 2 * pad, QImage::Format_ARGB32_Premultiplied);
+    QPainter painter(&out);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.drawImage(QRect(pad, pad, w, h), image);
+    painter.drawImage(QRect(0, pad, pad, h), image, QRect(0, 0, 1, h));
+    painter.drawImage(QRect(pad + w, pad, pad, h), image, QRect(w - 1, 0, 1, h));
+    painter.drawImage(QRect(pad, 0, w, pad), image, QRect(0, 0, w, 1));
+    painter.drawImage(QRect(pad, pad + h, w, pad), image, QRect(0, h - 1, w, 1));
+    painter.fillRect(QRect(0, 0, pad, pad), image.pixelColor(0, 0));
+    painter.fillRect(QRect(pad + w, 0, pad, pad), image.pixelColor(w - 1, 0));
+    painter.fillRect(QRect(0, pad + h, pad, pad), image.pixelColor(0, h - 1));
+    painter.fillRect(QRect(pad + w, pad + h, pad, pad), image.pixelColor(w - 1, h - 1));
+    return out;
 }
 
 // One blurred snapshot of the window. It is made once per sheet and never animated (brief C2).
@@ -89,10 +113,10 @@ QImage frostedSnapshot(QWidget *window, bool blur) {
 
     const QSize small = (window->size() / kBlurScale).expandedTo(QSize(1, 1));
     const QImage image = shot.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    // Render from inside the item so the blur never pulls transparent edges in.
-    const qreal inset = qMin<qreal>(2 * kBlurRadius, qMin(small.width(), small.height()) / 4.0);
-    const QRectF inside(inset, inset, small.width() - 2 * inset, small.height() - 2 * inset);
-    return saturated(blurred(image, kBlurRadius, inside, Qt::black), kSaturation);
+    const int pad = int(std::ceil(3 * kBlurRadius));
+    const QRectF inside(pad, pad, small.width(), small.height());
+    const QImage frosted = blurred(edgeExtended(image, pad), kBlurRadius, inside, small, Qt::black);
+    return saturated(frosted, isDark(window) ? kDarkSaturation : kLightSaturation);
 }
 
 QPainterPath sheetPath(const QRectF &rect, bool bottomSheet) {
@@ -120,7 +144,8 @@ QImage sheetShadow(const QSize &size, bool bottomSheet) {
     painter.fillPath(sheetPath(QRectF(pad, pad, size.width(), size.height()), bottomSheet),
                      QColor(0, 0, 0, kShadowAlpha));
     painter.end();
-    return blurred(shape, kShadowBlur, QRectF(QPointF(0, 0), QSizeF(shape.size())), Qt::transparent);
+    return blurred(shape, kShadowBlur, QRectF(QPointF(0, 0), QSizeF(shape.size())), shape.size(),
+                   Qt::transparent);
 }
 
 }  // namespace
@@ -140,22 +165,25 @@ public:
         reduceTransparency_ = reduceTransparency;
         snapshot_ = frostedSnapshot(parentWidget(), !reduceTransparency);
         setGeometry(parentWidget()->rect());
+        rescale();
     }
 
-    // Where the sheet sits, so its shadow can be drawn under it. Rebuilt only on a new size.
+    // Where the sheet sits, so its shadow can be drawn under it. The shadow is rebuilt only on
+    // a new size, and only the area the sheet and its shadow cover is repainted.
     void setSheetGeometry(const QRect &geometry, bool bottomSheet) {
-        if (geometry.size() != sheetGeometry_.size() || shadow_.isNull())
-            shadow_ = sheetShadow(geometry.size(), bottomSheet);
+        const bool resized = geometry.size() != sheetGeometry_.size() || shadow_.isNull();
+        if (resized) shadow_ = sheetShadow(geometry.size(), bottomSheet);
+        const int pad = 2 * kShadowBlur + kShadowOffset;
+        const QRect old = sheetGeometry_.adjusted(-pad, -pad, pad, pad);
         sheetGeometry_ = geometry;
         bottomSheet_ = bottomSheet;
-        update();
+        update(old.united(geometry.adjusted(-pad, -pad, pad, pad)));
     }
 
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(rect(), snapshot_);
+        painter.drawPixmap(0, 0, frosted_);
         const double tint = reduceTransparency_ ? kReducedTransparencyTint
                                                 : (isDark(this) ? kDarkTint : kLightTint);
         painter.fillRect(rect(), QColor(0, 0, 0, int(std::lround(255 * tint))));
@@ -179,14 +207,30 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         if (watched == parentWidget() && event->type() == QEvent::Resize) {
             setGeometry(parentWidget()->rect());
+            rescale();
+            sheet_->place();
+        } else if (watched != parentWidget() && event->type() == QEvent::LayoutRequest) {
+            // The scroll area keeps its content's layout requests to itself, so the sheet
+            // watches the content directly to grow when an error or a bill row appears.
             sheet_->place();
         }
         return QWidget::eventFilter(watched, event);
     }
 
 private:
+    // Scales the small blurred snapshot to the window once, so frames only copy pixels.
+    void rescale() {
+        if (snapshot_.isNull()) return;
+        const qreal ratio = devicePixelRatioF();
+        frosted_ = QPixmap::fromImage(snapshot_.scaled(size() * ratio, Qt::IgnoreAspectRatio,
+                                                       Qt::SmoothTransformation));
+        frosted_.setDevicePixelRatio(ratio);
+        update();
+    }
+
     GlassSheet *sheet_;
     QImage snapshot_;
+    QPixmap frosted_;
     QImage shadow_;
     QRect sheetGeometry_;
     bool bottomSheet_ = false;
@@ -278,10 +322,23 @@ GlassSheet::GlassSheet(QWidget *window, const QString &title, bool bottomSheet)
     text_->setWordWrap(true);
     text_->hide();
     layout->addWidget(text_);
-    content_ = new QVBoxLayout;
+    // Long content (many bills) scrolls inside the sheet; the buttons stay put (review B2).
+    scroll_ = new QScrollArea;
+    scroll_->setObjectName(QStringLiteral("glassSheetScroll"));
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setWidgetResizable(true);
+    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll_->viewport()->setAutoFillBackground(false);
+    auto *contentWidget = new QWidget;
+    contentWidget->setObjectName(QStringLiteral("glassSheetContent"));
+    contentWidget->setAutoFillBackground(false);
+    content_ = new QVBoxLayout(contentWidget);
     content_->setContentsMargins(0, 0, 0, 0);
     content_->setSpacing(kSpacing);
-    layout->addLayout(content_);
+    scroll_->setWidget(contentWidget);
+    contentWidget->installEventFilter(backdrop_);
+    scroll_->hide();
+    layout->addWidget(scroll_);
     // Desktop: a row ending in the default button. Bottom sheet: full-width buttons stacked
     // with the default on top and Cancel at the bottom, as on a phone.
     buttons_ = new QBoxLayout(bottomSheet ? QBoxLayout::BottomToTop : QBoxLayout::LeftToRight);
@@ -340,35 +397,54 @@ void GlassSheet::clickDefault() {
     if (default_ && default_->isEnabled()) default_->click();
 }
 
+int GlassSheet::sheetHeight(int width) const {
+    QLayout *layout = panel_->layout();
+    return layout->hasHeightForWidth() ? layout->heightForWidth(width) : layout->sizeHint().height();
+}
+
 void GlassSheet::place() {
     if (!window_) return;
     const QRect area = backdrop_->rect();
-    QSize size;
-    if (bottomSheet_) {
-        const int width = area.width();
-        const int height = qMin(panel_->layout()->heightForWidth(width), area.height() - kWindowGap);
-        size = QSize(width, qMax(height, panel_->layout()->minimumSize().height()));
-    } else {
-        const int width = qMin(qMax(kDesktopWidth, panel_->layout()->minimumSize().width()),
-                               area.width() - 2 * kWindowGap);
-        const int height = panel_->layout()->hasHeightForWidth()
-                               ? panel_->layout()->heightForWidth(width)
-                               : panel_->layout()->sizeHint().height();
-        size = QSize(width, qMin(height, area.height() - 2 * kWindowGap));
+    const int width = bottomSheet_
+        ? area.width()
+        : qMin(qMax(kDesktopWidth, panel_->layout()->minimumSize().width()),
+               area.width() - 2 * kWindowGap);
+    const int maxHeight = area.height() - (bottomSheet_ ? kWindowGap : 2 * kWindowGap);
+
+    // The content area is as tall as its content, unless that would push the sheet past the
+    // window; then it shrinks and scrolls.
+    const bool hasContent = content_->count() > 0;
+    scroll_->setVisible(hasContent);
+    if (hasContent) {
+        const int inner = width - 2 * kMargin;
+        const int wanted = content_->hasHeightForWidth() ? content_->totalHeightForWidth(inner)
+                                                         : content_->totalSizeHint().height();
+        // Everything but the content area, measured with the content area as it is now.
+        // The layout gives the scroll area its size hint, held between its min and max.
+        const int current =
+            qBound(scroll_->minimumHeight(), scroll_->sizeHint().height(), scroll_->maximumHeight());
+        const int chrome = sheetHeight(width) - current;
+        const int target = qMax(kMargin * 3, qMin(wanted, maxHeight - chrome));
+        // Set only on a change: each set requests a layout, which calls place() again.
+        if (scroll_->minimumHeight() != target || scroll_->maximumHeight() != target)
+            scroll_->setFixedHeight(target);
     }
-    const int x = (area.width() - size.width()) / 2;
-    const int restingY = bottomSheet_ ? area.height() - size.height()
-                                      : (area.height() - size.height()) / 2;
-    const int rise = reduceMotion_ ? 0 : int(std::lround((1.0 - progress_) * kRise));
-    panel_->setGeometry(x, restingY + rise, size.width(), size.height());
-    backdrop_->setSheetGeometry(panel_->geometry(), bottomSheet_);
+    const QSize size(width, qMin(sheetHeight(width), maxHeight));
+    rest_ = QPoint((area.width() - size.width()) / 2,
+                   bottomSheet_ ? area.height() - size.height()
+                                : (area.height() - size.height()) / 2);
+    panel_->resize(size);
+    setProgress(progress_);
 }
 
 void GlassSheet::setProgress(double progress) {
     progress_ = progress;
     if (auto *fade = qobject_cast<QGraphicsOpacityEffect *>(backdrop_->graphicsEffect()))
         fade->setOpacity(progress);
-    place();
+    // Reduce Motion keeps the fade but drops the rise (review B1).
+    const int rise = reduceMotion_ ? 0 : int(std::lround((1.0 - progress) * kRise));
+    panel_->move(rest_ + QPoint(0, rise));
+    backdrop_->setSheetGeometry(panel_->geometry(), bottomSheet_);
 }
 
 void GlassSheet::setBehindEnabled(bool enabled) {
@@ -405,11 +481,11 @@ QAbstractButton *GlassSheet::exec() {
     backdrop_->capture(reduceTransparency);
     setBehindEnabled(false);
 
-    progress_ = reduceMotion_ ? 1.0 : 0.0;
-    if (!reduceMotion_) backdrop_->setGraphicsEffect(new QGraphicsOpacityEffect);
+    progress_ = 0.0;
+    backdrop_->setGraphicsEffect(new QGraphicsOpacityEffect);
     backdrop_->show();
     backdrop_->raise();
-    setProgress(progress_);
+    place();
     if (initialFocus_) initialFocus_->setFocus();
     else if (default_) default_->setFocus();
     else panel_->setFocus();
@@ -428,12 +504,10 @@ QAbstractButton *GlassSheet::exec() {
             backdrop_->setGraphicsEffect(nullptr);
         }
     });
-    if (!reduceMotion_) {
-        animation_->setStartValue(0.0);
-        animation_->setEndValue(1.0);
-        animation_->setDuration(kOpenMs);
-        animation_->start();
-    }
+    animation_->setStartValue(0.0);
+    animation_->setEndValue(1.0);
+    animation_->setDuration(kOpenMs);
+    animation_->start();
 
     QEventLoop loop;
     loop_ = &loop;
@@ -451,10 +525,6 @@ void GlassSheet::finish(Result result) {
     closing_ = true;
     result_ = result;
     if (!loop_) return;
-    if (reduceMotion_) {
-        loop_->quit();
-        return;
-    }
     // Reverse from wherever the sheet is, so closing mid-open never jumps (brief A8).
     const double from = progress_;
     if (!backdrop_->graphicsEffect()) {

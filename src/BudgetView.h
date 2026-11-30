@@ -76,7 +76,7 @@ private:
     void applyAppearance();
     int controlHeight() const;
     // Gives every button and field the height for the current view.
-    void applyControlHeight();
+    void applyControlHeight(QWidget *root = nullptr);
     void saveBudget();
     void updateSelectedBudget();
     void saveExpense();
