@@ -319,6 +319,21 @@ bool BudgetController::addExpense(const QString &amountText, const QDate &date,
     return commitAndShow(saved, error, message, overBudget);
 }
 
+std::optional<QString> BudgetController::expenseCategory(int shownRow) const {
+    const QVector<qsizetype> order = shownExpenseOrder();
+    if (shownRow < 0 || shownRow >= order.size()) return std::nullopt;
+    return model_.expenses().at(order.at(shownRow)).category;
+}
+
+bool BudgetController::updateExpenseCategory(int shownRow, const QString &category) {
+    QString error;
+    const QVector<qsizetype> order = shownExpenseOrder();
+    const qsizetype index = shownRow >= 0 && shownRow < order.size()
+        ? order.at(shownRow) : -1;
+    const bool updated = model_.updateExpenseCategory(index, category, &error);
+    return commitAndShow(updated, error, QStringLiteral("Expense category updated."));
+}
+
 bool BudgetController::requestDeleteBudget(int shownRow) {
     if (pendingDelete_) return false;  // the first question stays the one being answered
     const QVector<qsizetype> order = shownBudgetOrder();

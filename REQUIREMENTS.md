@@ -50,12 +50,13 @@ These features came from user research but are not needed for the MVP.
 
 - The user can create separate category budgets, such as groceries, dining out, transportation, and entertainment, within their overall budget.
 - The user can assign each expense to a category.
+- The user can leave an expense uncategorized temporarily and assign its category later.
 - The user can view the budget, total spending, remaining amount, and logged entries for each category.
 - Category budget amounts must stay within the overall budget.
 
 ### Edit and recover spending entries
 
-- The user can edit an existing expense's amount, date, and category.
+- The user can edit an existing expense's amount and date.
 - The user can delete a spending entry and restore recently deleted entries within a recovery period of seven days.
 - Editing, deleting, or restoring an entry updates the affected totals and remaining balances.
 
@@ -99,6 +100,6 @@ The walking skeleton proves the full path from the Qt user interface through the
 | Show a list of expenses | Done. Expenses show newest first with date, amount and category. |
 | Keep data after the app closes | Done. Budgets and expenses are saved to a SQLite file named `budget.sqlite` after every successful change and loaded when the app starts. The file is in the per-user app data folder, for example `~/Library/Application Support/SCU Student Budget/` on macOS. |
 | Show a daily amount for each budget | Done (from the later daily-limit requirement) |
-| Pick a category for each expense | Done in the GUI. The expense list shows the category. |
+| Pick a category for each expense | Done in the GUI. Expenses can be saved as Uncategorized and assigned a category later. |
 | Prevent a second budget for the same category and dates | Done. Adding a budget that clashes with an existing one asks whether to update the existing budget, choose another category, or cancel. |
 | Delete a budget or an expense | Done in the GUI: select a row and click Delete budget or Delete expense, then confirm. There is no undo. |

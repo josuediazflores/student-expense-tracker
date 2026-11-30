@@ -190,12 +190,20 @@ QDateEdit *makeDateEdit(const QDate &date) {
     return edit;
 }
 
-// One category list for both pickers, so a budget and an expense always offer the same names.
+// Both pickers share named categories; expenses can also be left uncategorized.
 QComboBox *makeCategoryPicker() {
     auto *picker = new QComboBox;
     picker->addItems({QStringLiteral("Meal plan"), QStringLiteral("Groceries"),
                       QStringLiteral("Dining out"), QStringLiteral("Transport"),
                       QStringLiteral("School supplies"), QStringLiteral("Other")});
+    return picker;
+}
+
+QComboBox *makeExpenseCategoryPicker() {
+    auto *picker = makeCategoryPicker();
+    for (int index = 0; index < picker->count(); ++index)
+        picker->setItemData(index, picker->itemText(index));
+    picker->addItem(QStringLiteral("Uncategorized"), QString());
     return picker;
 }
 
@@ -685,7 +693,7 @@ QWidget *BudgetView::makeExpensesPage() {
     amountLayout->addLayout(amountRow);
     expenseLayout->addWidget(amountCard);
 
-    expenseCategory_ = makeCategoryPicker();
+    expenseCategory_ = makeExpenseCategoryPicker();
     expenseDate_ = makeDateEdit(QDate::currentDate());
     auto *fields = new QHBoxLayout;
     fields->setSpacing(10);
@@ -707,6 +715,16 @@ QWidget *BudgetView::makeExpensesPage() {
     connect(saveExpenseButton, &QPushButton::clicked, this, &BudgetView::saveExpense);
     connect(expenseAmount_, &QLineEdit::returnPressed, this, &BudgetView::saveExpense);
     expenseLayout->addWidget(saveExpenseButton);
+    auto *updateExpenseCategory = makeButton(QStringLiteral("Update category"));
+    updateExpenseCategory->setObjectName(QStringLiteral("updateExpenseCategoryAction"));
+    updateExpenseCategory->setToolTip(
+        QStringLiteral("Change the category of the selected expense."));
+    updateExpenseCategory->hide();
+    connect(updateExpenseCategory, &QPushButton::clicked, this, [this] {
+        controller_.updateExpenseCategory(selectedRow(expensesTable_),
+                                          expenseCategory_->currentData().toString());
+    });
+    expenseLayout->addWidget(updateExpenseCategory);
     expenseColumns_->addWidget(expenseBox, 5, Qt::AlignTop);
 
     auto *historyBox = new QWidget;
@@ -743,7 +761,21 @@ QWidget *BudgetView::makeExpensesPage() {
                                     QStringLiteral("Save an expense to see it here."));
     history->addWidget(expensesTable_);
     connect(expensesTable_, &QTableWidget::itemSelectionChanged, this,
-            [this, deleteExpense] { deleteExpense->setVisible(selectedRow(expensesTable_) >= 0); });
+            [this, deleteExpense, updateExpenseCategory] {
+        const int row = selectedRow(expensesTable_);
+        const bool selected = row >= 0;
+        deleteExpense->setVisible(selected);
+        updateExpenseCategory->setVisible(selected);
+        if (!selected) return;
+        const auto category = controller_.expenseCategory(row);
+        if (!category) return;
+        int categoryIndex = expenseCategory_->findData(*category, Qt::UserRole);
+        if (categoryIndex < 0 && !category->isEmpty()) {
+            expenseCategory_->addItem(*category, *category);
+            categoryIndex = expenseCategory_->count() - 1;
+        }
+        if (categoryIndex >= 0) expenseCategory_->setCurrentIndex(categoryIndex);
+    });
     expenseColumns_->addWidget(historyBox, 6, Qt::AlignTop);
     layout->addLayout(expenseColumns_);
     layout->addStretch(1);
@@ -936,7 +968,7 @@ void BudgetView::updateSelectedBudget() {
 
 void BudgetView::saveExpense() {
     if (controller_.addExpense(expenseAmount_->text(), expenseDate_->date(),
-                               expenseCategory_->currentText()))
+                               expenseCategory_->currentData().toString()))
         expenseAmount_->clear();
     expenseAmount_->setFocus();
 }
@@ -1029,7 +1061,7 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
         : QStringLiteral("Double-click a budget or press Return to see its expenses."));
     expensesTable_->setAccessibleDescription(screen.expenses.isEmpty()
         ? QStringLiteral("No expenses yet. Use the entry form to log one.")
-        : QStringLiteral("Newest first. Select an expense to delete it."));
+        : QStringLiteral("Newest first. Select an expense to change its category or delete it."));
 }
 
 void BudgetView::showMessage(const QString &text, bool isError) {

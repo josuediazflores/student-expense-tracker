@@ -41,6 +41,9 @@ public:
                       const QDate &startDate, const QDate &endDate);
     bool addExpense(const QString &amountText, const QDate &date,
                     const QString &category = QString());
+    // The category of the expense in a displayed row, or nothing for an invalid row.
+    std::optional<QString> expenseCategory(int shownRow) const;
+    bool updateExpenseCategory(int shownRow, const QString &category);
     // shownRow counts rows as the screen shows them. A valid row asks the display to confirm
     // and returns true; a bad row is an error. While a delete is waiting for its answer,
     // another request is refused: it shows nothing and returns false.

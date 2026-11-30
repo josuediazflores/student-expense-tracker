@@ -138,6 +138,71 @@ TEST_CASE("an expense without a category is shown as Uncategorized") {
     for (const ExpenseRow &row : screen.expenses) CHECK(row.category == QStringLiteral("Uncategorized"));
 }
 
+TEST_CASE("an expense can be categorized later through its displayed row") {
+    BudgetModel model;
+    BudgetController controller(model);
+    REQUIRE(controller.createBudget("Groceries", "20", QDate(2026, 3, 2), QDate(2026, 3, 2)));
+    FakeDisplay display;
+    controller.setDisplay(&display);
+    display.messages.clear();
+
+    REQUIRE(controller.addExpense("12", QDate(2026, 3, 2)));
+    REQUIRE(controller.addExpense("5", QDate(2026, 3, 1), "Food"));
+    REQUIRE(controller.expenseCategory(0) == QString());
+    REQUIRE(controller.expenseCategory(1) == QStringLiteral("Food"));
+    display.messages.clear();
+
+    CHECK(controller.updateExpenseCategory(0, "  Groceries  "));
+    REQUIRE(model.expenses().size() == 2);
+    CHECK(model.expenses().at(0).category == QStringLiteral("Groceries"));
+    CHECK(model.expenses().at(1).category == QStringLiteral("Food"));
+    CHECK(model.totalSpendingCents().toString() == QStringLiteral("1700"));
+    CHECK(controller.screen().expenses.at(0).category == QStringLiteral("Groceries"));
+    REQUIRE(controller.budgetDetails(0).has_value());
+    CHECK(controller.budgetDetails(0)->totalSpent == QStringLiteral("$12.00"));
+    REQUIRE(display.messages.size() == 1);
+    CHECK(display.messages.at(0).first == QStringLiteral("Expense category updated."));
+    CHECK_FALSE(display.messages.at(0).second);
+
+    CHECK(controller.updateExpenseCategory(0, QString()));
+    CHECK(model.expenses().at(0).category.isEmpty());
+    CHECK(controller.screen().expenses.at(0).category == QStringLiteral("Uncategorized"));
+    CHECK(controller.budgetDetails(0)->totalSpent == QStringLiteral("$0.00"));
+}
+
+TEST_CASE("a later expense category update is saved and loads back") {
+    persistence_test::TempDir dir;
+    const QDate date(2026, 3, 2);
+    {
+        BudgetStore store(dir.path());
+        BudgetModel model;
+        BudgetController controller(model);
+        controller.setStore(&store);
+        REQUIRE(controller.loadSaved());
+        REQUIRE(controller.addExpense("12", date));
+        CHECK(controller.updateExpenseCategory(0, "Groceries"));
+    }
+
+    const BudgetModel reopened = persistence_test::reopen(dir.path());
+    REQUIRE(reopened.expenses().size() == 1);
+    CHECK(reopened.expenses().at(0).category == QStringLiteral("Groceries"));
+    CHECK(reopened.totalSpendingCents().toString() == QStringLiteral("1200"));
+}
+
+TEST_CASE("an invalid expense category edit is rejected without changing the model") {
+    BudgetModel model;
+    BudgetController controller(model);
+    FakeDisplay display;
+    controller.setDisplay(&display);
+    display.messages.clear();
+
+    CHECK_FALSE(controller.updateExpenseCategory(0, "Food"));
+    CHECK(model.expenses().isEmpty());
+    REQUIRE(display.messages.size() == 1);
+    CHECK(display.messages.at(0).first == QStringLiteral("Choose an expense to update."));
+    CHECK(display.messages.at(0).second);
+}
+
 TEST_CASE("a rejected categorized expense shows only the error and records nothing") {
     BudgetModel model;
     BudgetController controller(model);

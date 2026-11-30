@@ -83,6 +83,9 @@ public:
     }
 
     const QVector<Expense> &expenses() const { return expenses_; }  // entry order
+    // Changes one expense's trimmed category; an empty category means uncategorized.
+    bool updateExpenseCategory(qsizetype index, const QString &category,
+                               QString *error = nullptr);
     // Removes one expense and its exact amount from total spending; the rest keep their order.
     bool removeExpense(qsizetype index, QString *error = nullptr);
     const DecimalCents &totalSpendingCents() const { return spendingCents_; }

@@ -230,6 +230,16 @@ bool BudgetModel::removeExpense(qsizetype index, QString *error) {
     return true;
 }
 
+bool BudgetModel::updateExpenseCategory(qsizetype index, const QString &category, QString *error) {
+    if (index < 0 || index >= expenses_.size()) {
+        if (error) *error = QStringLiteral("Choose an expense to update.");
+        return false;
+    }
+    expenses_[index].category = category.trimmed();
+    if (error) error->clear();
+    return true;
+}
+
 DecimalCents BudgetModel::remainingBudgetCents() const {
     return DecimalCents(totalCents()) - spendingCents_;
 }
