@@ -188,6 +188,8 @@ BudgetScreen BudgetController::screen() const {
     if (const auto &plan = model_.incomePlan()) {
         const qint64 bills = plan->billsCents();
         if (!plan->bills.isEmpty()) result.monthlyBills = formatMoney(DecimalCents(bills));
+        for (const FixedBill &bill : plan->bills)
+            result.bills.append({bill.name, formatMoney(DecimalCents(bill.amountCents))});
         if (plan->monthlyIncomeCents) {
             const qint64 income = *plan->monthlyIncomeCents;
             result.monthlyIncome = formatMoney(DecimalCents(income));

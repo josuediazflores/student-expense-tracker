@@ -93,6 +93,19 @@ TEST_CASE("Income setup: income minus fixed bills is what is left") {
     CHECK_FALSE(app.controller.needsIncomeSetup());
 }
 
+TEST_CASE("Income setup: each fixed bill is listed with its amount, in entered order") {
+    App app;
+    REQUIRE(app.controller.saveIncomePlan("", {{"Rent", "1250"}, {"Phone", "45.5"}}));
+    const QVector<BillRow> &bills = app.lastScreen().bills;
+    REQUIRE(bills.size() == 2);
+    CHECK(bills.at(0).name == "Rent");
+    CHECK(bills.at(0).amount == "$1,250.00");
+    CHECK(bills.at(1).name == "Phone");
+    CHECK(bills.at(1).amount == "$45.50");
+    REQUIRE(app.controller.skipIncomeSetup());
+    CHECK(app.lastScreen().bills.isEmpty());
+}
+
 TEST_CASE("Income setup: bills above income leave a negative amount") {
     App app;
     REQUIRE(app.controller.saveIncomePlan("500", {{"Rent", "650.25"}}));

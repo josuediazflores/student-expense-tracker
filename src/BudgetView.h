@@ -14,12 +14,13 @@ class QHBoxLayout;
 class QLabel;
 class QAction;
 class QBoxLayout;
+class QButtonGroup;
 class QLineEdit;
 class QMenuBar;
 class QProgressBar;
 class QPushButton;
 class QResizeEvent;
-class QTabWidget;
+class QStackedWidget;
 class QTableWidget;
 class QVBoxLayout;
 
@@ -45,6 +46,9 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    // The pages the navigation switches between, in navigation order.
+    enum Page { Dashboard, Recurring, Spending, Transactions, PageCount };
+
     struct RecentExpenseRow {
         QWidget *container;
         QLabel *category;
@@ -53,10 +57,16 @@ private:
     };
 
     QMenuBar *makeMenuBar();
+    // The sidebar (desktop view) or the bottom bar (mobile view). Both drive the same pages.
+    QWidget *makeNavigation(bool bottomBar, QButtonGroup *&buttons);
+    void showPage(Page page);
+    void applyNavigationIcons();
     void applyCompactLayout(bool compact);
     QWidget *makeHomePage();
     QWidget *makeActiveBudgetRow(const ActiveBudgetRow &budget);
     QWidget *makeBudgetsPage();
+    QWidget *makeRecurringPage();
+    void showRecurring(const BudgetScreen &screen);
     QWidget *makeExpensesPage();
     QWidget *makeBudgetDetailsPanel();
     void toggleBudgetDetails(int row);
@@ -73,8 +83,12 @@ private:
     void showIncomeSetup(bool firstRun);
 
     BudgetController &controller_;
-    QTabWidget *tabs_;
-    int budgetsTab_;
+    QStackedWidget *pages_;
+    QLabel *pageTitle_;
+    QWidget *sideNav_;
+    QWidget *bottomNav_;
+    QButtonGroup *sideButtons_ = nullptr;
+    QButtonGroup *bottomButtons_ = nullptr;
     QComboBox *category_;
     QLineEdit *budgetAmount_;
     QDateEdit *startDate_;
@@ -90,6 +104,12 @@ private:
     QLabel *incomePlanSummary_;
     QLabel *leftAfterBills_;
     QPushButton *incomePlanAction_;
+    QLabel *recurringIncome_;
+    QLabel *recurringBillsTotal_;
+    QLabel *recurringLeft_;
+    QVBoxLayout *recurringBillRows_;
+    QLabel *recurringEmpty_;
+    QPushButton *recurringAction_;
     QLabel *incomeSetupError_ = nullptr;  // set only while the income dialog is open
     QHBoxLayout *homeSummary_ = nullptr;
     QHBoxLayout *homeColumns_ = nullptr;
@@ -115,7 +135,7 @@ private:
     int expandedBudgetRow_ = -1;
     std::array<int, 6> budgetHeaderHints_{};  // per budgets-table column, from fitBudgetColumns
     QPalette appearancePalette_;
-    QVBoxLayout *rootLayout_ = nullptr;
+    QVBoxLayout *contentLayout_ = nullptr;
     QBoxLayout *budgetButtons_ = nullptr;
     QAction *desktopViewAction_ = nullptr;
     QAction *mobileViewAction_ = nullptr;
