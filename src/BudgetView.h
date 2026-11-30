@@ -34,6 +34,7 @@ public:
     // Opens the question after the controller call that raised it has returned.
     void askBudgetConflict(const QString &message) override;
     void askDeleteConfirmation(const QString &message) override;
+    void askIncomeSetup() override;
     // Mobile view locks the window to a phone's width and the compact layout. The choice is
     // remembered for the next launch.
     void setMobileView(bool mobile);
@@ -68,6 +69,8 @@ private:
     void saveExpense();
     void showBudgetConflict(const QString &message);
     void showDeleteConfirmation(const QString &message);
+    // firstRun offers Skip, and closing the dialog counts as skipping; otherwise it edits.
+    void showIncomeSetup(bool firstRun);
 
     BudgetController &controller_;
     QTabWidget *tabs_;
@@ -84,6 +87,10 @@ private:
     QLabel *remaining_;
     QLabel *dailyAllowance_;
     QProgressBar *spendingProgress_;
+    QLabel *incomePlanSummary_;
+    QLabel *leftAfterBills_;
+    QPushButton *incomePlanAction_;
+    QLabel *incomeSetupError_ = nullptr;  // set only while the income dialog is open
     QHBoxLayout *homeSummary_ = nullptr;
     QHBoxLayout *homeColumns_ = nullptr;
     QHBoxLayout *expenseColumns_ = nullptr;

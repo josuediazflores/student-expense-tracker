@@ -29,6 +29,11 @@ QString formatMoney(const DecimalCents &cents) {
            fraction.leftJustified(2, QLatin1Char('0'));
 }
 
+// Whole, non-negative cents as plain dollars that can be typed back: 12050 is "120.50".
+QString plainDollars(qint64 cents) {
+    return QStringLiteral("%1.%2").arg(cents / 100).arg(cents % 100, 2, 10, QLatin1Char('0'));
+}
+
 QString formatDate(const QDate &date) {
     return date.toString(QStringLiteral("MMM d, yyyy"));
 }
@@ -128,7 +133,11 @@ bool BudgetController::loadSaved() {
             display_->showMessage(QStringLiteral("Saved data could not be loaded: ") + error, true);
         return false;
     }
-    if (display_) display_->showScreen(screen());
+    if (display_) {
+        display_->showScreen(screen());
+        // Asked only after a successful load: after a failed one nothing could be saved.
+        if (needsIncomeSetup()) display_->askIncomeSetup();
+    }
     return true;
 }
 
@@ -176,6 +185,18 @@ BudgetScreen BudgetController::screen() const {
     }
     if (!activeRows.isEmpty()) result.dailyAllowance = perDay(totalAllowance);
 
+    if (const auto &plan = model_.incomePlan()) {
+        const qint64 bills = plan->billsCents();
+        if (!plan->bills.isEmpty()) result.monthlyBills = formatMoney(DecimalCents(bills));
+        if (plan->monthlyIncomeCents) {
+            const qint64 income = *plan->monthlyIncomeCents;
+            result.monthlyIncome = formatMoney(DecimalCents(income));
+            // Both are non-negative qint64, so the difference cannot overflow.
+            result.leftAfterBills = formatMoney(DecimalCents(income - bills));
+            result.billsExceedIncome = bills > income;
+        }
+    }
+
     for (qsizetype index : shownExpenseOrder())
         result.expenses.append(formatExpense(model_.expenses().at(index)));
     return result;
@@ -204,10 +225,8 @@ std::optional<BudgetForm> BudgetController::budgetForm(int shownRow) const {
 
     const Budget &budget = model_.budgets().at(order.at(shownRow));
     // Budgets are whole, non-negative cents, so this is exact.
-    const QString amount = QStringLiteral("%1.%2")
-                               .arg(budget.amountCents / 100)
-                               .arg(budget.amountCents % 100, 2, 10, QLatin1Char('0'));
-    return BudgetForm{budget.category, amount, budget.startDate, budget.endDate};
+    return BudgetForm{budget.category, plainDollars(budget.amountCents), budget.startDate,
+                      budget.endDate};
 }
 
 QVector<qsizetype> BudgetController::shownBudgetOrder() const {
@@ -317,6 +336,55 @@ bool BudgetController::addExpense(const QString &amountText, const QDate &date,
         }
     }
     return commitAndShow(saved, error, message, overBudget);
+}
+
+bool BudgetController::needsIncomeSetup() const {
+    return !model_.incomePlan() && model_.budgets().isEmpty() && model_.expenses().isEmpty();
+}
+
+IncomeForm BudgetController::incomeForm() const {
+    IncomeForm form;
+    const auto &plan = model_.incomePlan();
+    if (!plan) return form;
+    if (plan->monthlyIncomeCents) form.monthlyIncome = plainDollars(*plan->monthlyIncomeCents);
+    for (const FixedBill &bill : plan->bills)
+        form.bills.append({bill.name, plainDollars(bill.amountCents)});
+    return form;
+}
+
+bool BudgetController::saveIncomePlan(const QString &incomeText,
+                                      const QVector<BillEntry> &bills) {
+    QString error;
+    IncomePlan plan;
+    bool parsed = true;
+    if (!incomeText.trimmed().isEmpty()) {
+        const auto income =
+            BudgetModel::parseWholeCents(incomeText, QStringLiteral("Monthly income"), &error);
+        parsed = income.has_value();
+        if (income) plan.monthlyIncomeCents = *income;
+    }
+    for (qsizetype i = 0; parsed && i < bills.size(); ++i) {
+        const BillEntry &entry = bills.at(i);
+        if (entry.amount.trimmed().isEmpty()) continue;
+        const QString name = entry.name.trimmed();
+        if (name.isEmpty()) {
+            error = QStringLiteral("Give each bill that has an amount a name.");
+            parsed = false;
+            break;
+        }
+        const auto cents = BudgetModel::parseWholeCents(entry.amount, name, &error);
+        parsed = cents.has_value();
+        if (cents) plan.bills.append({name, *cents});
+    }
+    const bool saved = parsed && model_.setIncomePlan(plan, &error);
+    return commitAndShow(saved, error, QStringLiteral("Income and bills saved."));
+}
+
+bool BudgetController::skipIncomeSetup() {
+    QString error;
+    const bool saved = model_.setIncomePlan(IncomePlan{}, &error);
+    return commitAndShow(saved, error,
+                         QStringLiteral("Skipped. You can add income and bills from Home anytime."));
 }
 
 bool BudgetController::requestDeleteBudget(int shownRow) {
