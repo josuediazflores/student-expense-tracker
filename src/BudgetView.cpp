@@ -393,6 +393,10 @@ void BudgetView::setMobileView(bool mobile) {
     rootLayout_->setContentsMargins(margin, 18, margin, 18);
     if (mobile) {
         desktopSize_ = size();
+        // Stack first: the side-by-side layout needs more than a phone's width, and the window
+        // cannot shrink below the minimum of the layout it has at that moment.
+        applyCompactLayout(true);
+        rootLayout_->activate();
         // Only a maximum: the layout keeps setting the minimum, so content is never cut off,
         // and leaving mobile view has nothing to undo but this cap.
         setMaximumWidth(kMobileWidth);
@@ -403,8 +407,8 @@ void BudgetView::setMobileView(bool mobile) {
     } else {
         setMaximumWidth(QWIDGETSIZE_MAX);
         resize(desktopSize_.isValid() ? desktopSize_ : QSize(840, 700));
+        applyCompactLayout(width() < kCompactWidth);
     }
-    applyCompactLayout(mobile || width() < kCompactWidth);
 }
 
 QWidget *BudgetView::makeHomePage() {
