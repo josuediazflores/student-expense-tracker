@@ -188,12 +188,27 @@ BudgetScreen BudgetController::screen() const {
     if (const auto &plan = model_.incomePlan()) {
         const qint64 bills = plan->billsCents();
         if (!plan->bills.isEmpty()) result.monthlyBills = formatMoney(DecimalCents(bills));
+        for (const FixedBill &bill : plan->bills)
+            result.bills.append({bill.name, formatMoney(DecimalCents(bill.amountCents))});
         if (plan->monthlyIncomeCents) {
             const qint64 income = *plan->monthlyIncomeCents;
             result.monthlyIncome = formatMoney(DecimalCents(income));
             // Both are non-negative qint64, so the difference cannot overflow.
             result.leftAfterBills = formatMoney(DecimalCents(income - bills));
             result.billsExceedIncome = bills > income;
+
+            // The headline follows the income: what is left of it after bills and this
+            // month's spending, since both repeat every month.
+            DecimalCents monthSpent;
+            for (const Expense &expense : model_.expenses()) {
+                if (expense.date.year() == today.year() && expense.date.month() == today.month())
+                    monthSpent = monthSpent + expense.amountCents;
+            }
+            result.remainingFromIncome = true;
+            result.totalBudget = result.leftAfterBills;
+            result.totalSpending = formatMoney(monthSpent);
+            result.remaining = formatMoney(DecimalCents(income - bills) - monthSpent);
+            result.spendingPercent = spendingPercent(monthSpent, qMax<qint64>(income - bills, 0));
         }
     }
 

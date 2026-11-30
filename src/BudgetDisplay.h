@@ -36,6 +36,12 @@ struct IncomeForm {
     QVector<BillEntry> bills;
 };
 
+// A fixed monthly bill, formatted for the Recurring page.
+struct BillRow {
+    QString name;
+    QString amount;  // "$650.00"
+};
+
 struct ExpenseRow {
     QString date;
     QString amount;
@@ -66,9 +72,12 @@ struct ActiveBudgetRow {
 };
 
 struct BudgetScreen {
+    // With a monthly income these are this calendar month's: income minus fixed bills, the
+    // month's spending, and what is left of it. Otherwise they are the budgets' totals.
     QString totalBudget;
     QString totalSpending;
     QString remaining;
+    bool remainingFromIncome = false;
     QVector<BudgetRow> budgets;
     QVector<ExpenseRow> expenses;  // newest first
     int spendingPercent = 0;
@@ -77,6 +86,7 @@ struct BudgetScreen {
     // From the income-and-bills setup, per month. Each is empty when the student left it out.
     QString monthlyIncome;
     QString monthlyBills;     // fixed bills added up
+    QVector<BillRow> bills;   // in the order they were entered
     QString leftAfterBills;   // income minus fixed bills; needs an income
     bool billsExceedIncome = false;
 };

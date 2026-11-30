@@ -93,6 +93,19 @@ TEST_CASE("Income setup: income minus fixed bills is what is left") {
     CHECK_FALSE(app.controller.needsIncomeSetup());
 }
 
+TEST_CASE("Income setup: each fixed bill is listed with its amount, in entered order") {
+    App app;
+    REQUIRE(app.controller.saveIncomePlan("", {{"Rent", "1250"}, {"Phone", "45.5"}}));
+    const QVector<BillRow> &bills = app.lastScreen().bills;
+    REQUIRE(bills.size() == 2);
+    CHECK(bills.at(0).name == "Rent");
+    CHECK(bills.at(0).amount == "$1,250.00");
+    CHECK(bills.at(1).name == "Phone");
+    CHECK(bills.at(1).amount == "$45.50");
+    REQUIRE(app.controller.skipIncomeSetup());
+    CHECK(app.lastScreen().bills.isEmpty());
+}
+
 TEST_CASE("Income setup: bills above income leave a negative amount") {
     App app;
     REQUIRE(app.controller.saveIncomePlan("500", {{"Rent", "650.25"}}));
@@ -199,4 +212,49 @@ TEST_CASE("Income setup: a saved bill that is not whole cents is rejected") {
     QString error;
     CHECK_FALSE(store.load(model, &error));
     CHECK(error == "The saved income and bills were rejected. A bill is not whole cents.");
+}
+
+TEST_CASE("Remaining budget: with an income it is income minus bills minus this month's spending") {
+    App app;
+    REQUIRE(app.controller.saveIncomePlan("1200", {{"Rent", "800"}, {"Phone", "45"}}));
+    CHECK(app.lastScreen().remainingFromIncome);
+    CHECK(app.lastScreen().remaining == "$355.00");
+    CHECK(app.lastScreen().totalBudget == "$355.00");
+    CHECK(app.lastScreen().totalSpending == "$0.00");
+
+    const QDate today = QDate::currentDate();
+    REQUIRE(app.controller.addExpense("20.50", today));
+    // Last month's spending came out of last month's income.
+    REQUIRE(app.controller.addExpense("99", QDate(today.year(), today.month(), 1).addDays(-1)));
+    CHECK(app.lastScreen().remaining == "$334.50");
+    CHECK(app.lastScreen().totalSpending == "$20.50");
+}
+
+TEST_CASE("Remaining budget: bills above income start the month negative") {
+    App app;
+    REQUIRE(app.controller.saveIncomePlan("500", {{"Rent", "650"}}));
+    CHECK(app.lastScreen().remaining == "-$150.00");
+    CHECK(app.lastScreen().spendingPercent == 0);
+    REQUIRE(app.controller.addExpense("5", QDate::currentDate()));
+    CHECK(app.lastScreen().remaining == "-$155.00");
+    CHECK(app.lastScreen().spendingPercent == 100);
+}
+
+TEST_CASE("Remaining budget: without an income it still follows the budgets") {
+    SUBCASE("skipped") {
+        App app;
+        REQUIRE(app.controller.skipIncomeSetup());
+        REQUIRE(app.controller.createBudget("Food", "100", QDate::currentDate(),
+                                            QDate::currentDate()));
+        CHECK_FALSE(app.lastScreen().remainingFromIncome);
+        CHECK(app.lastScreen().remaining == "$100.00");
+    }
+    SUBCASE("bills only") {
+        App app;
+        REQUIRE(app.controller.saveIncomePlan("", {{"Rent", "700"}}));
+        REQUIRE(app.controller.createBudget("Food", "100", QDate::currentDate(),
+                                            QDate::currentDate()));
+        CHECK_FALSE(app.lastScreen().remainingFromIncome);
+        CHECK(app.lastScreen().remaining == "$100.00");
+    }
 }
