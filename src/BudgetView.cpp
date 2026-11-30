@@ -340,13 +340,6 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
             if (tabs_->currentIndex() == logTab) expenseAmount_->setFocus();
         }, Qt::QueuedConnection);
     });
-    // The menu bar is easy to miss on macOS, so the switch is also beside the tabs. It names
-    // the view it switches to.
-    viewToggle_ = new QPushButton;
-    viewToggle_->setObjectName(QStringLiteral("viewToggle"));
-    viewToggle_->setFlat(true);
-    connect(viewToggle_, &QPushButton::clicked, this, [this] { setMobileView(!mobileView_); });
-    tabs_->setCornerWidget(viewToggle_, Qt::TopRightCorner);
     layout->addWidget(tabs_, 1);
 
     feedback_ = new QLabel;
@@ -379,12 +372,6 @@ QMenuBar *BudgetView::makeMenuBar() {
 
 void BudgetView::setMobileView(bool mobile) {
     (mobile ? mobileViewAction_ : desktopViewAction_)->setChecked(true);
-    viewToggle_->setText(mobile ? QStringLiteral("Desktop view") : QStringLiteral("Mobile view"));
-    const QAction *next = mobile ? desktopViewAction_ : mobileViewAction_;
-    viewToggle_->setToolTip(QStringLiteral("%1 (%2)").arg(
-        mobile ? QStringLiteral("Return to the desktop window")
-               : QStringLiteral("Preview at a phone's width"),
-        next->shortcut().toString(QKeySequence::NativeText)));
     viewSettings().setValue(kMobileViewKey, mobile);
     if (mobile == mobileView_) return;
     mobileView_ = mobile;
@@ -918,14 +905,12 @@ void BudgetView::applyAppearance() {
         QPushButton[primary="true"]:pressed { background: %7; }
         QPushButton[primary="true"]:focus { border: 2px solid palette(text); }
         QPushButton:disabled { color: %8; background: palette(window); border-color: %3; }
-        QPushButton#recentExpensesAction, QPushButton#homeBudgetLink, QPushButton#viewToggle {
+        QPushButton#recentExpensesAction, QPushButton#homeBudgetLink {
             min-height: 24px; color: %9; background: none; border: 1px solid transparent; padding: 0 2px;
         }
         QPushButton#homeBudgetLink { font-size: 12pt; font-weight: bold; text-align: left; }
-        QPushButton#recentExpensesAction:hover, QPushButton#homeBudgetLink:hover,
-        QPushButton#viewToggle:hover { text-decoration: underline; }
-        QPushButton#recentExpensesAction:focus, QPushButton#homeBudgetLink:focus,
-        QPushButton#viewToggle:focus { border-color: %4; }
+        QPushButton#recentExpensesAction:hover, QPushButton#homeBudgetLink:hover { text-decoration: underline; }
+        QPushButton#recentExpensesAction:focus, QPushButton#homeBudgetLink:focus { border-color: %4; }
         QPushButton#deleteExpenseAction { color: %2; }
         QTableWidget {
             border: 1px solid %3; border-radius: 6px; background: palette(base);

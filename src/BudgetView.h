@@ -112,7 +112,6 @@ private:
     QBoxLayout *budgetButtons_ = nullptr;
     QAction *desktopViewAction_ = nullptr;
     QAction *mobileViewAction_ = nullptr;
-    QPushButton *viewToggle_ = nullptr;
     bool mobileView_ = false;
     QSize desktopSize_;  // the window size to return to when leaving mobile view
 };
