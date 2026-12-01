@@ -12,6 +12,7 @@
 class BudgetPageStack;
 class CategoryGlyph;
 class ExpenseSheet;
+class IncomePlanForm;
 class QComboBox;
 class QDateEdit;
 class QHBoxLayout;
@@ -37,8 +38,8 @@ public:
     // Opens the question after the controller call that raised it has returned.
     void askBudgetConflict(const QString &message) override;
     void askDeleteConfirmation(const QString &message) override;
-    // No setup screen in this UI yet; a new student starts without income or bills.
-    void askIncomeSetup() override {}
+    // Opens the first-run income sheet after the event loop starts, so the window is shown.
+    void askIncomeSetup() override;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -76,6 +77,15 @@ private:
     void addExpenseTag();
     void refreshExpenseTags();
     void showBudgetConflict(const QString &message);
+    QWidget *makeMonthlyMoneyCard();
+    QWidget *makeIncomeSetupForm();
+    void openIncomeSetup();
+    void saveIncomeSetup();
+    void skipIncomeSetup();
+    QWidget *makeRecurringPage();
+    void openRecurringPage();
+    void closeRecurringPage();
+    void saveRecurring();
     void showDeleteConfirmation(const QString &message);
 
     BudgetController &controller_;
@@ -95,6 +105,17 @@ private:
     QVBoxLayout *budgetCards_;
     QWidget *expenseHistoryPage_;
     ExpenseSheet *expenseSheet_ = nullptr;
+    ExpenseSheet *incomeSetupSheet_ = nullptr;
+    IncomePlanForm *incomeSetupForm_;
+    QLabel *incomeSetupFeedback_;
+    QWidget *recurringPage_;
+    IncomePlanForm *recurringForm_;
+    QLabel *recurringFeedback_;
+    QLabel *monthlyTotals_;
+    QLabel *leftAfterBills_;
+    QLabel *leftThisMonth_;
+    QLabel *monthlyMoneyHint_;
+    QPushButton *monthlyMoneyAction_;
     QPushButton *budgetOverviewBack_;
     QPointer<QPushButton> budgetOverviewSource_;
     QLabel *budgetOverviewTitle_;
