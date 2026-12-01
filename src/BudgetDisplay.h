@@ -4,6 +4,8 @@
 #include <QString>
 #include <QVector>
 
+#include <array>
+
 // View-ready values, so a display never needs a Model type to draw the screen.
 struct BudgetRow {
     QString category;
@@ -59,6 +61,7 @@ struct ExpenseRow {
 struct BudgetDetails {
     QString category;
     QString period;
+    QString totalBudget;
     QString totalSpent;
     QString plannedPerDay;  // the amount spread over every day of the period
     QString spending;  // "$71.15 of $80.00 spent"
@@ -79,6 +82,24 @@ struct ActiveBudgetRow {
     bool nearLimit = false;  // at least 80% spent but not over
 };
 
+struct WeeklySpendingBar {
+    QString startLabel;
+    QString period;
+    QString amount;
+    double fraction = 0;
+};
+
+struct WeeklySpending {
+    static constexpr int weekCount = 4;
+
+    QString period;
+    QString total;
+    QString middleTick;
+    QString topTick;
+    std::array<WeeklySpendingBar, weekCount> weeks;
+    bool hasSpending = false;
+};
+
 struct BudgetScreen {
     QString totalBudget;
     QString totalSpending;
@@ -94,6 +115,7 @@ struct BudgetScreen {
     QVector<BillRow> bills;   // in the order they were entered
     QString leftAfterBills;   // income minus fixed bills; needs an income
     bool billsExceedIncome = false;
+    WeeklySpending weeklySpending;
 };
 
 // The user's answer to a duplicate-budget question.

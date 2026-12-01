@@ -3,70 +3,141 @@
 #include "GlassSheet.h"
 
 #include <QAccessible>
-
-#include <QActionGroup>
 #include <QApplication>
-#include <QButtonGroup>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDateEdit>
+#include <QDialog>
 #include <QEvent>
+#include <QFileDialog>
+#include <QFontMetrics>
 #include <QFormLayout>
+#include <QFrame>
+#include <QGraphicsOpacityEffect>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHelpEvent>
+#include <QImage>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMenu>
-#include <QMenuBar>
+#include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPalette>
 #include <QPixmap>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRegion>
 #include <QRegularExpression>
 #include <QResizeEvent>
-#include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
 #include <QShortcut>
-#include <QStyle>
-#include <QStyledItemDelegate>
 #include <QStackedWidget>
+#include <QStandardPaths>
+#include <QStyle>
+#include <QStyleHints>
+#include <QStyledItemDelegate>
+#include <QStyleOptionTab>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QToolButton>
+#include <QToolTip>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <cmath>
 #include <memory>
 #include <utility>
 
+#ifdef Q_OS_MACOS
+bool macOSPrefersReducedMotion();
+#endif
+
 namespace {
 const QString kDateFormat = QStringLiteral("MMM d, yyyy");
+const QString kAnimateTabChanges = QStringLiteral("navigation/animateTabChanges");
+const QString kAppearance = QStringLiteral("appearance/colorScheme");
+constexpr int kNavigationFadeDuration = 140;
 constexpr int kExpenseHistoryRowHeight = 48;
-constexpr int kVisibleExpenseHistoryRows = 6;
+// Fields and buttons in the income sheet: a touch-sized target.
+constexpr int kSheetControlHeight = 44;
 // Budgets table columns hidden in a compact window.
 constexpr int kPeriodColumn = 4;
 constexpr int kPlannedPerDayColumn = 5;
-// Below this content width the pages stack into one column.
-constexpr int kCompactWidth = 660;
-// Desktop view's left sidebar; mobile view swaps it for a bottom bar.
-constexpr int kSideNavWidth = 200;
-// Mobile view: an iPhone 14-sized window, with slimmer outer margins like a phone app.
-constexpr int kMobileWidth = 390;
-constexpr int kMobileHeight = 844;
-constexpr int kDesktopMargin = 20;
-constexpr int kMobileMargin = 8;
-// Buttons and fields are this tall; buttons are capsules, so their radius is half of it.
-// Mobile view uses a 44px touch target (brief B2).
-constexpr int kDesktopControlHeight = 32;
-constexpr int kMobileControlHeight = 44;
 
-// Where the chosen view is remembered: the app's preferences, apart from the budget data.
-QSettings viewSettings() {
-    return QSettings(QStringLiteral("SCU Student Budget"), QStringLiteral("SCU Student Budget"));
+QSettings navigationSettings() {
+    return QSettings(QSettings::IniFormat, QSettings::UserScope,
+                     QStringLiteral("SCU"), QStringLiteral("Student Budget"));
 }
-const QString kMobileViewKey = QStringLiteral("view/mobile");
+
+bool allowsNavigationAnimation(const QWidget &widget) {
+#ifdef Q_OS_MACOS
+    if (macOSPrefersReducedMotion()) return false;
+#endif
+    return widget.style()->styleHint(QStyle::SH_Widget_Animation_Duration, nullptr, &widget) > 0;
+}
+
+void applyColorScheme(const QString &mode) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0) && (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    const auto scheme = mode == "light" ? Qt::ColorScheme::Light
+        : mode == "dark" ? Qt::ColorScheme::Dark : Qt::ColorScheme::Unknown;
+    QApplication::styleHints()->setColorScheme(scheme);
+#else
+    if (mode != "light" && mode != "dark") {
+        QApplication::setPalette(QPalette());
+        return;
+    }
+    const bool dark = mode == "dark";
+    const QColor window(dark ? "#1e1e1e" : "#ffffff");
+    const QColor text(dark ? "#eeeeee" : "#202124");
+    const QColor base(dark ? "#252528" : "#ffffff");
+    const QColor button(dark ? "#303034" : "#f4f4f6");
+    QPalette palette(button, window);
+    palette.setColor(QPalette::WindowText, text);
+    palette.setColor(QPalette::Text, text);
+    palette.setColor(QPalette::ButtonText, text);
+    palette.setColor(QPalette::Base, base);
+    palette.setColor(QPalette::AlternateBase, button);
+    palette.setColor(QPalette::PlaceholderText, dark ? QColor("#afb3ba") : QColor("#5b6169"));
+    const QColor accent("#0868df");
+    palette.setColor(QPalette::Highlight, accent);
+    palette.setColor(QPalette::HighlightedText, Qt::white);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    palette.setColor(QPalette::Accent, accent);
+#endif
+    palette.setColor(QPalette::Disabled, QPalette::Text, dark ? QColor("#888888") : QColor("#767676"));
+    QApplication::setPalette(palette);
+#endif
+}
+
+void setInlineMessage(QLabel *label, const QString &text, bool isError) {
+    label->setProperty("error", isError);
+    label->style()->unpolish(label);
+    label->style()->polish(label);
+    label->setText(text);
+    label->setVisible(!text.isEmpty());
+}
+
+bool confirmDeletion(QWidget *parent, const QString &title, const QString &message,
+                     const QString &buttonText) {
+    QMessageBox box(parent);
+    box.setIcon(QMessageBox::Question);
+    box.setWindowTitle(title);
+    box.setText(message);
+    auto *remove = box.addButton(buttonText, QMessageBox::DestructiveRole);
+    auto *cancel = box.addButton(QStringLiteral("Cancel"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
+    box.exec();
+    return box.clickedButton() == remove;
+}
 
 class ExpenseHistoryDelegate : public QStyledItemDelegate {
 public:
@@ -81,9 +152,9 @@ public:
         style->drawControl(QStyle::CE_ItemViewItem, &cell, painter, cell.widget);
 
         QFont categoryFont = cell.font;
-        categoryFont.setWeight(QFont::DemiBold);
+        categoryFont.setBold(true);
         QFont dateFont = cell.font;
-        dateFont.setPointSizeF(13);
+        dateFont.setPointSizeF(qMax<qreal>(9, dateFont.pointSizeF() - 1));
         const QFontMetrics categoryMetrics(categoryFont);
         const QFontMetrics dateMetrics(dateFont);
         const auto bounds = cell.rect.adjusted(6, 0, -6, 0);
@@ -105,60 +176,303 @@ public:
     }
 };
 
-struct NavItem {
-    const char *label;
-    const char *tip;
-};
-// In BudgetView::Page order.
-constexpr NavItem kNavItems[] = {
-    {"Dashboard", "Your balance, active budgets, and recent activity"},
-    {"Recurring", "Monthly income and fixed bills"},
-    {"Spending", "Budgets and what each one has spent"},
-    {"Transactions", "Log an expense and see every expense, newest first"},
+class NavigationTabBar : public QTabBar {
+public:
+    NavigationTabBar() {
+        selectionFade_.setDuration(kNavigationFadeDuration);
+        selectionFade_.setStartValue(1.0);
+        selectionFade_.setEndValue(0.0);
+        selectionFade_.setEasingCurve(QEasingCurve::OutQuad);
+        connect(&selectionFade_, &QVariantAnimation::valueChanged, this, [this] { update(); });
+        connect(&selectionFade_, &QVariantAnimation::finished, this, [this] {
+            outgoingFrame_ = QImage();
+            update();
+        });
+        connect(this, &QTabBar::currentChanged, this, &NavigationTabBar::fadeSelection);
+    }
+
+    void setSelectionFadeEnabled(bool enabled) {
+        selectionFadeEnabled_ = enabled;
+    }
+
+    void setCapsuleColors(const QColor &surface, const QColor &border) {
+        capsuleSurface_ = surface;
+        capsuleBorder_ = border;
+        update();
+    }
+
+    QToolButton *addExpenseButton(int slot) {
+        expenseSlot_ = slot;
+        auto *button = new QToolButton(this);
+        button->setObjectName(QStringLiteral("quickExpenseButton"));
+        button->setText(QStringLiteral("+"));
+        button->setToolTip(QStringLiteral("Log expense"));
+        button->setAccessibleName(QStringLiteral("Log expense"));
+        button->setFocusPolicy(Qt::StrongFocus);
+        button->setFixedSize(40, 40);
+        expenseButton_ = button;
+        tabLayoutChange();
+        button->show();
+        return button;
+    }
+
+protected:
+    void tabLayoutChange() override {
+        QTabBar::tabLayoutChange();
+        if (!expenseButton_) return;
+        const QRect slot = tabRect(expenseSlot_);
+        expenseButton_->move(slot.x() + (slot.width() - expenseButton_->width()) / 2,
+                             slot.y() + (slot.height() - expenseButton_->height()) / 2);
+    }
+
+    bool event(QEvent *event) override {
+        switch (event->type()) {
+        case QEvent::HoverEnter:
+        case QEvent::HoverMove:
+        case QEvent::HoverLeave:
+            update();
+            break;
+        case QEvent::Hide:
+        case QEvent::Resize:
+        case QEvent::StyleChange:
+        case QEvent::PaletteChange:
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        case QEvent::DevicePixelRatioChange:
+#endif
+            stopFade();
+            break;
+        default:
+            break;
+        }
+        return QTabBar::event(event);
+    }
+
+    void paintEvent(QPaintEvent *) override {
+        const qreal scale = devicePixelRatioF();
+        QImage frame(size() * scale, QImage::Format_ARGB32_Premultiplied);
+        frame.setDevicePixelRatio(scale);
+        frame.fill(Qt::transparent);
+        {
+            QPainter painter(&frame);
+            const QRectF capsule = QRectF(tabRect(0).united(tabRect(2))).adjusted(0.5, 0.5, -0.5, -0.5);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(capsuleBorder_);
+            painter.setBrush(capsuleSurface_);
+            painter.drawRoundedRect(capsule, capsule.height() / 2, capsule.height() / 2);
+            paintTabs(painter);
+        }
+        if (!outgoingFrame_.isNull() && frame.size() == outgoingFrame_.size()) {
+            blendWithOutgoingFrame(frame);
+        }
+        displayedFrame_ = std::move(frame);
+        QPainter painter(this);
+        painter.drawImage(0, 0, displayedFrame_);
+    }
+
+private:
+    void fadeSelection() {
+        if (currentIndex() < 0 || !isVisible() || displayedFrame_.isNull() ||
+            !selectionFadeEnabled_ || !allowsNavigationAnimation(*this)) {
+            stopFade();
+            update();
+            return;
+        }
+
+        // A quick reversal starts from the last painted blend.
+        selectionFade_.stop();
+        outgoingFrame_ = displayedFrame_;
+        selectionFade_.start();
+        update();
+    }
+
+    void blendWithOutgoingFrame(QImage &incomingFrame) const {
+        // Blend premultiplied pixels so opaque tabs stay opaque over the pane border.
+        constexpr int total = 256;
+        const int outgoingWeight = qRound(selectionFade_.currentValue().toReal() * total);
+        const int incomingWeight = total - outgoingWeight;
+        const auto blend = [=](int outgoing, int incoming) {
+            return (outgoing * outgoingWeight + incoming * incomingWeight + total / 2) / total;
+        };
+        for (int y = 0; y < incomingFrame.height(); ++y) {
+            const auto *outgoing = reinterpret_cast<const QRgb *>(outgoingFrame_.constScanLine(y));
+            auto *incoming = reinterpret_cast<QRgb *>(incomingFrame.scanLine(y));
+            for (int x = 0; x < incomingFrame.width(); ++x) {
+                const QRgb from = outgoing[x];
+                const QRgb to = incoming[x];
+                incoming[x] = qRgba(blend(qRed(from), qRed(to)), blend(qGreen(from), qGreen(to)),
+                                    blend(qBlue(from), qBlue(to)), blend(qAlpha(from), qAlpha(to)));
+            }
+        }
+    }
+
+    void stopFade() {
+        selectionFade_.stop();
+        outgoingFrame_ = QImage();
+        displayedFrame_ = QImage();
+    }
+
+    void paintTabs(QPainter &painter) {
+        for (int index : {0, 2}) {
+            QStyleOptionTab tab;
+            initStyleOption(&tab, index);
+            style()->drawControl(QStyle::CE_TabBarTab, &tab, &painter, this);
+        }
+    }
+
+    QVariantAnimation selectionFade_;
+    QImage outgoingFrame_;
+    QImage displayedFrame_;
+    bool selectionFadeEnabled_ = true;
+    QColor capsuleSurface_;
+    QColor capsuleBorder_;
+    QToolButton *expenseButton_ = nullptr;
+    int expenseSlot_ = -1;
 };
 
-// Simple line icons, drawn so they follow the system's light or dark colors.
-QPixmap navIconPixmap(int page, const QColor &color) {
-    constexpr qreal ratio = 2.0;
-    QPixmap pixmap(QSize(22, 22) * ratio);
-    pixmap.setDevicePixelRatio(ratio);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    QPen pen(color, 1.7);
-    pen.setCapStyle(Qt::RoundCap);
-    pen.setJoinStyle(Qt::RoundJoin);
-    painter.setPen(pen);
-    switch (page) {
-    case 0:  // Dashboard: a grid of tiles
-        painter.drawRoundedRect(QRectF(3, 3, 7, 9), 1.5, 1.5);
-        painter.drawRoundedRect(QRectF(12, 3, 7, 5), 1.5, 1.5);
-        painter.drawRoundedRect(QRectF(3, 14, 7, 5), 1.5, 1.5);
-        painter.drawRoundedRect(QRectF(12, 10, 7, 9), 1.5, 1.5);
-        break;
-    case 1:  // Recurring: a calendar with a repeat arrow
-        painter.drawRoundedRect(QRectF(3, 5, 16, 14), 2, 2);
-        painter.drawLine(QPointF(3, 9.5), QPointF(19, 9.5));
-        painter.drawLine(QPointF(7.5, 3), QPointF(7.5, 6.5));
-        painter.drawLine(QPointF(14.5, 3), QPointF(14.5, 6.5));
-        painter.drawArc(QRectF(8, 11.5, 6, 6), 90 * 16, 270 * 16);
-        painter.drawLine(QPointF(11, 11.5), QPointF(12.6, 10.6));
-        painter.drawLine(QPointF(11, 11.5), QPointF(12.6, 12.6));
-        break;
-    case 2:  // Spending: a pie chart with one slice filled
-        painter.drawEllipse(QRectF(3, 3, 16, 16));
-        painter.setBrush(color);
-        painter.drawPie(QRectF(3, 3, 16, 16), 90 * 16, -100 * 16);
-        break;
-    default:  // Transactions: a list
-        for (qreal y : {6.0, 11.0, 16.0}) {
-            painter.drawPoint(QPointF(4.5, y));
-            painter.drawLine(QPointF(8, y), QPointF(19, y));
-        }
-        break;
+class NavigationTabs : public QTabWidget {
+public:
+    NavigationTabs() {
+        auto *bar = new NavigationTabBar;
+        bar->setDrawBase(false);
+        setTabBar(bar);
+        setTabPosition(QTabWidget::South);
     }
-    return pixmap;
-}
+
+    QToolButton *addExpenseButton(int slot) {
+        return static_cast<NavigationTabBar *>(tabBar())->addExpenseButton(slot);
+    }
+
+    QToolButton *makeSettingsButton(BudgetController &controller) {
+        auto *gear = new QToolButton;
+        gear->setObjectName(QStringLiteral("settingsGear"));
+        gear->setText(QStringLiteral("⚙︎"));
+        gear->setAccessibleName(QStringLiteral("Settings"));
+        gear->setToolTip(QStringLiteral("Settings"));
+        gear->setFocusPolicy(Qt::StrongFocus);
+        gear->setFixedSize(32, 32);
+
+        auto *sheet = makeSettingsSheet(static_cast<NavigationTabBar *>(tabBar()), controller);
+        connect(gear, &QToolButton::clicked, sheet, &QDialog::open);
+        return gear;
+    }
+
+private:
+    QDialog *makeSettingsSheet(NavigationTabBar *bar, BudgetController &controller) {
+#ifdef Q_OS_MACOS
+        auto *sheet = new QDialog(this, Qt::Sheet);
+#else
+        auto *sheet = new QDialog(this);
+#endif
+        sheet->setObjectName(QStringLiteral("settingsSheet"));
+        sheet->setWindowTitle(QStringLiteral("Settings"));
+        sheet->setMinimumWidth(340);
+        auto *layout = new QVBoxLayout(sheet);
+        layout->setContentsMargins(24, 20, 24, 20);
+        layout->setSpacing(14);
+
+        auto *heading = new QLabel(QStringLiteral("Settings"));
+        QFont headingFont = heading->font();
+        headingFont.setPointSize(16);
+        headingFont.setBold(true);
+        heading->setFont(headingFont);
+        auto *header = new QHBoxLayout;
+        header->addWidget(heading, 1);
+        auto *done = new QPushButton(QStringLiteral("Done"));
+        done->setProperty("primary", true);
+        done->setFixedHeight(32);
+        done->setDefault(true);
+        connect(done, &QPushButton::clicked, sheet, &QDialog::accept);
+        header->addWidget(done);
+        layout->addLayout(header);
+
+        auto *appearance = new QComboBox;
+        appearance->setObjectName(QStringLiteral("settingsAppearance"));
+        appearance->setAccessibleName(QStringLiteral("Appearance"));
+        appearance->setFixedHeight(32);
+        appearance->setMinimumWidth(130);
+        appearance->addItem(QStringLiteral("Follow System"), QStringLiteral("system"));
+        appearance->addItem(QStringLiteral("Light"), QStringLiteral("light"));
+        appearance->addItem(QStringLiteral("Dark"), QStringLiteral("dark"));
+        const auto currentMode = settings_.value(kAppearance, QStringLiteral("system")).toString();
+        appearance->setCurrentIndex(qMax(0, appearance->findData(currentMode)));
+        applyColorScheme(appearance->currentData().toString());
+        connect(appearance, &QComboBox::currentIndexChanged, sheet, [this, appearance] {
+            const auto mode = appearance->currentData().toString();
+            settings_.setValue(kAppearance, mode);
+            applyColorScheme(mode);
+        });
+        auto *appearanceRow = new QHBoxLayout;
+        auto *appearanceLabel = new QLabel(QStringLiteral("Appearance"));
+        appearanceLabel->setBuddy(appearance);
+        appearanceRow->addWidget(appearanceLabel, 1);
+        appearanceRow->addWidget(appearance);
+        layout->addLayout(appearanceRow);
+
+        auto *animate = new QCheckBox(QStringLiteral("Animate navigation"));
+        animate->setChecked(settings_.value(kAnimateTabChanges, true).toBool());
+        bar->setSelectionFadeEnabled(animate->isChecked());
+        connect(animate, &QCheckBox::toggled, bar, [this, bar](bool enabled) {
+            settings_.setValue(kAnimateTabChanges, enabled);
+            bar->setSelectionFadeEnabled(enabled);
+        });
+        layout->addWidget(animate);
+
+        auto *divider = new QFrame;
+        divider->setObjectName(QStringLiteral("settingsDivider"));
+        divider->setFixedHeight(1);
+        layout->addWidget(divider);
+
+        auto *status = new QLabel;
+        status->setObjectName(QStringLiteral("settingsStatus"));
+        status->setTextFormat(Qt::PlainText);
+        status->setWordWrap(true);
+        status->hide();
+        connect(sheet, &QDialog::finished, status, [status] { setInlineMessage(status, {}, false); });
+
+        auto *exportButton = new QPushButton(QStringLiteral("Export CSV"));
+        exportButton->setObjectName(QStringLiteral("exportCsvAction"));
+        exportButton->setFixedHeight(32);
+        exportButton->setAutoDefault(false);
+        layout->addWidget(exportButton, 0, Qt::AlignLeft);
+        connect(exportButton, &QPushButton::clicked, sheet, [sheet, status, &controller] {
+            QFileDialog dialog(sheet, QStringLiteral("Export CSV"));
+            dialog.setAcceptMode(QFileDialog::AcceptSave);
+            dialog.setNameFilter(QStringLiteral("CSV files (*.csv)"));
+            dialog.setDefaultSuffix(QStringLiteral("csv"));
+            dialog.setDirectory(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
+            dialog.selectFile(QStringLiteral("student-budget.csv"));
+            if (dialog.exec() != QDialog::Accepted) return;
+
+            QString error;
+            if (controller.exportCsv(dialog.selectedFiles().constFirst(), &error))
+                setInlineMessage(status, QStringLiteral("CSV exported."), false);
+            else
+                setInlineMessage(status, QStringLiteral("CSV could not be exported: ") + error, true);
+        });
+        layout->addWidget(status);
+
+        auto *remove = new QPushButton(QStringLiteral("Delete Data"));
+        remove->setObjectName(QStringLiteral("deleteDataAction"));
+        remove->setFixedHeight(32);
+        remove->setAutoDefault(false);
+        layout->addWidget(remove, 0, Qt::AlignLeft);
+        connect(remove, &QPushButton::clicked, sheet, [sheet, status, &controller] {
+            if (!confirmDeletion(sheet, QStringLiteral("Delete all data?"),
+                                 QStringLiteral("Delete all budgets and expenses in the app? "
+                                                "This cannot be undone."),
+                                 QStringLiteral("Delete Data")))
+                return;
+            QString error;
+            if (controller.deleteAllData(&error))
+                setInlineMessage(status, QStringLiteral("All budgets and expenses deleted."), false);
+            else
+                setInlineMessage(status, QStringLiteral("Data could not be deleted: ") + error, true);
+        });
+        return sheet;
+    }
+
+    QSettings settings_ = navigationSettings();
+};
 
 QString textOnAccent(const QColor &accent) {
     const auto linear = [](qreal channel) {
@@ -180,20 +494,11 @@ QString keepDatesTogether(QString text) {
     return text.replace(date, QStringLiteral("\\1\u00a0\\2,\u00a0\\3"));
 }
 
-// Marks a button or field so setMobileView can give it the touch-target height.
-template <typename Widget>
-Widget *asControl(Widget *widget) {
-    widget->setProperty("control", true);
-    widget->setFixedHeight(kDesktopControlHeight);
-    return widget;
-}
-
 QLabel *makeLabel(const QString &text, int size, bool bold = false, bool muted = false) {
     auto *label = new QLabel(text);
     QFont font = label->font();
     font.setPointSize(size);
-    // Apple's headings use semibold, not bold (brief B7).
-    font.setWeight(bold ? QFont::DemiBold : QFont::Normal);
+    font.setBold(bold);
     label->setFont(font);
     label->setProperty("muted", muted);
     return label;
@@ -205,8 +510,6 @@ QProgressBar *makeSpendingProgress(const QString &accessibleName, int height) {
     progress->setAccessibleName(accessibleName);
     progress->setTextVisible(false);
     progress->setFixedHeight(height);
-    // The radius must stay at half the height, or Qt draws square ends.
-    progress->setProperty("slim", height < 6);
     progress->setValue(0);
     return progress;
 }
@@ -224,13 +527,14 @@ void addField(QFormLayout *form, const QString &text, QWidget *field) {
     auto *label = new QLabel(text);
     label->setFixedWidth(76);
     label->setBuddy(field);
-    asControl(field);
+    field->setFixedHeight(32);
     field->setAccessibleName(text);
     form->addRow(label, field);
 }
 
 QPushButton *makeButton(const QString &text, bool primary = false) {
-    auto *button = asControl(new QPushButton(text));
+    auto *button = new QPushButton(text);
+    button->setFixedHeight(32);
     button->setProperty("primary", primary);
     return button;
 }
@@ -248,10 +552,6 @@ QComboBox *makeCategoryPicker() {
     picker->addItems({QStringLiteral("Meal plan"), QStringLiteral("Groceries"),
                       QStringLiteral("Dining out"), QStringLiteral("Transport"),
                       QStringLiteral("School supplies"), QStringLiteral("Other")});
-    // Don't reserve the longest name's width, so two pickers fit side by side at 390px with
-    // the 13pt type; a long name is cut off in the closed box but shown in full in the list.
-    picker->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    picker->setMinimumContentsLength(6);
     return picker;
 }
 
@@ -278,8 +578,8 @@ QWidget *makeEmptyState(QTableWidget *table, const QString &title, const QString
     auto *content = new QVBoxLayout(empty);
     content->setSpacing(4);
     content->setAlignment(Qt::AlignCenter);
-    auto *titleLabel = makeLabel(title, 13, true);
-    auto *hintLabel = makeLabel(hint, 13, false, true);
+    auto *titleLabel = makeLabel(title, 12, true);
+    auto *hintLabel = makeLabel(hint, 11, false, true);
     titleLabel->setAlignment(Qt::AlignCenter);
     hintLabel->setAlignment(Qt::AlignCenter);
     content->addWidget(titleLabel);
@@ -305,6 +605,14 @@ void fillRow(QTableWidget *table, int row, const QStringList &values) {
     }
 }
 
+void fillDatedExpenses(QTableWidget *table, const QVector<ExpenseRow> &expenses) {
+    table->setRowCount(expenses.size());
+    for (int index = 0; index < expenses.size(); ++index) {
+        const auto &expense = expenses.at(index);
+        fillRow(table, index, {expense.date, expense.amount});
+    }
+}
+
 void alignColumns(QTableWidget *table, const QList<int> &moneyColumns) {
     for (int col = 0; col < table->columnCount(); ++col) {
         const auto alignment = moneyColumns.contains(col) ? Qt::AlignRight : Qt::AlignLeft;
@@ -324,7 +632,6 @@ QColor warningColor() {
     return QColor(dark ? QStringLiteral("#ffb74d") : QStringLiteral("#8a5300"));
 }
 
-
 QVBoxLayout *makePageLayout(QWidget *page) {
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(16, 16, 16, 16);
@@ -333,221 +640,396 @@ QVBoxLayout *makePageLayout(QWidget *page) {
 }
 }  // namespace
 
+class WeeklySpendingPlot : public QWidget {
+public:
+    WeeklySpendingPlot() {
+        setObjectName(QStringLiteral("weeklySpendingPlot"));
+        setAccessibleName(QStringLiteral("Weekly spending chart, oldest week first"));
+        setFixedHeight(142);
+    }
+
+    void setSpending(const WeeklySpending &spending) {
+        spending_ = spending;
+        QStringList weeks;
+        for (const auto &week : spending_.weeks)
+            weeks.append(QStringLiteral("%1, %2").arg(week.period, week.amount));
+        setAccessibleDescription(weeks.join(QStringLiteral(". ")));
+        update();
+    }
+
+    void setColors(const QColor &accent, const QColor &grid, const QColor &muted) {
+        accent_ = accent;
+        grid_ = grid;
+        muted_ = muted;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        const QFont labels = labelFont();
+        const QFontMetrics metrics(labels, this);
+        const QRectF plot = plotBounds(metrics);
+        const qreal columnWidth = plot.width() / WeeklySpending::weekCount;
+        const qreal labelHeight = metrics.height();
+
+        QPainter painter(this);
+        painter.setFont(labels);
+        const std::array<QString, 3> ticks{spending_.topTick, spending_.middleTick, QStringLiteral("$0")};
+        for (size_t index = 0; index < ticks.size(); ++index) {
+            const qreal y = plot.top() + index * plot.height() / 2;
+            painter.setPen(grid_);
+            painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
+            painter.setPen(muted_);
+            const QRectF label(0, y - labelHeight / 2, plot.left() - 8, labelHeight);
+            painter.drawText(label, Qt::AlignRight | Qt::AlignVCenter,
+                             metrics.elidedText(ticks.at(index), Qt::ElideRight, int(label.width())));
+        }
+
+        painter.setRenderHint(QPainter::Antialiasing);
+        const qreal barWidth = qMin(42.0, columnWidth * 0.62);
+        QFont values = labels;
+        values.setBold(true);
+        const QFontMetrics valueMetrics(values, this);
+        const int available = int(columnWidth) - 4;
+        for (int index = 0; index < WeeklySpending::weekCount; ++index) {
+            const auto &week = spending_.weeks.at(index);
+            const qreal x = plot.left() + index * columnWidth;
+            const qreal barHeight = week.fraction * plot.height();
+            const qreal barTop = plot.bottom() - barHeight;
+            if (barHeight > 0) {
+                painter.setBrush(accent_);
+                painter.setPen(Qt::NoPen);
+                const QRectF bar(x + (columnWidth - barWidth) / 2, barTop, barWidth, barHeight);
+                const qreal bottomRadius = qMin(3.0, qMin(bar.width(), bar.height()) / 2);
+                const qreal topRadius = qMin(7.0, qMin(bar.width() / 2, bar.height() - bottomRadius));
+                const qreal topDiameter = 2 * topRadius;
+                const qreal bottomDiameter = 2 * bottomRadius;
+
+                QPainterPath shape(QPointF(bar.left() + topRadius, bar.top()));
+                shape.arcTo(bar.right() - topDiameter, bar.top(), topDiameter, topDiameter, 90, -90);
+                shape.arcTo(bar.right() - bottomDiameter, bar.bottom() - bottomDiameter,
+                            bottomDiameter, bottomDiameter, 0, -90);
+                shape.arcTo(bar.left(), bar.bottom() - bottomDiameter,
+                            bottomDiameter, bottomDiameter, -90, -90);
+                shape.arcTo(bar.left(), bar.top(), topDiameter, topDiameter, 180, -90);
+                shape.closeSubpath();
+                painter.drawPath(shape);
+            }
+            painter.setPen(palette().color(QPalette::WindowText));
+            painter.setFont(values);
+            const QRectF amountRect(x, barTop - labelHeight - 3, columnWidth, labelHeight);
+            painter.drawText(amountRect, Qt::AlignCenter,
+                             valueMetrics.elidedText(week.amount, Qt::ElideRight, available));
+            painter.setFont(labels);
+            painter.setPen(muted_);
+            const QRectF dateRect(x, plot.bottom() + 5, columnWidth, labelHeight);
+            painter.drawText(dateRect, Qt::AlignCenter,
+                             metrics.elidedText(week.startLabel, Qt::ElideRight, available));
+        }
+    }
+
+    bool event(QEvent *event) override {
+        if (event->type() != QEvent::ToolTip) return QWidget::event(event);
+
+        auto *help = static_cast<QHelpEvent *>(event);
+        const QRectF plot = plotBounds(QFontMetrics(labelFont(), this));
+        const int x = help->pos().x();
+        if (x < plot.left() || x >= plot.right()) {
+            QToolTip::hideText();
+            event->ignore();
+            return true;
+        }
+        const int index = int((x - plot.left()) * WeeklySpending::weekCount / plot.width());
+        const auto &week = spending_.weeks.at(index);
+        QToolTip::showText(help->globalPos(), QStringLiteral("%1\n%2 spent").arg(week.period, week.amount), this);
+        return true;
+    }
+
+private:
+    QFont labelFont() const {
+        QFont labels = font();
+        labels.setPointSize(11);
+        return labels;
+    }
+
+    QRectF plotBounds(const QFontMetrics &metrics) const {
+        const int tickWidth = qMax(metrics.horizontalAdvance(spending_.topTick),
+                                   metrics.horizontalAdvance(spending_.middleTick));
+        const int left = qMin(width() / 4, tickWidth + 12);
+        const int top = metrics.height() + 4;
+        const int bottom = height() - metrics.height() - 6;
+        return QRectF(left, top, width() - left, bottom - top);
+    }
+
+    WeeklySpending spending_;
+    QColor accent_;
+    QColor grid_;
+    QColor muted_;
+};
+
+class BudgetPageStack : public QStackedWidget {
+public:
+    BudgetPageStack() : outgoing_(new QLabel(this)), opacity_(new QGraphicsOpacityEffect(outgoing_)) {
+        outgoing_->setObjectName(QStringLiteral("budgetPageFade"));
+        outgoing_->setAttribute(Qt::WA_TransparentForMouseEvents);
+        outgoing_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        outgoing_->setGraphicsEffect(opacity_);
+        outgoing_->hide();
+
+        fade_.setDuration(kNavigationFadeDuration);
+        fade_.setStartValue(1.0);
+        fade_.setEndValue(0.0);
+        fade_.setEasingCurve(QEasingCurve::OutQuad);
+        connect(&fade_, &QVariantAnimation::valueChanged, opacity_, [this](const QVariant &value) {
+            opacity_->setOpacity(value.toReal());
+        });
+        connect(&fade_, &QVariantAnimation::finished, this, &BudgetPageStack::stopFade);
+    }
+
+    void showPage(QWidget *page) {
+        if (page == currentWidget()) return;
+
+        QPixmap frame;
+        if (isVisible() && settings_.value(kAnimateTabChanges, true).toBool() &&
+            allowsNavigationAnimation(*this)) {
+            // Capture the visible blend when Back is pressed partway through a fade.
+            frame = grab();
+        }
+        stopFade();
+        setCurrentWidget(page);
+        if (frame.isNull()) return;
+
+        outgoing_->setGeometry(rect());
+        outgoing_->setPixmap(frame);
+        opacity_->setOpacity(1.0);
+        outgoing_->raise();
+        outgoing_->show();
+        fade_.start();
+    }
+
+protected:
+    bool event(QEvent *event) override {
+        switch (event->type()) {
+        case QEvent::Hide:
+        case QEvent::Resize:
+        case QEvent::StyleChange:
+        case QEvent::PaletteChange:
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        case QEvent::DevicePixelRatioChange:
+#endif
+            stopFade();
+            break;
+        default:
+            break;
+        }
+        return QStackedWidget::event(event);
+    }
+
+private:
+    void stopFade() {
+        fade_.stop();
+        outgoing_->hide();
+        outgoing_->clear();
+    }
+
+    QSettings settings_ = navigationSettings();
+    QLabel *outgoing_;
+    QGraphicsOpacityEffect *opacity_;
+    QVariantAnimation fade_;
+};
+
+class ExpenseSheet : public QWidget {
+public:
+    ExpenseSheet(QWidget *background, QWidget *form, QWidget *parent)
+        : QWidget(parent), background_(background), panel_(new QScrollArea(this)), form_(form) {
+        setObjectName(QStringLiteral("expenseSheet"));
+        setAccessibleName(QStringLiteral("Log an expense"));
+        panel_->setObjectName(QStringLiteral("expenseSheetPanel"));
+        panel_->setWidgetResizable(true);
+        panel_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        panel_->setWidget(form_);
+        hide();
+
+        slide_.setEasingCurve(QEasingCurve::OutCubic);
+        connect(&slide_, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+            progress_ = value.toReal();
+            positionPanel();
+        });
+        connect(&slide_, &QVariantAnimation::finished, this, [this] {
+            if (closing_) finishDismissal();
+        });
+        auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+        escape->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(escape, &QShortcut::activated, this, &ExpenseSheet::dismiss);
+    }
+
+    bool acceptsInput() const { return isVisible() && !closing_; }
+
+    void open(QWidget *source, QWidget *firstField) {
+        if (isVisible()) return;
+        source_ = source;
+        closing_ = false;
+        progress_ = 0;
+        panel_->setEnabled(true);
+        positionPanel();
+        raise();
+        show();
+        background_->setEnabled(false);
+        firstField->setFocus();
+        animateTo(1);
+    }
+
+    void dismiss() {
+        if (!acceptsInput()) return;
+        closing_ = true;
+        panel_->setEnabled(false);
+        animateTo(0);
+    }
+
+    void positionPanel() {
+        constexpr int inset = 14;
+        const int panelWidth = qMax(0, qMin(460, width() - 2 * inset));
+        const int desiredHeight = form_->layout()->hasHeightForWidth()
+            ? form_->layout()->totalHeightForWidth(panelWidth - 2) : form_->sizeHint().height();
+        const int panelHeight = qMax(0, qMin(height() - 2 * inset, desiredHeight + 2));
+        const int distance = panelHeight + inset;
+        const QRect bounds((width() - panelWidth) / 2, height() - qRound(progress_ * distance),
+                           panelWidth, panelHeight);
+        const bool sizeChanged = bounds.size() != panel_->size();
+        panel_->setGeometry(bounds);
+        if (sizeChanged) {
+            // The scroll area's child viewport also needs to be clipped to the rounded panel.
+            QPainterPath outline;
+            outline.addRoundedRect(QRectF(panel_->rect()), 12, 12);
+            panel_->setMask(QRegion(outline.toFillPolygon().toPolygon()));
+        }
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.fillRect(rect(), QColor(0, 0, 0, qRound(102 * progress_)));
+    }
+
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        positionPanel();
+    }
+
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && !panel_->geometry().contains(event->pos()))
+            dismiss();
+        event->accept();
+    }
+
+private:
+    void animateTo(qreal position) {
+        slide_.stop();
+        if (!settings_.value(kAnimateTabChanges, true).toBool() || !allowsNavigationAnimation(*this)) {
+            progress_ = position;
+            positionPanel();
+            if (closing_) finishDismissal();
+            return;
+        }
+        slide_.setStartValue(progress_);
+        slide_.setEndValue(position);
+        slide_.setDuration(closing_ ? 150 : 200);
+        slide_.start();
+    }
+
+    void finishDismissal() {
+        hide();
+        background_->setEnabled(true);
+        if (source_) source_->setFocus();
+        source_.clear();
+    }
+
+    QSettings settings_ = navigationSettings();
+    QWidget *background_;
+    QScrollArea *panel_;
+    QWidget *form_;
+    QPointer<QWidget> source_;
+    QVariantAnimation slide_;
+    qreal progress_ = 0;
+    bool closing_ = false;
+};
+
 BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     : QWidget(parent), controller_(controller) {
     setWindowTitle(QStringLiteral("SCU Student Budget"));
-    resize(kSideNavWidth + 840, 720);
     QFont bodyFont = font();
-    bodyFont.setPointSize(13);
-    // Equal-width digits keep money amounts lined up (brief A13).
-    bodyFont.setFeature(QFont::Tag("tnum"), 1);
+    bodyFont.setPointSize(12);
     setFont(bodyFont);
 
-    auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(0);
-    // On macOS this is the system menu bar; elsewhere the layout puts it above the pages.
-    root->setMenuBar(makeMenuBar());
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(20, 18, 20, 18);
+    layout->setSpacing(12);
 
-    auto *body = new QHBoxLayout;
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(0);
-    sideNav_ = makeNavigation(false, sideButtons_);
-    body->addWidget(sideNav_);
+    pages_ = new BudgetPageStack;
+    mainPage_ = new QWidget;
+    auto *mainLayout = new QVBoxLayout(mainPage_);
+    mainLayout->setContentsMargins(0, 0, 0, 0);
+    mainLayout->setSpacing(6);
+    pages_->addWidget(mainPage_);
+    budgetOverviewPage_ = makeBudgetOverviewPage();
+    pages_->addWidget(budgetOverviewPage_);
+    expenseHistoryPage_ = makeExpenseHistoryPage();
+    pages_->addWidget(expenseHistoryPage_);
+    layout->addWidget(pages_, 1);
 
-    auto *content = new QWidget;
-    content->setObjectName(QStringLiteral("content"));
-    contentLayout_ = new QVBoxLayout(content);
-    contentLayout_->setContentsMargins(kDesktopMargin, 18, kDesktopMargin, 18);
-    contentLayout_->setSpacing(10);
-    pageTitle_ = makeLabel(QString(), 20, true);
-    pageTitle_->setContentsMargins(16, 0, 16, 0);
-    pageTitle_->setAccessibleDescription(QStringLiteral("Current page"));
-    contentLayout_->addWidget(pageTitle_);
-
-    pages_ = new QStackedWidget;
-    pages_->setObjectName(QStringLiteral("pages"));
-    pages_->setAccessibleName(QStringLiteral("Pages"));
-    pages_->insertWidget(Dashboard, makeHomePage());
-    pages_->insertWidget(Recurring, makeRecurringPage());
-    pages_->insertWidget(Spending, makeBudgetsPage());
-    pages_->insertWidget(Transactions, makeExpensesPage());
-    contentLayout_->addWidget(pages_, 1);
-
+    auto *navigation = new NavigationTabs;
+    tabs_ = navigation;
+    tabs_->setObjectName(QStringLiteral("navigationTabs"));
+    tabs_->setAccessibleName(QStringLiteral("Main navigation"));
+    tabs_->tabBar()->setObjectName(QStringLiteral("mainNavigation"));
+    const int homeTab = tabs_->addTab(makeHomePage(), QStringLiteral("Home"));
+    // Reserve the middle slot for the action so Home and Budgets still sit around the +.
+    const int expenseSlot = tabs_->addTab(new QWidget, QString());
+    tabs_->setTabEnabled(expenseSlot, false);
     connect(recentExpensesAction_, &QPushButton::clicked, this, [this] {
-        showPage(Transactions);
-        if (expensesTable_->rowCount() > 0) expensesTable_->setFocus();
-        else expenseAmount_->setFocus();
+        if (expensesTable_->rowCount() == 0) {
+            openExpenseSheet(recentExpensesAction_);
+            return;
+        }
+        pages_->showPage(expenseHistoryPage_);
+        expensesTable_->setFocus();
     });
-    connect(addBudgetAction_, &QPushButton::clicked, this, [this] {
-        showPage(Spending);
+    const int budgetsTab = tabs_->addTab(makeBudgetsPage(), QStringLiteral("Budgets"));
+    auto *expenseButton = navigation->addExpenseButton(expenseSlot);
+    connect(expenseButton, &QToolButton::clicked, this, [this, expenseButton] {
+        openExpenseSheet(expenseButton);
+    });
+    connect(addBudgetAction_, &QPushButton::clicked, this, [this, budgetsTab] {
+        tabs_->setCurrentIndex(budgetsTab);
         budgetAmount_->setFocus();
     });
-    connect(pages_, &QStackedWidget::currentChanged, this, [this](int page) {
-        if (page == Dashboard) showHome(controller_.screen());
+    connect(tabs_, &QTabWidget::currentChanged, this, [this, homeTab](int tab) {
+        if (tab == homeTab) showHome(controller_.screen());
     });
-
     feedback_ = new QLabel;
     feedback_->setAccessibleDescription(QStringLiteral("Status"));
     feedback_->setWordWrap(true);
-    feedback_->setContentsMargins(16, 0, 16, 0);
     feedback_->hide();
-    contentLayout_->addWidget(feedback_);
-    body->addWidget(content, 1);
-    root->addLayout(body, 1);
-
-    bottomNav_ = makeNavigation(true, bottomButtons_);
-    bottomNav_->hide();
-    root->addWidget(bottomNav_);
-    for (QButtonGroup *group : {sideButtons_, bottomButtons_}) {
-        connect(group, &QButtonGroup::idClicked, this, [this](int page) {
-            showPage(Page(page));
-            if (page == Transactions) expenseAmount_->setFocus();
-        });
-    }
-
-    showPage(Dashboard);
+    auto *header = new QHBoxLayout;
+    header->setContentsMargins(16, 0, 16, 0);
+    header->addWidget(feedback_, 1);
+    header->addStretch();
+    header->addWidget(navigation->makeSettingsButton(controller_), 0, Qt::AlignTop);
+    mainLayout->addLayout(header);
+    mainLayout->addWidget(tabs_, 1);
+    expenseSheet_ = new ExpenseSheet(pages_, makeExpenseForm(), this);
+    const QSize startupSize(500, 700);
+    updateResponsiveLayout(startupSize.width());
     applyAppearance();
-    setMobileView(viewSettings().value(kMobileViewKey, false).toBool());
-}
-
-QWidget *BudgetView::makeNavigation(bool bottomBar, QButtonGroup *&buttons) {
-    auto *nav = new QWidget;
-    nav->setObjectName(bottomBar ? QStringLiteral("bottomNav") : QStringLiteral("sideNav"));
-    nav->setAccessibleName(QStringLiteral("Main navigation"));
-    buttons = new QButtonGroup(nav);
-    buttons->setExclusive(true);
-
-    QBoxLayout *layout = nullptr;
-    if (bottomBar) {
-        layout = new QHBoxLayout(nav);
-        layout->setContentsMargins(0, 0, 0, 4);
-        layout->setSpacing(0);
-    } else {
-        nav->setFixedWidth(kSideNavWidth);
-        layout = new QVBoxLayout(nav);
-        layout->setContentsMargins(12, 18, 12, 18);
-        layout->setSpacing(2);
-        auto *brand = new QHBoxLayout;
-        brand->setContentsMargins(6, 0, 0, 14);
-        brand->setSpacing(8);
-        auto *logo = new QLabel;
-        logo->setPixmap(QPixmap(QStringLiteral(":/ui/student-mascot.png")));
-        logo->setScaledContents(true);
-        logo->setFixedSize(28, 28);
-        brand->addWidget(logo);
-        auto *name = makeLabel(QStringLiteral("Student Budget"), 15, true);
-        brand->addWidget(name, 1);
-        layout->addLayout(brand);
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    if (isWindow()) {
+        setWindowFlags(windowFlags() | Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint);
+        // Initialize the native title bar before setting the full window size.
+        create();
     }
-
-    for (int page = 0; page < PageCount; ++page) {
-        const QString label = QString::fromLatin1(kNavItems[page].label);
-        QAbstractButton *button = nullptr;
-        if (bottomBar) {
-            auto *tool = new QToolButton;
-            tool->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-            tool->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            tool->setFixedHeight(62);
-            button = tool;
-        } else {
-            auto *push = new QPushButton;
-            push->setFixedHeight(40);
-            button = push;
-        }
-        button->setText(label);
-        button->setIconSize(QSize(22, 22));
-        button->setCheckable(true);
-        button->setProperty("navButton", true);
-        button->setToolTip(QString::fromLatin1(kNavItems[page].tip));
-        button->setAccessibleName(label);
-        buttons->addButton(button, page);
-        layout->addWidget(button);
-    }
-    if (!bottomBar) layout->addStretch(1);
-    return nav;
-}
-
-void BudgetView::showPage(Page page) {
-    for (QButtonGroup *group : {sideButtons_, bottomButtons_})
-        if (group) group->button(page)->setChecked(true);
-    pageTitle_->setText(QString::fromLatin1(kNavItems[page].label));
-    pages_->setCurrentIndex(page);
-}
-
-void BudgetView::applyNavigationIcons() {
-    const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
-    // The stylesheet's muted and link colors, so each icon matches its label.
-    const QColor normal(dark ? QStringLiteral("#afb3ba") : QStringLiteral("#5b6169"));
-    const QColor selected(dark ? QStringLiteral("#92baff") : QStringLiteral("#1758b5"));
-    for (int page = 0; page < PageCount; ++page) {
-        QIcon icon;
-        icon.addPixmap(navIconPixmap(page, normal), QIcon::Normal, QIcon::Off);
-        icon.addPixmap(navIconPixmap(page, selected), QIcon::Normal, QIcon::On);
-        for (QButtonGroup *group : {sideButtons_, bottomButtons_})
-            group->button(page)->setIcon(icon);
-    }
-}
-
-QMenuBar *BudgetView::makeMenuBar() {
-    auto *menuBar = new QMenuBar(this);
-    QMenu *viewMenu = menuBar->addMenu(QStringLiteral("View"));
-    auto *choices = new QActionGroup(this);
-    desktopViewAction_ = viewMenu->addAction(QStringLiteral("Desktop view"));
-    desktopViewAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_1));
-    mobileViewAction_ = viewMenu->addAction(QStringLiteral("Mobile view"));
-    mobileViewAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_2));
-    mobileViewAction_->setToolTip(QStringLiteral("Preview the app at a phone's width."));
-    for (QAction *action : {desktopViewAction_, mobileViewAction_}) {
-        action->setCheckable(true);
-        choices->addAction(action);
-    }
-    desktopViewAction_->setChecked(true);
-    connect(desktopViewAction_, &QAction::triggered, this, [this] { setMobileView(false); });
-    connect(mobileViewAction_, &QAction::triggered, this, [this] { setMobileView(true); });
-    return menuBar;
-}
-
-void BudgetView::setMobileView(bool mobile) {
-    (mobile ? mobileViewAction_ : desktopViewAction_)->setChecked(true);
-    viewSettings().setValue(kMobileViewKey, mobile);
-    if (mobile == mobileView_) return;
-    mobileView_ = mobile;
-    applyControlHeight();
-    applyAppearance();
-
-    const int margin = mobile ? kMobileMargin : kDesktopMargin;
-    contentLayout_->setContentsMargins(margin, mobile ? 12 : 18, margin, mobile ? 8 : 18);
-    sideNav_->setVisible(!mobile);
-    bottomNav_->setVisible(mobile);
-    if (mobile) {
-        desktopSize_ = size();
-        // Stack first: the side-by-side layout needs more than a phone's width, and the window
-        // cannot shrink below the minimum of the layout it has at that moment.
-        applyCompactLayout(true);
-        layout()->activate();
-        // Only a maximum: the layout keeps setting the minimum, so content is never cut off,
-        // and leaving mobile view has nothing to undo but this cap.
-        setMaximumWidth(kMobileWidth);
-        // A phone's height, unless the screen is shorter; the height can still be dragged.
-        const QScreen *display = screen();
-        const int available = display ? display->availableGeometry().height() - 40 : kMobileHeight;
-        resize(kMobileWidth, qMin(kMobileHeight, available));
-    } else {
-        setMaximumWidth(QWIDGETSIZE_MAX);
-        resize(desktopSize_.isValid() ? desktopSize_ : QSize(kSideNavWidth + 840, 720));
-        applyCompactLayout(width() - kSideNavWidth < kCompactWidth);
-    }
-}
-
-int BudgetView::controlHeight() const {
-    return mobileView_ ? kMobileControlHeight : kDesktopControlHeight;
-}
-
-void BudgetView::applyControlHeight(QWidget *root) {
-    for (QWidget *widget : (root ? root : this)->findChildren<QWidget *>()) {
-        if (widget->property("control").toBool()) widget->setFixedHeight(controlHeight());
-    }
+#endif
+    resize(startupSize);
 }
 
 QWidget *BudgetView::makeHomePage() {
@@ -567,11 +1049,11 @@ QWidget *BudgetView::makeHomePage() {
 
     auto *balance = new QVBoxLayout;
     balance->setSpacing(3);
-    balance->addWidget(makeLabel(QStringLiteral("Remaining budget"), 13, true));
-    remaining_ = makeLabel(QStringLiteral("$0.00"), 34, true);
+    balance->addWidget(makeLabel(QStringLiteral("Remaining budget"), 12, true));
+    remaining_ = makeLabel(QStringLiteral("$0.00"), 38, true);
     remaining_->setAccessibleDescription(QStringLiteral("Remaining budget"));
     balance->addWidget(remaining_);
-    dailyAllowance_ = makeLabel(QString(), 13, false, true);
+    dailyAllowance_ = makeLabel(QString(), 12, false, true);
     dailyAllowance_->setTextFormat(Qt::PlainText);
     balance->addWidget(dailyAllowance_);
     homeSummary_->addLayout(balance, 1);
@@ -580,8 +1062,8 @@ QWidget *BudgetView::makeHomePage() {
     spending->setSpacing(7);
     spending->addStretch();
     auto *totals = new QHBoxLayout;
-    totalSpending_ = makeLabel(QString(), 13, true);
-    totalBudget_ = makeLabel(QString(), 13, true);
+    totalSpending_ = makeLabel(QString(), 11, true);
+    totalBudget_ = makeLabel(QString(), 11, true);
     totals->addWidget(totalSpending_);
     totals->addStretch();
     totals->addWidget(totalBudget_);
@@ -639,14 +1121,51 @@ QWidget *BudgetView::makeHomePage() {
     empty->addWidget(homeMascot_);
     auto *emptyContent = new QVBoxLayout;
     emptyContent->setSpacing(5);
-    activeBudgetsEmptyTitle_ = makeLabel(QString(), 13, true);
+    activeBudgetsEmptyTitle_ = makeLabel(QString(), 12, true);
     emptyContent->addWidget(activeBudgetsEmptyTitle_);
     addBudgetAction_ = makeButton(QStringLiteral("Add a budget"), true);
     emptyContent->addWidget(addBudgetAction_, 0, Qt::AlignLeft);
     empty->addLayout(emptyContent);
     empty->addStretch();
     budgets->addWidget(activeBudgetsEmpty_);
-    homeColumns_->addWidget(budgetPanel, 6, Qt::AlignTop);
+
+    auto *budgetColumn = new QWidget;
+    auto *budgetCards = new QVBoxLayout(budgetColumn);
+    budgetCards->setContentsMargins(0, 0, 0, 0);
+    budgetCards->setSpacing(12);
+    budgetCards->addWidget(budgetPanel);
+    homeColumns_->addWidget(budgetColumn, 6, Qt::AlignTop);
+
+    auto *weeklySpending = new QWidget;
+    weeklySpending->setObjectName(QStringLiteral("weeklySpending"));
+    weeklySpending->setProperty("pageCard", true);
+    auto *weeklyLayout = new QVBoxLayout(weeklySpending);
+    weeklyLayout->setContentsMargins(15, 12, 15, 12);
+    weeklyLayout->setSpacing(5);
+
+    auto *weeklyHeader = new QHBoxLayout;
+    auto *weeklyHeading = new QVBoxLayout;
+    weeklyHeading->setSpacing(2);
+    weeklyHeading->addWidget(makeLabel(QStringLiteral("Weekly spending"), 15, true));
+    weeklySpendingPeriod_ = makeLabel(QString(), 11, false, true);
+    weeklySpendingPeriod_->setObjectName(QStringLiteral("weeklySpendingPeriod"));
+    weeklySpendingPeriod_->setWordWrap(true);
+    weeklyHeading->addWidget(weeklySpendingPeriod_);
+    weeklyHeader->addLayout(weeklyHeading);
+    weeklySpendingTotal_ = makeLabel(QString(), 11, false, true);
+    weeklySpendingTotal_->setObjectName(QStringLiteral("weeklySpendingTotal"));
+    weeklySpendingTotal_->setWordWrap(true);
+    weeklySpendingTotal_->setAlignment(Qt::AlignRight | Qt::AlignTop);
+    weeklyHeader->addWidget(weeklySpendingTotal_, 1, Qt::AlignTop);
+    weeklyLayout->addLayout(weeklyHeader);
+
+    weeklySpendingPlot_ = new WeeklySpendingPlot;
+    weeklyLayout->addWidget(weeklySpendingPlot_);
+    weeklySpendingEmpty_ = makeLabel(QStringLiteral("No spending in the past four weeks."),
+                                    11, false, true);
+    weeklySpendingEmpty_->setWordWrap(true);
+    weeklyLayout->addWidget(weeklySpendingEmpty_);
+    budgetCards->addWidget(weeklySpending);
 
     auto *activityPanel = new QWidget;
     activityPanel->setProperty("pageCard", true);
@@ -654,7 +1173,7 @@ QWidget *BudgetView::makeHomePage() {
     activity->setContentsMargins(15, 12, 15, 12);
     activity->setSpacing(0);
     auto *heading = new QHBoxLayout;
-    heading->addWidget(makeLabel(QStringLiteral("Recent activity"), 15, true));
+    heading->addWidget(makeLabel(QStringLiteral("Recent transactions"), 15, true));
     heading->addStretch();
     recentExpensesAction_ = new QPushButton;
     recentExpensesAction_->setObjectName(QStringLiteral("recentExpensesAction"));
@@ -667,10 +1186,10 @@ QWidget *BudgetView::makeHomePage() {
         expense.container->setProperty("recentExpenseRow", true);
         auto *row = new QHBoxLayout(expense.container);
         row->setContentsMargins(0, 7, 0, 7);
-        expense.category = makeLabel(QString(), 13);
+        expense.category = makeLabel(QString(), 12);
         expense.category->setTextFormat(Qt::PlainText);
-        expense.date = makeLabel(QString(), 13, false, true);
-        expense.amount = makeLabel(QString(), 13, true);
+        expense.date = makeLabel(QString(), 11, false, true);
+        expense.amount = makeLabel(QString(), 12, true);
         auto *details = new QVBoxLayout;
         details->setSpacing(2);
         details->addWidget(expense.category);
@@ -680,13 +1199,103 @@ QWidget *BudgetView::makeHomePage() {
         row->addWidget(expense.amount);
         activity->addWidget(expense.container);
     }
-    recentExpensesEmpty_ = makeLabel(QStringLiteral("No expenses yet."), 13, false, true);
+    recentExpensesEmpty_ = makeLabel(QStringLiteral("No expenses yet."), 12, false, true);
     activity->addWidget(recentExpensesEmpty_);
     homeColumns_->addWidget(activityPanel, 5, Qt::AlignTop);
     layout->addLayout(homeColumns_);
     layout->addStretch(1);
     scroll->setWidget(page);
     return scroll;
+}
+
+QWidget *BudgetView::makeBudgetOverviewPage() {
+    auto *page = new QWidget;
+    page->setObjectName(QStringLiteral("budgetOverviewPage"));
+    auto *layout = makePageLayout(page);
+
+    budgetOverviewBack_ = makeButton(QStringLiteral("← Home"));
+    budgetOverviewBack_->setObjectName(QStringLiteral("budgetOverviewBack"));
+    budgetOverviewBack_->setAccessibleName(QStringLiteral("Back to Home"));
+    budgetOverviewBack_->setFlat(true);
+    layout->addWidget(budgetOverviewBack_, 0, Qt::AlignLeft);
+    connect(budgetOverviewBack_, &QPushButton::clicked, this, &BudgetView::closeBudgetOverview);
+    auto *backShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), page);
+    backShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(backShortcut, &QShortcut::activated, this, &BudgetView::closeBudgetOverview);
+
+    auto *heading = new QVBoxLayout;
+    heading->setSpacing(4);
+    budgetOverviewTitle_ = makeLabel(QString(), 23, true);
+    budgetOverviewTitle_->setObjectName(QStringLiteral("budgetOverviewTitle"));
+    budgetOverviewTitle_->setTextFormat(Qt::PlainText);
+    budgetOverviewTitle_->setWordWrap(true);
+    heading->addWidget(budgetOverviewTitle_);
+    budgetOverviewPeriod_ = makeLabel(QString(), 11, false, true);
+    budgetOverviewPeriod_->setWordWrap(true);
+    heading->addWidget(budgetOverviewPeriod_);
+    layout->addLayout(heading);
+
+    auto *summary = new QWidget;
+    summary->setObjectName(QStringLiteral("budgetOverviewSummary"));
+    auto *amounts = new QVBoxLayout(summary);
+    amounts->setContentsMargins(18, 14, 18, 14);
+    amounts->setSpacing(8);
+    amounts->addWidget(makeLabel(QStringLiteral("Budget amount"), 12, true));
+    budgetOverviewAmount_ = makeLabel(QString(), 30, true);
+    budgetOverviewAmount_->setObjectName(QStringLiteral("budgetOverviewAmount"));
+    budgetOverviewAmount_->setWordWrap(true);
+    amounts->addWidget(budgetOverviewAmount_);
+
+    auto *totals = new QHBoxLayout;
+    budgetOverviewSpent_ = makeLabel(QString(), 12, true);
+    budgetOverviewSpent_->setObjectName(QStringLiteral("budgetOverviewSpent"));
+    budgetOverviewSpent_->setWordWrap(true);
+    totals->addWidget(budgetOverviewSpent_);
+    budgetOverviewBalance_ = makeLabel(QString(), 12, true);
+    budgetOverviewBalance_->setWordWrap(true);
+    budgetOverviewBalance_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    totals->addWidget(budgetOverviewBalance_);
+    amounts->addLayout(totals);
+    layout->addWidget(summary);
+
+    layout->addWidget(makeLabel(QStringLiteral("Transactions"), 15, true));
+    budgetOverviewTransactions_ = makeTable({QStringLiteral("Date"), QStringLiteral("Amount")});
+    budgetOverviewTransactions_->setObjectName(QStringLiteral("budgetOverviewTransactions"));
+    budgetOverviewTransactions_->setAccessibleName(QStringLiteral("Budget transactions"));
+    budgetOverviewTransactions_->setAccessibleDescription(QStringLiteral("Newest first."));
+    budgetOverviewTransactions_->setSelectionMode(QAbstractItemView::NoSelection);
+    alignColumns(budgetOverviewTransactions_, {1});
+    budgetOverviewEmpty_ = makeEmptyState(budgetOverviewTransactions_,
+        QStringLiteral("No transactions yet"),
+        QStringLiteral("Expenses must match the category and dates."));
+    layout->addWidget(budgetOverviewTransactions_, 1);
+    return page;
+}
+
+void BudgetView::openBudgetOverview(int row, QPushButton *source) {
+    const auto budget = controller_.budgetDetails(row);
+    if (!budget) return;
+
+    budgetOverviewSource_ = source;
+    budgetOverviewTitle_->setText(budget->category);
+    budgetOverviewPeriod_->setText(budget->period);
+    budgetOverviewAmount_->setText(budget->totalBudget);
+    budgetOverviewSpent_->setText(QStringLiteral("%1 spent").arg(budget->totalSpent));
+    budgetOverviewBalance_->setText(budget->balance);
+    budgetOverviewBalance_->setProperty("negative", budget->overBudget);
+    budgetOverviewBalance_->style()->unpolish(budgetOverviewBalance_);
+    budgetOverviewBalance_->style()->polish(budgetOverviewBalance_);
+    fillDatedExpenses(budgetOverviewTransactions_, budget->expenses);
+    budgetOverviewEmpty_->setVisible(budget->expenses.isEmpty());
+    pages_->showPage(budgetOverviewPage_);
+    budgetOverviewTransactions_->scrollToTop();
+    budgetOverviewBack_->setFocus();
+}
+
+void BudgetView::closeBudgetOverview() {
+    pages_->showPage(mainPage_);
+    if (budgetOverviewSource_) budgetOverviewSource_->setFocus();
+    budgetOverviewSource_.clear();
 }
 
 QWidget *BudgetView::makeActiveBudgetRow(const ActiveBudgetRow &budget) {
@@ -702,15 +1311,13 @@ QWidget *BudgetView::makeActiveBudgetRow(const ActiveBudgetRow &budget) {
     auto *category = new QPushButton(categoryText);
     category->setObjectName(QStringLiteral("homeBudgetLink"));
     category->setFlat(true);
-    category->setAccessibleName(QStringLiteral("View expenses for %1").arg(budget.category));
-    connect(category, &QPushButton::clicked, this, [this, row = budget.shownRow] {
-        showPage(Spending);
-        budgetsTable_->selectRow(row);
-        if (expandedBudgetRow_ != row) toggleBudgetDetails(row);
+    category->setAccessibleName(QStringLiteral("View budget overview for %1").arg(budget.category));
+    connect(category, &QPushButton::clicked, this, [this, category, row = budget.shownRow] {
+        openBudgetOverview(row, category);
     });
     heading->addWidget(category, 0, Qt::AlignLeft);
     heading->addStretch();
-    auto *amount = makeLabel(budget.balance, 13, true);
+    auto *amount = makeLabel(budget.balance, 12, true);
     amount->setProperty("negative", budget.overBudget);
     amount->setProperty("warning", budget.nearLimit);
     if (budget.nearLimit) amount->setToolTip(QStringLiteral("Near this budget's limit."));
@@ -723,7 +1330,7 @@ QWidget *BudgetView::makeActiveBudgetRow(const ActiveBudgetRow &budget) {
     timing->setToolTip(QStringLiteral("What is left, spread over the days left including today."));
     details->addWidget(timing);
     details->addStretch();
-    details->addWidget(makeLabel(budget.spending, 13, false, true));
+    details->addWidget(makeLabel(budget.spending, 11, false, true));
     layout->addLayout(details);
 
     auto *progress = makeSpendingProgress(QStringLiteral("%1 budget used").arg(budget.category), 4);
@@ -732,107 +1339,6 @@ QWidget *BudgetView::makeActiveBudgetRow(const ActiveBudgetRow &budget) {
     progress->setValue(budget.spendingPercent);
     layout->addWidget(progress);
     return widget;
-}
-
-QWidget *BudgetView::makeRecurringPage() {
-    auto *scroll = new QScrollArea;
-    scroll->setObjectName(QStringLiteral("recurringScroll"));
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    auto *page = new QWidget;
-    page->setObjectName(QStringLiteral("recurringPage"));
-    auto *layout = makePageLayout(page);
-
-    auto *incomePanel = new QWidget;
-    incomePanel->setProperty("pageCard", true);
-    auto *income = new QVBoxLayout(incomePanel);
-    income->setContentsMargins(15, 12, 15, 14);
-    income->setSpacing(4);
-    auto *incomeHeading = new QHBoxLayout;
-    incomeHeading->addWidget(makeLabel(QStringLiteral("Monthly income"), 15, true));
-    incomeHeading->addStretch();
-    recurringAction_ = new QPushButton;
-    recurringAction_->setObjectName(QStringLiteral("incomePlanAction"));
-    recurringAction_->setFlat(true);
-    connect(recurringAction_, &QPushButton::clicked, this, [this] { showIncomeSetup(false); });
-    incomeHeading->addWidget(recurringAction_);
-    income->addLayout(incomeHeading);
-    recurringIncome_ = makeLabel(QString(), 34, true);
-    recurringIncome_->setTextFormat(Qt::PlainText);
-    recurringIncome_->setAccessibleDescription(QStringLiteral("Monthly income"));
-    income->addWidget(recurringIncome_);
-    recurringLeft_ = makeLabel(QString(), 13, true);
-    recurringLeft_->setTextFormat(Qt::PlainText);
-    recurringLeft_->setWordWrap(true);
-    income->addWidget(recurringLeft_);
-    layout->addWidget(incomePanel);
-
-    auto *billsPanel = new QWidget;
-    billsPanel->setProperty("pageCard", true);
-    auto *bills = new QVBoxLayout(billsPanel);
-    bills->setContentsMargins(15, 12, 15, 12);
-    bills->setSpacing(0);
-    auto *billsHeading = new QHBoxLayout;
-    billsHeading->addWidget(makeLabel(QStringLiteral("Fixed bills"), 15, true));
-    billsHeading->addStretch();
-    recurringBillsTotal_ = makeLabel(QString(), 13, true);
-    recurringBillsTotal_->setAccessibleDescription(QStringLiteral("Fixed bills per month"));
-    billsHeading->addWidget(recurringBillsTotal_);
-    bills->addLayout(billsHeading);
-    recurringBillRows_ = new QVBoxLayout;
-    recurringBillRows_->setSpacing(0);
-    bills->addLayout(recurringBillRows_);
-    recurringEmpty_ = makeLabel(
-        QStringLiteral("No fixed bills yet. Add rent, utilities, or a phone plan to see what "
-                       "repeats every month."), 12, false, true);
-    recurringEmpty_->setWordWrap(true);
-    recurringEmpty_->setContentsMargins(0, 8, 0, 4);
-    bills->addWidget(recurringEmpty_);
-    layout->addWidget(billsPanel);
-    layout->addStretch(1);
-    scroll->setWidget(page);
-    return scroll;
-}
-
-void BudgetView::showRecurring(const BudgetScreen &screen) {
-    const bool hasPlan = !screen.monthlyIncome.isEmpty() || !screen.monthlyBills.isEmpty();
-    recurringAction_->setText(hasPlan ? QStringLiteral("Edit")
-                                      : QStringLiteral("Add income && bills"));  // && shows one &
-    recurringIncome_->setText(screen.monthlyIncome.isEmpty() ? QStringLiteral("Not set")
-                                                             : screen.monthlyIncome);
-    recurringIncome_->setProperty("muted", screen.monthlyIncome.isEmpty());
-    recurringLeft_->setVisible(!screen.leftAfterBills.isEmpty());
-    recurringLeft_->setText(QStringLiteral("%1 left after bills each month")
-                                .arg(screen.leftAfterBills));
-    recurringLeft_->setProperty("negative", screen.billsExceedIncome);
-    for (QWidget *widget : std::array<QWidget *, 2>{recurringIncome_, recurringLeft_}) {
-        widget->style()->unpolish(widget);
-        widget->style()->polish(widget);
-    }
-
-    recurringBillsTotal_->setText(screen.monthlyBills.isEmpty()
-        ? QString() : QStringLiteral("%1 / month").arg(screen.monthlyBills));
-    while (auto *item = recurringBillRows_->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
-    for (const BillRow &bill : screen.bills) {
-        auto *widget = new QWidget;
-        widget->setProperty("recentExpenseRow", true);
-        auto *row = new QHBoxLayout(widget);
-        row->setContentsMargins(0, 8, 0, 8);
-        auto *details = new QVBoxLayout;
-        details->setSpacing(2);
-        auto *name = makeLabel(bill.name, 13);
-        name->setTextFormat(Qt::PlainText);
-        details->addWidget(name);
-        details->addWidget(makeLabel(QStringLiteral("Every month"), 13, false, true));
-        row->addLayout(details);
-        row->addStretch();
-        row->addWidget(makeLabel(bill.amount, 13, true));
-        recurringBillRows_->addWidget(widget);
-    }
-    recurringEmpty_->setVisible(screen.bills.isEmpty());
 }
 
 QWidget *BudgetView::makeBudgetsPage() {
@@ -867,7 +1373,6 @@ QWidget *BudgetView::makeBudgetsPage() {
         controller_.requestDeleteBudget(selectedRow(budgetsTable_));
     });
     auto *budgetButtons = new QHBoxLayout;
-    budgetButtons_ = budgetButtons;
     budgetButtons->addWidget(addBudget);
     budgetButtons->addWidget(updateBudget);
     budgetButtons->addWidget(deleteBudget);
@@ -878,9 +1383,9 @@ QWidget *BudgetView::makeBudgetsPage() {
     layout->addWidget(budgetBox);
 
     auto *heading = new QHBoxLayout;
-    heading->addWidget(makeLabel(QStringLiteral("Budgets"), 13, true));
+    heading->addWidget(makeLabel(QStringLiteral("Budgets"), 12, true));
     heading->addStretch();
-    heading->addWidget(makeLabel(QStringLiteral("Double-click a budget to see its expenses"), 13, false, true));
+    heading->addWidget(makeLabel(QStringLiteral("Double-click a budget to see its expenses"), 11, false, true));
     layout->addLayout(heading);
     budgetsTable_ = makeTable({QStringLiteral("Category"), QStringLiteral("Total"),
                                QStringLiteral("Spent"), QStringLiteral("Left"),
@@ -928,9 +1433,9 @@ QWidget *BudgetView::makeBudgetDetailsPanel() {
 
     auto *header = new QHBoxLayout;
     auto *summary = new QVBoxLayout;
-    budgetDetailsPeriod_ = makeLabel(QString(), 13, false, true);
+    budgetDetailsPeriod_ = makeLabel(QString(), 11, false, true);
     budgetDetailsPeriod_->setWordWrap(true);  // the period and planned amount can outgrow a narrow window
-    budgetDetailsTotal_ = makeLabel(QString(), 13, true);
+    budgetDetailsTotal_ = makeLabel(QString(), 12, true);
     summary->addWidget(budgetDetailsPeriod_);
     summary->addWidget(budgetDetailsTotal_);
     header->addLayout(summary, 1);
@@ -971,11 +1476,7 @@ void BudgetView::toggleBudgetDetails(int row) {
     budgetDetailsTotal_->setProperty("negative", details->overBudget);
     budgetDetailsTotal_->style()->unpolish(budgetDetailsTotal_);
     budgetDetailsTotal_->style()->polish(budgetDetailsTotal_);
-    budgetDetailsTable_->setRowCount(details->expenses.size());
-    for (int index = 0; index < details->expenses.size(); ++index) {
-        const auto &expense = details->expenses.at(index);
-        fillRow(budgetDetailsTable_, index, {expense.date, expense.amount});
-    }
+    fillDatedExpenses(budgetDetailsTable_, details->expenses);
     budgetDetailsTable_->selectionModel()->clear();
     budgetDetailsTable_->scrollToTop();
     budgetDetailsEmpty_->setVisible(details->expenses.isEmpty());
@@ -990,42 +1491,39 @@ void BudgetView::hideBudgetDetails() {
     budgetDetailsPanel_->hide();
 }
 
-QWidget *BudgetView::makeExpensesPage() {
-    auto *scroll = new QScrollArea;
-    scroll->setObjectName(QStringLiteral("expenseScroll"));
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    auto *page = new QWidget;
-    page->setObjectName(QStringLiteral("expensePage"));
-    auto *layout = makePageLayout(page);
-    expenseColumns_ = new QHBoxLayout;
-    expenseColumns_->setSpacing(12);
-
+QWidget *BudgetView::makeExpenseForm() {
     auto *expenseBox = new QWidget;
-    expenseBox->setProperty("pageCard", true);
+    expenseBox->setObjectName(QStringLiteral("expenseSheetForm"));
     auto *expenseLayout = new QVBoxLayout(expenseBox);
-    expenseLayout->setContentsMargins(15, 12, 15, 12);
+    expenseLayout->setContentsMargins(17, 14, 17, 17);
     expenseLayout->setSpacing(10);
-    expenseLayout->addWidget(makeLabel(QStringLiteral("Log an expense"), 15, true));
+    auto *heading = new QHBoxLayout;
+    heading->addWidget(makeLabel(QStringLiteral("Log an expense"), 15, true), 1);
+    auto *cancel = makeButton(QStringLiteral("Cancel"));
+    cancel->setObjectName(QStringLiteral("cancelExpense"));
+    cancel->setFlat(true);
+    heading->addWidget(cancel);
+    expenseLayout->addLayout(heading);
+    connect(cancel, &QPushButton::clicked, this, [this] { expenseSheet_->dismiss(); });
 
     auto *amountCard = new QWidget;
     amountCard->setObjectName(QStringLiteral("quickExpenseAmountCard"));
     auto *amountLayout = new QVBoxLayout(amountCard);
     amountLayout->setContentsMargins(12, 9, 12, 9);
     amountLayout->setSpacing(3);
-    auto *amountLabel = makeLabel(QStringLiteral("Amount"), 13, false, true);
+    auto *amountLabel = makeLabel(QStringLiteral("Amount"), 11, false, true);
     amountLayout->addWidget(amountLabel);
     auto *amountRow = new QHBoxLayout;
     amountRow->setSpacing(4);
-    amountRow->addWidget(makeLabel(QStringLiteral("$"), 34, true, true));
+    amountRow->addWidget(makeLabel(QStringLiteral("$"), 29, true, true));
     expenseAmount_ = new QLineEdit;
     expenseAmount_->setObjectName(QStringLiteral("quickExpenseAmount"));
     expenseAmount_->setAccessibleName(QStringLiteral("Amount ($)"));
     expenseAmount_->setPlaceholderText(QStringLiteral("0.00"));
     expenseAmount_->setFixedHeight(44);
     QFont amountFont = expenseAmount_->font();
-    amountFont.setPointSize(34);
-    amountFont.setWeight(QFont::DemiBold);
+    amountFont.setPointSize(29);
+    amountFont.setBold(true);
     expenseAmount_->setFont(amountFont);
     amountLabel->setBuddy(expenseAmount_);
     amountRow->addWidget(expenseAmount_, 1);
@@ -1039,10 +1537,10 @@ QWidget *BudgetView::makeExpensesPage() {
     const auto addColumn = [fields](const QString &name, QWidget *input) {
         auto *column = new QVBoxLayout;
         column->setSpacing(4);
-        auto *label = makeLabel(name, 13, false, true);
+        auto *label = makeLabel(name, 11, false, true);
         label->setBuddy(input);
         input->setAccessibleName(name);
-        asControl(input);
+        input->setFixedHeight(32);
         column->addWidget(label);
         column->addWidget(input);
         fields->addLayout(column, 1);
@@ -1050,11 +1548,38 @@ QWidget *BudgetView::makeExpensesPage() {
     addColumn(QStringLiteral("Category"), expenseCategory_);
     addColumn(QStringLiteral("Date"), expenseDate_);
     expenseLayout->addLayout(fields);
+    expenseFeedback_ = makeLabel(QString(), 11);
+    expenseFeedback_->setObjectName(QStringLiteral("expenseFeedback"));
+    expenseFeedback_->setAccessibleDescription(QStringLiteral("Expense status"));
+    expenseFeedback_->setWordWrap(true);
+    expenseFeedback_->hide();
+    expenseLayout->addWidget(expenseFeedback_);
+
     auto *saveExpenseButton = makeButton(QStringLiteral("Save expense"), true);
+    saveExpenseButton->setObjectName(QStringLiteral("saveExpense"));
     connect(saveExpenseButton, &QPushButton::clicked, this, &BudgetView::saveExpense);
     connect(expenseAmount_, &QLineEdit::returnPressed, this, &BudgetView::saveExpense);
     expenseLayout->addWidget(saveExpenseButton);
-    expenseColumns_->addWidget(expenseBox, 5, Qt::AlignTop);
+    QWidget::setTabOrder(expenseAmount_, expenseCategory_);
+    QWidget::setTabOrder(expenseCategory_, expenseDate_);
+    QWidget::setTabOrder(expenseDate_, saveExpenseButton);
+    return expenseBox;
+}
+
+QWidget *BudgetView::makeExpenseHistoryPage() {
+    auto *page = new QWidget;
+    page->setObjectName(QStringLiteral("expenseHistoryPage"));
+    auto *layout = makePageLayout(page);
+
+    auto *back = makeButton(QStringLiteral("← Home"));
+    back->setProperty("pageBack", true);
+    back->setAccessibleName(QStringLiteral("Back to Home"));
+    back->setFlat(true);
+    layout->addWidget(back, 0, Qt::AlignLeft);
+    connect(back, &QPushButton::clicked, this, &BudgetView::closeExpenseHistory);
+    auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), page);
+    escape->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(escape, &QShortcut::activated, this, &BudgetView::closeExpenseHistory);
 
     auto *historyBox = new QWidget;
     historyBox->setProperty("pageCard", true);
@@ -1065,7 +1590,7 @@ QWidget *BudgetView::makeExpensesPage() {
     auto *historyTitle = new QVBoxLayout;
     historyTitle->setSpacing(3);
     historyTitle->addWidget(makeLabel(QStringLiteral("Expense history"), 15, true));
-    historyTitle->addWidget(makeLabel(QStringLiteral("Newest first"), 13, false, true));
+    historyTitle->addWidget(makeLabel(QStringLiteral("Newest first"), 11, false, true));
     historyHeading->addLayout(historyTitle);
     historyHeading->addStretch();
     auto *deleteExpense = makeButton(QStringLiteral("Delete expense"));
@@ -1088,19 +1613,31 @@ QWidget *BudgetView::makeExpensesPage() {
     expensesTable_->setItemDelegateForColumn(0, new ExpenseHistoryDelegate(expensesTable_));
     expensesEmpty_ = makeEmptyState(expensesTable_, QStringLiteral("No expenses yet"),
                                     QStringLiteral("Save an expense to see it here."));
-    history->addWidget(expensesTable_);
+    history->addWidget(expensesTable_, 1);
     connect(expensesTable_, &QTableWidget::itemSelectionChanged, this,
             [this, deleteExpense] { deleteExpense->setVisible(selectedRow(expensesTable_) >= 0); });
-    expenseColumns_->addWidget(historyBox, 6, Qt::AlignTop);
-    layout->addLayout(expenseColumns_);
-    layout->addStretch(1);
-    scroll->setWidget(page);
-    QWidget::setTabOrder(expenseAmount_, expenseCategory_);
-    QWidget::setTabOrder(expenseCategory_, expenseDate_);
-    QWidget::setTabOrder(expenseDate_, saveExpenseButton);
-    QWidget::setTabOrder(saveExpenseButton, expensesTable_);
+    layout->addWidget(historyBox, 1);
+    historyFeedback_ = new QLabel;
+    historyFeedback_->setAccessibleDescription(QStringLiteral("Status"));
+    historyFeedback_->setWordWrap(true);
+    historyFeedback_->hide();
+    layout->addWidget(historyFeedback_);
+    QWidget::setTabOrder(back, expensesTable_);
     QWidget::setTabOrder(expensesTable_, deleteExpense);
-    return scroll;
+    return page;
+}
+
+void BudgetView::closeExpenseHistory() {
+    pages_->showPage(mainPage_);
+    recentExpensesAction_->setFocus();
+}
+
+void BudgetView::openExpenseSheet(QWidget *source) {
+    setInlineMessage(expenseFeedback_, {}, false);
+    QRect bounds = rect();
+    bounds.setTop(pages_->y());
+    expenseSheet_->setGeometry(bounds);
+    expenseSheet_->open(source, expenseAmount_);
 }
 
 void BudgetView::applyAppearance() {
@@ -1114,39 +1651,69 @@ void BudgetView::applyAppearance() {
 #else
     const QColor accent = colors.color(QPalette::Active, QPalette::Highlight);
 #endif
+    const QString muted = dark ? QStringLiteral("#afb3ba") : QStringLiteral("#5b6169");
+    const QString grid = dark ? QStringLiteral("#424449") : QStringLiteral("#d4d7dc");
+    const QString card = dark ? QStringLiteral("#2c2c2f") : QStringLiteral("#f3f4f6");
+    weeklySpendingPlot_->setColors(accent, QColor(grid), QColor(muted));
+    static_cast<NavigationTabBar *>(tabs_->tabBar())->setCapsuleColors(QColor(card), QColor(grid));
     // Opaque surfaces and system colors keep both macOS appearances readable.
     // On this branch, translucent surfaces are allowed when text stays at 4.5:1
     // (docs/design-briefs/rounded-glass-ui/brief.md A2); GlassSheet is the one that uses it.
-    // Radii follow one scale (brief A3, D1): fields 10, cards and tables 14, capsules at half
-    // their fixed height. Full-bleed regions (sidebar, bottom bar, content) stay square (B6).
-    const int capsule = controlHeight() / 2;
-    const QColor selected = dark ? QColor(QStringLiteral("#203757")) : QColor(QStringLiteral("#e9f2ff"));
+    // Radii follow one scale (brief A3, D1): fields 10, cards and tables 14, buttons as capsules.
     setStyleSheet(QStringLiteral(R"(
+        QScrollArea#glassSheetScroll, QWidget#glassSheetContent { background: transparent; border: none; }
         QLabel[muted="true"] { color: %1; }
         QLabel[negative="true"], QLabel[error="true"] { color: %2; }
-        QLabel[warning="true"] { color: %13; }
-        QLabel, QLineEdit, QComboBox, QDateEdit, QTableWidget { color: %16; }
-        QWidget#content { background: %10; }
-        QScrollArea#glassSheetScroll, QWidget#glassSheetContent { background: transparent; border: none; }
-        QWidget#sideNav { background: %17; border-right: 1px solid %3; }
-        QWidget#bottomNav { background: %17; border-top: 1px solid %3; }
-        QScrollArea#homeScroll, QWidget#homePage,
-        QScrollArea#recurringScroll, QWidget#recurringPage,
-        QScrollArea#expenseScroll, QWidget#expensePage { background: %10; border: none; }
-        QWidget#balanceCard, QWidget#quickExpenseAmountCard { background: %11; border-radius: 14px; }
-        QWidget[pageCard="true"] { background: %12; border-radius: 14px; }
+        QLabel[warning="true"] { color: %12; }
+        QTabWidget#navigationTabs::pane { background: palette(window); border: none; }
+        QTabWidget#navigationTabs::tab-bar { alignment: center; }
+        QScrollArea#homeScroll, QWidget#homePage { background: palette(window); border: none; }
+        QScrollArea#expenseSheetPanel { background: %11; border: 1px solid %3; border-radius: 20px; }
+        QWidget#expenseSheetForm { background: %11; }
+        QWidget#balanceCard, QWidget#quickExpenseAmountCard,
+        QWidget#budgetOverviewSummary { background: %10; border-radius: 14px; }
+        QWidget[pageCard="true"] { background: %11; border-radius: 14px; }
         QWidget[recentExpenseRow="true"], QWidget[homeBudgetRow="true"] { border-bottom: 1px solid %3; }
-        QProgressBar#homeSpendingProgress { background: %3; border: none; border-radius: 3px; }
-        QProgressBar#homeSpendingProgress::chunk { background: %4; border-radius: 3px; }
+        QProgressBar#homeSpendingProgress { background: %3; border: none; border-radius: 2px; }
+        QProgressBar#homeSpendingProgress::chunk { background: %4; border-radius: 2px; }
         QProgressBar#homeSpendingProgress[negative="true"]::chunk { background: %2; }
-        QProgressBar#homeSpendingProgress[warning="true"]::chunk { background: %13; }
-        QProgressBar#homeSpendingProgress[slim="true"],
-        QProgressBar#homeSpendingProgress[slim="true"]::chunk { border-radius: 2px; }
-        QGroupBox { background: %12; border: none; border-radius: 14px; margin-top: 8px; padding-top: 8px; }
-        QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 4px; }
+        QProgressBar#homeSpendingProgress[warning="true"]::chunk { background: %12; }
+        QTabBar#mainNavigation::tab {
+            height: 30px; padding: 0 12px; margin: 9px 0;
+            background: transparent; color: palette(button-text);
+            border: 1px solid transparent; border-radius: 16px;
+        }
+        QTabBar#mainNavigation::tab:first { margin-left: 11px; margin-right: 5px; }
+        QTabBar#mainNavigation::tab:last { margin-left: 5px; margin-right: 11px; }
+        QTabBar#mainNavigation::tab:middle {
+            width: 38px; height: 38px; padding: 0; margin: 5px 0;
+            border-radius: 20px; font-weight: 600;
+        }
+        QTabBar#mainNavigation::tab:hover:!selected { background: palette(button); }
+        QTabBar#mainNavigation::tab:selected {
+            background: %10; color: %9;
+        }
+        QTabBar#mainNavigation::tab:selected:focus { border-color: %9; }
+        QToolButton#settingsGear {
+            font-size: 17px; padding: 0;
+            background: palette(button); color: palette(button-text);
+            border: 1px solid %3; border-radius: 16px;
+        }
+        QToolButton#settingsGear:hover { border-color: %1; }
+        QToolButton#settingsGear:focus { border-color: %4; }
+        QToolButton#settingsGear:pressed { background: palette(mid); }
+        QToolButton#quickExpenseButton {
+            font-size: 17px; font-weight: 600; padding: 0;
+            background: palette(button); color: palette(button-text);
+            border: 1px solid %3; border-radius: 20px;
+        }
+        QToolButton#quickExpenseButton:hover, QToolButton#quickExpenseButton:focus { border-color: %4; }
+        QToolButton#quickExpenseButton:pressed { background: %4; color: %5; }
+        QGroupBox { border: 1px solid %3; border-radius: 14px; margin-top: 8px; }
+        QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; }
         QLineEdit[amountField="true"], QComboBox, QDateEdit {
-            background: palette(base);
-            border: 1px solid %3; border-radius: 10px; padding: 0 10px;
+            background: palette(base); color: palette(text);
+            border: 1px solid %3; border-radius: 10px; padding: 0 9px;
         }
         QComboBox, QDateEdit { padding-right: 27px; }
         QComboBox::drop-down, QDateEdit::drop-down {
@@ -1157,21 +1724,21 @@ void BudgetView::applyAppearance() {
             image: url(:/ui/chevron-down.png); width: 12px; height: 12px;
         }
         QLineEdit[amountField="true"]:focus, QComboBox:focus, QDateEdit:focus {
-            border: 2px solid %4; padding: 0 9px;
+            border: 1px solid %4;
         }
-        QLineEdit[amountField="true"][invalid="true"] { border: 2px solid %2; padding: 0 9px; }
-        QComboBox:focus, QDateEdit:focus { padding-right: 26px; }
+        QLineEdit[amountField="true"][invalid="true"] { border: 2px solid %2; padding: 0 8px; }
         QLineEdit#quickExpenseAmount {
-            background: %11; border: 2px solid %11;
+            background: %10; color: palette(text); border: 1px solid %10;
             border-radius: 10px; padding: 0 3px;
         }
         QLineEdit#quickExpenseAmount:focus { border-color: %4; }
         QPushButton {
             background: palette(button); color: palette(button-text);
-            border: 1px solid %3; border-radius: %14px; padding: 0 14px;
+            border: 1px solid %3; border-radius: 16px; padding: 0 14px;
         }
+        QWidget#glassSheet QPushButton { border-radius: 22px; }
         QPushButton:hover { border-color: %1; }
-        QPushButton:focus { border: 2px solid %4; padding: 0 13px; }
+        QPushButton:focus { border: 2px solid %4; }
         QPushButton:pressed { background: palette(mid); }
         QPushButton[primary="true"] {
             background: %4; color: %5; border-color: %4; font-weight: 600;
@@ -1180,67 +1747,53 @@ void BudgetView::applyAppearance() {
         QPushButton[primary="true"]:pressed { background: %7; }
         QPushButton[primary="true"]:focus { border: 2px solid #ffffff; }
         QPushButton[destructive="true"] { color: %2; font-weight: 600; }
-        QPushButton:disabled { color: %8; background: palette(window); border-color: %3; }
         QPushButton#removeBill { padding: 0; }
-        QPushButton#recentExpensesAction, QPushButton#homeBudgetLink, QPushButton#incomePlanAction {
+        QPushButton:disabled { color: %8; background: palette(window); border-color: %3; }
+        QPushButton#recentExpensesAction, QPushButton#homeBudgetLink, QPushButton#budgetOverviewBack,
+        QPushButton[pageBack="true"], QPushButton#cancelExpense, QPushButton#incomePlanAction {
             min-height: 24px; color: %9; background: none; border: 1px solid transparent;
             border-radius: 10px; padding: 0 2px;
         }
-        QPushButton#homeBudgetLink { font-size: 13pt; font-weight: 600; text-align: left; }
+        QPushButton#homeBudgetLink { font-size: 12pt; font-weight: bold; text-align: left; }
         QPushButton#recentExpensesAction:hover, QPushButton#homeBudgetLink:hover,
-        QPushButton#incomePlanAction:hover { text-decoration: underline; }
-        QPushButton#recentExpensesAction:pressed, QPushButton#homeBudgetLink:pressed,
-        QPushButton#incomePlanAction:pressed { color: %7; }
+        QPushButton#budgetOverviewBack:hover, QPushButton[pageBack="true"]:hover,
+        QPushButton#cancelExpense:hover, QPushButton#incomePlanAction:hover { text-decoration: underline; }
         QPushButton#recentExpensesAction:focus, QPushButton#homeBudgetLink:focus,
-        QPushButton#incomePlanAction:focus { border: 1px solid %4; padding: 0 2px; }
+        QPushButton#budgetOverviewBack:focus, QPushButton[pageBack="true"]:focus,
+        QPushButton#cancelExpense:focus, QPushButton#incomePlanAction:focus { border-color: %4; }
         QPushButton#deleteExpenseAction { color: %2; }
-        QPushButton[navButton="true"] {
-            text-align: left; padding: 0 12px; min-height: 40px;
-            background: transparent; color: %1; border: 2px solid transparent; border-radius: 20px;
+        QFrame#settingsDivider { background: %3; border: none; }
+        QPushButton#deleteDataAction {
+            background: #b3261e; color: #ffffff; border-color: #b3261e;
         }
-        QPushButton[navButton="true"]:hover { background: %10; }
-        QPushButton[navButton="true"]:pressed { background: %15; }
-        QPushButton[navButton="true"]:checked { background: %11; color: %9; font-weight: 600; }
-        QPushButton[navButton="true"]:focus { border-color: %4; padding: 0 12px; }
-        QToolButton[navButton="true"] {
-            background: transparent; color: %1; font-size: 13pt;
-            border: 2px solid transparent; border-radius: 28px; padding: 4px 0 6px; margin: 3px 3px;
-        }
-        QToolButton[navButton="true"]:pressed { background: %15; }
-        QToolButton[navButton="true"]:checked { background: %11; color: %9; font-weight: 600; }
-        QToolButton[navButton="true"]:focus { border-color: %4; }
+        QPushButton#deleteDataAction:hover { background: #982019; border-color: #982019; }
+        QPushButton#deleteDataAction:pressed { background: #7c1a14; border-color: #7c1a14; }
+        QPushButton#deleteDataAction:focus { border-color: palette(text); }
         QTableWidget {
-            border: none; border-radius: 14px; background: palette(base);
+            border: 1px solid %3; border-radius: 14px; background: palette(base);
             selection-background-color: %4; selection-color: %5;
         }
-        QTableWidget::item { padding: 5px 10px; border: none; }
+        QTableWidget::item { padding: 5px 9px; border: none; }
         QTableWidget#expenseHistory {
-            border: none; background: %12;
-            selection-background-color: %11; selection-color: palette(text);
+            border: none; background: %11;
+            selection-background-color: %10; selection-color: palette(text);
         }
         QTableWidget#expenseHistory::item { padding: 0 6px; border-bottom: 1px solid %3; }
         QHeaderView::section {
             background: transparent; color: %1;
-            border: none; border-bottom: 1px solid %3; padding: 7px 10px;
+            border: none; border-bottom: 1px solid %3; padding: 7px 9px;
         }
     )")
-        .arg(dark ? QStringLiteral("#afb3ba") : QStringLiteral("#5b6169"),
+        .arg(muted,
              dark ? QStringLiteral("#ff8a80") : QStringLiteral("#b3261e"),
-             dark ? QStringLiteral("rgba(255,255,255,0.08)") : QStringLiteral("#e0e0e0"),
+             grid,
              accent.name(), textOnAccent(accent),
              accent.lighter(110).name(), accent.darker(115).name(),
              dark ? QStringLiteral("#7e8289") : QStringLiteral("#7d828a"),
              dark ? QStringLiteral("#92baff") : QStringLiteral("#1758b5"),
-             // Apple neutrals (brief B5): page ground, selected fill, cards and nav.
-             dark ? QStringLiteral("#252527") : QStringLiteral("#f5f5f7"),
-             selected.name(),
-             dark ? QStringLiteral("#2a2a2c") : QStringLiteral("#ffffff"),
-             warningColor().name())
-        .arg(QString::number(capsule), selected.darker(108).name(),
-             dark ? colors.color(QPalette::Text).name() : QStringLiteral("#1d1d1f"),
-             // The nav has its own surface: Apple's #272729 in dark mode (brief B5).
-             dark ? QStringLiteral("#272729") : QStringLiteral("#ffffff")));
-    applyNavigationIcons();
+             dark ? QStringLiteral("#203757") : QStringLiteral("#e9f2ff"),
+             card,
+             warningColor().name()));
 }
 
 void BudgetView::changeEvent(QEvent *event) {
@@ -1251,27 +1804,42 @@ void BudgetView::changeEvent(QEvent *event) {
         applyAppearance();
 }
 
-void BudgetView::resizeEvent(QResizeEvent *event) {
-    QWidget::resizeEvent(event);
-    if (!expenseColumns_) return;
-
-    applyCompactLayout(mobileView_ || event->size().width() - kSideNavWidth < kCompactWidth);
+void BudgetView::mousePressEvent(QMouseEvent *event) {
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    auto *handle = windowHandle();
+    // With the title bar blended into the window, the empty header sends its clicks to Qt.
+    if (event->button() == Qt::LeftButton && handle && !isFullScreen()
+        && handle->flags().testFlag(Qt::ExpandedClientAreaHint)
+        && event->position().y() < pages_->y() && handle->startSystemMove()) {
+        event->accept();
+        return;
+    }
+#endif
+    QWidget::mousePressEvent(event);
 }
 
-void BudgetView::applyCompactLayout(bool compact) {
+void BudgetView::resizeEvent(QResizeEvent *event) {
+    QWidget::resizeEvent(event);
+    updateResponsiveLayout(event->size().width());
+    if (expenseSheet_ && expenseSheet_->isVisible()) {
+        QRect bounds = rect();
+        bounds.setTop(pages_->y());
+        expenseSheet_->setGeometry(bounds);
+    }
+}
+
+void BudgetView::updateResponsiveLayout(int width) {
+    if (!homeColumns_) return;
+
+    const bool compact = width < 660;
     const auto direction = compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
     if (homeColumns_->direction() == direction) return;
-    // Three buttons in a row are wider than a phone, so they stack too.
-    budgetButtons_->setDirection(direction);
     homeSummary_->setDirection(direction);
     homeSummary_->setStretch(0, compact ? 0 : 1);
     homeSummary_->setStretch(1, compact ? 0 : 1);
     homeColumns_->setDirection(direction);
     homeColumns_->setStretch(0, compact ? 0 : 6);
     homeColumns_->setStretch(1, compact ? 0 : 5);
-    expenseColumns_->setDirection(direction);
-    expenseColumns_->setStretch(0, compact ? 0 : 5);
-    expenseColumns_->setStretch(1, compact ? 0 : 6);
 }
 
 bool BudgetView::eventFilter(QObject *watched, QEvent *event) {
@@ -1313,10 +1881,15 @@ void BudgetView::updateSelectedBudget() {
 }
 
 void BudgetView::saveExpense() {
+    if (!expenseSheet_->acceptsInput()) return;
     if (controller_.addExpense(expenseAmount_->text(), expenseDate_->date(),
-                               expenseCategory_->currentText()))
+                               expenseCategory_->currentText())) {
         expenseAmount_->clear();
-    expenseAmount_->setFocus();
+        setInlineMessage(feedback_, expenseFeedback_->text(), expenseFeedback_->property("error").toBool());
+        expenseSheet_->dismiss();
+    } else {
+        expenseAmount_->setFocus();
+    }
 }
 
 void BudgetView::showHome(const BudgetScreen &screen) {
@@ -1333,6 +1906,7 @@ void BudgetView::showHome(const BudgetScreen &screen) {
         widget->style()->polish(widget);
     }
     spendingProgress_->setValue(screen.spendingPercent);
+
 
     const bool hasPlan = !screen.monthlyIncome.isEmpty() || !screen.monthlyBills.isEmpty();
     QStringList parts;
@@ -1354,6 +1928,7 @@ void BudgetView::showHome(const BudgetScreen &screen) {
     incomePlanAction_->setText(hasPlan ? QStringLiteral("Edit")
                                        : QStringLiteral("Add income && bills"));  // && shows one &
 
+
     while (auto *item = activeBudgetRows_->takeAt(0)) {
         delete item->widget();
         delete item;
@@ -1366,10 +1941,19 @@ void BudgetView::showHome(const BudgetScreen &screen) {
                                               : QStringLiteral("No active budgets."));
     homeMascot_->setVisible(noBudgets);
 
+    const auto &weekly = screen.weeklySpending;
+    weeklySpendingPeriod_->setText(weekly.period);
+    weeklySpendingTotal_->setText(QStringLiteral("%1 total").arg(weekly.total));
+    weeklySpendingPlot_->setSpending(weekly);
+    weeklySpendingPlot_->setVisible(weekly.hasSpending);
+    weeklySpendingEmpty_->setVisible(!weekly.hasSpending);
+
     const bool noExpenses = screen.expenses.isEmpty();
     recentExpensesEmpty_->setVisible(noExpenses);
     recentExpensesAction_->setText(noExpenses ? QStringLiteral("Log your first expense")
-                                              : QStringLiteral("See all transactions"));
+                                              : QStringLiteral("View all"));
+    recentExpensesAction_->setAccessibleName(noExpenses ? recentExpensesAction_->text()
+                                                         : QStringLiteral("View all transactions"));
     for (qsizetype index = 0; index < static_cast<qsizetype>(recentExpenses_.size()); ++index) {
         auto &row = recentExpenses_[index];
         const bool hasExpense = index < screen.expenses.size();
@@ -1387,7 +1971,6 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
     // A refresh can change the budget at a row index.
     hideBudgetDetails();
     showHome(screen);
-    showRecurring(screen);
     budgetsTable_->setRowCount(screen.budgets.size());
     for (int row = 0; row < screen.budgets.size(); ++row) {
         const BudgetRow &budget = screen.budgets.at(row);
@@ -1398,11 +1981,8 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
     }
     fitBudgetColumns();
     expensesTable_->setRowCount(screen.expenses.size());
-    const int visibleExpenseRows = qMin(expensesTable_->rowCount(), kVisibleExpenseHistoryRows);
-    expensesTable_->setFixedHeight(visibleExpenseRows > 0
-        ? kExpenseHistoryRowHeight * visibleExpenseRows : 96);
     QFont amountFont = expensesTable_->font();
-    amountFont.setWeight(QFont::DemiBold);
+    amountFont.setBold(true);
     for (int row = 0; row < screen.expenses.size(); ++row) {
         const ExpenseRow &expense = screen.expenses.at(row);
         fillRow(expensesTable_, row, {expense.category, expense.amount});
@@ -1432,18 +2012,19 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
 }
 
 void BudgetView::showMessage(const QString &text, bool isError) {
-    // While the income dialog is open its errors belong in the dialog, next to the fields.
+    // While the income sheet is open its errors belong in the sheet, next to the fields.
     if (incomeSetupError_ && isError) {
         incomeSetupError_->setText(text);
         incomeSetupError_->show();
-        // The sheet grows for the extra lines on its own.
         return;
     }
-    feedback_->setProperty("error", isError);
-    feedback_->style()->unpolish(feedback_);
-    feedback_->style()->polish(feedback_);
-    feedback_->setText(text);
-    feedback_->setVisible(!text.isEmpty());
+    if (expenseSheet_->acceptsInput()) {
+        setInlineMessage(expenseFeedback_, text, isError);
+        expenseSheet_->positionPanel();
+    } else {
+        setInlineMessage(pages_->currentWidget() == expenseHistoryPage_ ? historyFeedback_ : feedback_,
+                         text, isError);
+    }
 }
 
 void BudgetView::askBudgetConflict(const QString &message) {
@@ -1453,7 +2034,7 @@ void BudgetView::askBudgetConflict(const QString &message) {
 }
 
 void BudgetView::showBudgetConflict(const QString &message) {
-    GlassSheet sheet(this, QStringLiteral("Budget already exists"), mobileView_);
+    GlassSheet sheet(this, QStringLiteral("Budget already exists"), true);
     sheet.setText(keepDatesTogether(message));
     QPushButton *cancel = sheet.addButton(QStringLiteral("Cancel"));
     QPushButton *another = sheet.addButton(QStringLiteral("Choose another category"));
@@ -1481,7 +2062,7 @@ void BudgetView::askDeleteConfirmation(const QString &message) {
 }
 
 void BudgetView::showDeleteConfirmation(const QString &message) {
-    GlassSheet sheet(this, QStringLiteral("Confirm delete"), mobileView_);
+    GlassSheet sheet(this, QStringLiteral("Confirm delete"), true);
     sheet.setText(keepDatesTogether(message));
     QPushButton *del = sheet.addButton(QStringLiteral("Delete"), GlassSheet::Destructive);
     QPushButton *cancel = sheet.addButton(QStringLiteral("Cancel"));
@@ -1502,7 +2083,7 @@ void BudgetView::showIncomeSetup(bool firstRun) {
     GlassSheet sheet(this,
                      firstRun ? QStringLiteral("Set up your monthly money")
                               : QStringLiteral("Income & fixed bills"),
-                     mobileView_);
+                     true);
     QWidget *dialog = sheet.panel();
     QVBoxLayout *layout = sheet.contentLayout();
 
@@ -1516,7 +2097,7 @@ void BudgetView::showIncomeSetup(bool firstRun) {
     layout->addWidget(intro);
 
     const IncomeForm saved = controller_.incomeForm();
-    const int height = controlHeight();
+    const int height = kSheetControlHeight;
     // The field the last error is about, so the next edit can clear its error look.
     auto invalidField = std::make_shared<QPointer<QLineEdit>>();
     const auto markInvalid = [invalidField](QLineEdit *field, const QString &message) {
@@ -1683,8 +2264,9 @@ void BudgetView::showIncomeSetup(bool firstRun) {
     });
 
     sheet.setInitialFocus(income);
-    // Buttons built here start at the desktop height; give them this view's (brief A1, B2).
-    applyControlHeight(sheet.panel());
+    // Buttons built here start at 32px; the sheet's get touch-sized targets (brief A1, B2).
+    for (auto *button : sheet.panel()->findChildren<QPushButton *>())
+        if (button->objectName() != QStringLiteral("removeBill")) button->setFixedHeight(height);
     incomeSetupError_ = error;
     sheet.exec();
     incomeSetupError_ = nullptr;
