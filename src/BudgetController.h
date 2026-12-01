@@ -56,6 +56,9 @@ public:
     bool saveIncomePlan(const QString &incomeText, const QVector<BillEntry> &bills);
     // Records that the setup was answered without income or bills, so it is not asked again.
     bool skipIncomeSetup();
+    std::optional<ExpenseForm> expenseForm(int shownRow) const;
+    bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
+                       const QString &category);
     // shownRow counts rows as the screen shows them. A valid row asks the display to confirm
     // and returns true; a bad row is an error. While a delete is waiting for its answer,
     // another request is refused: it shows nothing and returns false.
@@ -69,6 +72,7 @@ private:
     // A successful action shows successMessage, in error style when it carries a warning.
     bool commitAndShow(bool succeeded, const QString &error, const QString &successMessage,
                        bool successIsWarning = false);
+    bool showSavedExpense(qsizetype index, QString message);
     // Model indices in the order the screen shows them, so a shown row maps to its item.
     QVector<qsizetype> shownBudgetOrder() const;
     QVector<qsizetype> shownExpenseOrder() const;
