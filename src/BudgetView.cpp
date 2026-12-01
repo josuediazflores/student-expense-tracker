@@ -2075,15 +2075,19 @@ void BudgetView::applyAppearance() {
         }
         QWidget#expenseSheetForm { background: @card; }
         QScrollArea#expenseTagsScroll { background: transparent; border: none; }
-        QLabel#expenseTagBubble, QPushButton#expenseTagPill, QWidget#expenseEditTagContainer {
+        QLabel#expenseTagBubble, QLabel#expenseTagPill, QPushButton#expenseTagOverflow,
+        QWidget#expenseEditTagContainer {
             background: @tagFill; color: @tagInk; border: 1px solid transparent;
             border-radius: 10px; padding: 0 5px; min-height: 0;
         }
-        QWidget#expenseEditTagContainer:hover { border-color: @tagInk; }
-        QPushButton#expenseTagPill:focus { border-color: @link; }
+        QPushButton#expenseTagOverflow:hover { border-color: @tagInk; }
+        QPushButton#expenseTagOverflow:focus { border-color: @link; }
         QPushButton#expenseEditTagPill, QPushButton#removeExpenseEditTag {
             background: transparent; color: @tagInk; border: none;
             border-radius: 0; padding: 0; min-height: 0;
+        }
+        QPushButton#removeExpenseEditTag:hover {
+            background: @tagInk; color: @tagFill; border-radius: 9px;
         }
         QPushButton#budgetCard {
             background: @card; border: 1px solid @grid; border-radius: 15px; padding: 0;
