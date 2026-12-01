@@ -145,6 +145,7 @@ TEST_CASE("budget details show matching expenses within the selected period") {
     REQUIRE(january.has_value());
     CHECK(january->category == "Groceries");
     CHECK(january->period == controller.screen().budgets.at(0).period);
+    CHECK(january->totalBudget == "$100.00");
     CHECK(january->totalSpent == "$7.255");
     REQUIRE(january->expenses.size() == 3);
     CHECK(january->expenses.at(0).amount == "$3.00");
@@ -153,6 +154,7 @@ TEST_CASE("budget details show matching expenses within the selected period") {
 
     const auto february = controller.budgetDetails(1);
     REQUIRE(february.has_value());
+    CHECK(february->totalBudget == "$120.00");
     CHECK(february->totalSpent == "$8.00");
     CHECK(february->expenses.size() == 1);
 
@@ -209,6 +211,71 @@ TEST_CASE("Home spending progress handles expenses without a budget") {
     CHECK(screen.activeBudgets.isEmpty());
     CHECK(screen.remaining == "-$5.00");
     CHECK(screen.spendingPercent == 100);
+}
+
+TEST_CASE("Daily spending pages seven days across months and keeps exact totals") {
+    BudgetModel model;
+    BudgetController controller(model);
+    const QDate ending(2026, 12, 2);
+    REQUIRE(controller.addExpense("80", ending.addDays(-7)));
+    REQUIRE(controller.addExpense("50", ending.addDays(1)));
+    REQUIRE(controller.addExpense("1.005", ending.addDays(-6)));
+    REQUIRE(controller.addExpense("2", ending.addDays(-6)));
+    REQUIRE(controller.addExpense("6.01", ending));
+
+    const auto week = controller.dailySpending(ending);
+    CHECK(week.hasEarlier);
+    CHECK(week.total == "$9.015");
+    CHECK(week.days.front().amount == "$3.005");
+    CHECK(week.days.front().percentOfPeak == 50);
+    CHECK(week.days.back().amount == "$6.01");
+    CHECK(week.days.back().percentOfPeak == 100);
+    CHECK(week.days[1].amount == "$0.00");
+    const auto previous = controller.dailySpending(ending.addDays(-7));
+    CHECK_FALSE(previous.hasEarlier);
+    CHECK(previous.total == "$80.00");
+    CHECK(controller.dailySpending(ending.addDays(-14)).total == "$0.00");
+}
+
+TEST_CASE("Home weekly spending groups the trailing four weeks across all categories") {
+    BudgetModel model;
+    BudgetController controller(model);
+    const QDate today = QDate::currentDate();
+    REQUIRE(controller.addExpense("90.00", today.addDays(-28), "Groceries"));
+    REQUIRE(controller.addExpense("20.00", today.addDays(-27), "Meal plan"));
+    REQUIRE(controller.addExpense("22.60", today.addDays(-21), "Groceries"));
+    REQUIRE(controller.addExpense("86.40", today.addDays(-20), "Transport"));
+    REQUIRE(controller.addExpense("72.80", today.addDays(-6), "Groceries"));
+    REQUIRE(controller.addExpense("0.005", today));
+    REQUIRE(controller.addExpense("75.00", today.addDays(1), "Groceries"));
+
+    const auto weekly = controller.screen().weeklySpending;
+    CHECK(weekly.hasSpending);
+    CHECK(weekly.total == "$201.805");
+    CHECK(weekly.topTick == "$100");
+    CHECK(weekly.middleTick == "$50");
+    CHECK(weekly.weeks[0].startLabel == today.addDays(-27).toString("MMM d"));
+    CHECK(weekly.weeks[3].startLabel == today.addDays(-6).toString("MMM d"));
+    CHECK(weekly.weeks[0].amount == "$42.60");
+    CHECK(weekly.weeks[1].amount == "$86.40");
+    CHECK(weekly.weeks[2].amount == "$0.00");
+    CHECK(weekly.weeks[3].amount == "$72.805");
+    CHECK(weekly.weeks[1].fraction == doctest::Approx(0.864));
+    CHECK(weekly.weeks[2].fraction == 0);
+}
+
+TEST_CASE("Home weekly spending is empty when all expenses fall outside its dates") {
+    BudgetModel model;
+    BudgetController controller(model);
+    REQUIRE(controller.addExpense("100", QDate::currentDate().addDays(-28)));
+
+    const auto weekly = controller.screen().weeklySpending;
+    CHECK_FALSE(weekly.hasSpending);
+    CHECK(weekly.total == "$0.00");
+    for (const auto &week : weekly.weeks) {
+        CHECK(week.amount == "$0.00");
+        CHECK(week.fraction == 0);
+    }
 }
 
 TEST_CASE("attaching a null display pushes nothing and detaches the old one") {

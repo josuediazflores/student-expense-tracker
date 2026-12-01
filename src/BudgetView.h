@@ -3,23 +3,29 @@
 #include "BudgetController.h"
 
 #include <QPalette>
+#include <QPointer>
+#include <QStringList>
 #include <QWidget>
 
 #include <array>
 
-class SpendingBarChart;
+class BudgetPageStack;
+class CategoryGlyph;
+class ExpenseSheet;
+class ExpenseTagStrip;
 class QComboBox;
 class QDateEdit;
-class QGroupBox;
 class QHBoxLayout;
 class QLabel;
 class QLineEdit;
+class QMouseEvent;
 class QProgressBar;
 class QPushButton;
 class QResizeEvent;
 class QTabWidget;
 class QTableWidget;
 class QVBoxLayout;
+class WeeklySpendingPlot;
 
 // Draws the screens the controller pushes and forwards raw input to it. It holds no
 // business rules and sees no Model types.
@@ -35,35 +41,74 @@ public:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
 private:
     struct RecentExpenseRow {
         QWidget *container;
+        CategoryGlyph *glyph;
         QLabel *category;
         QLabel *date;
         QLabel *amount;
+        ExpenseTagStrip *tags;
     };
 
     QWidget *makeHomePage();
     QWidget *makeActiveBudgetRow(const ActiveBudgetRow &budget);
+    QWidget *makeBudgetOverviewPage();
+    void openBudgetOverview(int row, QPushButton *source, bool fromBudgets);
+    void closeBudgetOverview();
     QWidget *makeBudgetsPage();
-    QWidget *makeExpensesPage();
-    QWidget *makeBudgetDetailsPanel();
-    void toggleBudgetDetails(int row);
-    void hideBudgetDetails();
+    QPushButton *makeBudgetCard(const BudgetRow &budget, int row, bool showPeriod);
+    QWidget *makeBudgetEditor();
+    void openBudgetEditor(int row);
+    void cancelBudgetEditor();
+    QWidget *makeExpenseForm();
+    QWidget *makeExpenseHistoryPage();
+    void closeExpenseHistory();
+    void editSelectedExpense();
+    void closeExpenseEditor();
+    void openExpenseSheet(QWidget *source);
     void showHome(const BudgetScreen &screen);
-    void showSpendingSummary(const BudgetScreen &screen);
     void applyAppearance();
+    void updateResponsiveLayout(int width);
     void saveBudget();
-    void updateSelectedBudget();
     void saveExpense();
+    void addExpenseTag();
+    void refreshExpenseTags();
     void showBudgetConflict(const QString &message);
     void showDeleteConfirmation(const QString &message);
 
     BudgetController &controller_;
+    BudgetPageStack *pages_;
+    QWidget *mainPage_;
+    QWidget *budgetOverviewPage_;
+    QWidget *budgetEditorPage_;
+    int overviewRow_ = -1;
+    int editingRow_ = -1;
+    QWidget *budgetManagement_;
+    QPushButton *editBudgetAction_;
+    QPushButton *newBudgetAction_;
+    QLabel *editorTitle_;
+    QLabel *editorFeedback_;
+    QLabel *overviewFeedback_;
+    QPushButton *saveBudgetAction_;
+    QVBoxLayout *budgetCards_;
+    QWidget *expenseHistoryPage_;
+    QWidget *expenseEditorPage_ = nullptr;
+    QLabel *expenseEditFeedback_ = nullptr;
+    ExpenseSheet *expenseSheet_ = nullptr;
+    QPushButton *budgetOverviewBack_;
+    QPointer<QPushButton> budgetOverviewSource_;
+    QLabel *budgetOverviewTitle_;
+    QLabel *budgetOverviewPeriod_;
+    QLabel *budgetOverviewAmount_;
+    QLabel *budgetOverviewSpent_;
+    QLabel *budgetOverviewBalance_;
+    QTableWidget *budgetOverviewTransactions_;
+    QWidget *budgetOverviewEmpty_;
     QTabWidget *tabs_;
-    int budgetsTab_;
     QComboBox *category_;
     QLineEdit *budgetAmount_;
     QDateEdit *startDate_;
@@ -71,47 +116,48 @@ private:
     QComboBox *expenseCategory_;
     QLineEdit *expenseAmount_;
     QDateEdit *expenseDate_;
-    QLabel *totalBudget_;
-    QLabel *totalSpending_;
-    QLabel *remaining_;
-    QProgressBar *spendingProgress_;
-    QHBoxLayout *homeSummary_ = nullptr;
+    QWidget *expenseTags_;
+    QHBoxLayout *expenseTagsLayout_;
+    QStringList pendingExpenseTags_;
+    QLabel *allowanceHeading_;
+    QLabel *heroAmount_;
+    QLabel *heroDetail_;
     QHBoxLayout *homeColumns_ = nullptr;
-    QHBoxLayout *expenseColumns_ = nullptr;
     QVBoxLayout *activeBudgetRows_;
     QWidget *activeBudgetsEmpty_;
     QLabel *activeBudgetsEmptyTitle_;
     QLabel *homeMascot_;
     QPushButton *addBudgetAction_;
+    QLabel *weekHint_;
+    QWidget *weeklyCard_;
+    QWidget *dailyCard_;
+    QPushButton *backToWeeks_;
+    QLabel *weeklySpendingPeriod_;
+    QLabel *weeklySpendingTotal_;
+    QLabel *weeklySpendingEmpty_;
+    WeeklySpendingPlot *weeklySpendingPlot_;
+    struct DailyRowWidgets {
+        QLabel *day;
+        QProgressBar *bar;
+        QLabel *amount;
+    };
+    std::array<DailyRowWidgets, 7> dailyRows_;
+    QLabel *dailyTotal_;
+    QLabel *dailyPeriod_;
+    QPushButton *earlierWeek_;
+    QPushButton *laterWeek_;
+    QDate dailyAsOf_;
+    int dailyWeekOffset_ = 0;
+    QWidget *makeDailySpendingCard();
+    void refreshDailyWeek();
     std::array<RecentExpenseRow, 5> recentExpenses_;
     QLabel *recentExpensesEmpty_;
     QPushButton *recentExpensesAction_;
-    QHBoxLayout *summaryTiles_ = nullptr;
-    QLabel *summarySpentCaption_;
-    QLabel *summaryThisMonth_;
-    QLabel *summaryChange_;
-    QLabel *summaryAverage_;
-    QLabel *summaryAverageNote_;
-    QLabel *summaryDaily_;
-    QLabel *summaryDailyNote_;
-    QLabel *summaryTop_;
-    QLabel *summaryTopTotal_;
-    SpendingBarChart *monthlyChart_;
-    SpendingBarChart *dailyChart_;
-    QLabel *dailyChartMonth_;
-    QLabel *categoryMonth_;
-    QVBoxLayout *categoryRows_;
-    QLabel *categoriesEmpty_;
     QLabel *feedback_;
-    QTableWidget *budgetsTable_;
+    QLabel *expenseFeedback_;
+    QLabel *historyFeedback_;
     QTableWidget *expensesTable_;
     QWidget *budgetsEmpty_;
     QWidget *expensesEmpty_;
-    QGroupBox *budgetDetailsPanel_;
-    QLabel *budgetDetailsPeriod_;
-    QLabel *budgetDetailsTotal_;
-    QTableWidget *budgetDetailsTable_;
-    QWidget *budgetDetailsEmpty_;
-    int expandedBudgetRow_ = -1;
     QPalette appearancePalette_;
 };

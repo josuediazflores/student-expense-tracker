@@ -1,7 +1,11 @@
 #pragma once
 
+#include <QDate>
 #include <QString>
+#include <QStringList>
 #include <QVector>
+
+#include <array>
 
 // View-ready values, so a display never needs a Model type to draw the screen.
 struct BudgetRow {
@@ -9,18 +13,43 @@ struct BudgetRow {
     QString total;
     QString period;
     QString perDay;
+    QString spent;    // matching expenses: this category, inside the period
+    QString balance;  // "$8.85 left" or "$4.00 over"
+    bool overBudget = false;
+    bool nearLimit = false;  // at least 80% spent but not over
+    int spendingPercent = 0;
+};
+
+// A budget's current values, ready to fill the editing form.
+struct BudgetForm {
+    QString category;
+    QString amount;  // plain dollars such as "80.00", so it can be typed back unchanged
+    QDate startDate;
+    QDate endDate;
+};
+
+struct ExpenseForm {
+    QString amount;  // plain dollar text, including any fractional cents
+    QDate date;
+    QString category;  // empty for an uncategorized expense
 };
 
 struct ExpenseRow {
     QString date;
     QString amount;
     QString category;  // "Uncategorized" when none was recorded
+    QStringList tags;
 };
 
 struct BudgetDetails {
     QString category;
     QString period;
+    QString totalBudget;
     QString totalSpent;
+    QString plannedPerDay;  // the amount spread over every day of the period
+    QString spending;  // "$71.15 of $80.00 spent"
+    QString balance;   // "$8.85 left" or "$4.00 over"
+    bool overBudget = false;
     QVector<ExpenseRow> expenses;  // newest first
 };
 
@@ -32,34 +61,39 @@ struct ActiveBudgetRow {
     QString balance;
     int spendingPercent;
     bool overBudget;
-    QString dailyPace;  // "$8.33/day planned, $4.78/day so far, $10.25/day left for 12 days"
+    QString dailyAllowance;  // "$0.80/day": what is left spread over the days left
+    bool nearLimit = false;  // at least 80% spent but not over
 };
 
-// One bar of a spending chart: a month or a day.
-struct ChartBar {
-    QString label;      // "Nov" or "5"
-    QString longLabel;  // "November 2026" or "Dec 5, 2026"
-    QString total;      // empty for a day that has not happened yet
-    int barPercent;     // share of the largest bar, 0 to 100
+struct DailySpendingRow {
+    QString day;
+    QString amount;
+    int percentOfPeak = 0;
 };
 
-struct CategoryRow {
-    QString category;
+struct DailySpendingWeek {
+    QString period;
     QString total;
-    QString share;     // "42%" of this month's spending
-    int sharePercent;  // the same share as a number, 0 to 100
+    bool hasEarlier = false;
+    std::array<DailySpendingRow, 7> days;
 };
 
-struct SpendingSummary {
-    QString monthName;       // "December"
-    QString thisMonth;       // spending so far this month
-    QString change;          // "Up $20.00 (14%) from November"
-    int trend = 0;           // 1 when spending went up, -1 when it went down, otherwise 0
-    QString monthlyAverage;  // average month, counted from the first month with spending
-    QString averageNote;     // "Over the last 4 months"
-    QString dailyAverage;    // this month's spending divided by the days so far
-    QString topCategory;     // "None yet" when nothing was spent this month
-    QString topCategoryTotal;
+struct WeeklySpendingBar {
+    QString startLabel;
+    QString period;
+    QString amount;
+    double fraction = 0;
+};
+
+struct WeeklySpending {
+    static constexpr int weekCount = 4;
+
+    QString period;
+    QString total;
+    QString middleTick;
+    QString topTick;
+    std::array<WeeklySpendingBar, weekCount> weeks;
+    bool hasSpending = false;
 };
 
 struct BudgetScreen {
@@ -70,10 +104,9 @@ struct BudgetScreen {
     QVector<ExpenseRow> expenses;  // newest first
     int spendingPercent = 0;
     QVector<ActiveBudgetRow> activeBudgets;  // soonest end date first
-    QVector<ChartBar> months;  // the last six months, oldest first, ending with this month
-    QVector<ChartBar> days;    // every day of this month, first day first
-    QVector<CategoryRow> categories;  // this month, most spending first
-    SpendingSummary summary;
+    QString dailyAllowance;  // the active budgets' allowances added up; empty when none
+    WeeklySpending weeklySpending;
+    QDate asOf;
 };
 
 // The user's answer to a duplicate-budget question.
