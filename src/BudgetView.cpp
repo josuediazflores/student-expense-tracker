@@ -6,6 +6,7 @@
 #include <QEvent>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHelpEvent>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QItemSelectionModel>
@@ -27,6 +28,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QToolTip>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -261,6 +263,108 @@ QVBoxLayout *makePageLayout(QWidget *page) {
 }
 }  // namespace
 
+// Bar chart of spending per month or per day. The controller supplies the totals and bar
+// heights; the view only draws them.
+class SpendingBarChart : public QWidget {
+public:
+    SpendingBarChart(const QString &accessibleName, bool showTotals, int labelEvery)
+        : showTotals_(showTotals), labelEvery_(labelEvery) {
+        setMinimumHeight(showTotals ? 170 : 140);
+        setAccessibleName(accessibleName);
+    }
+
+    void setBars(const QVector<ChartBar> &bars) {
+        bars_ = bars;
+        QStringList lines;
+        for (const ChartBar &bar : bars) {
+            if (!bar.total.isEmpty())
+                lines.append(QStringLiteral("%1: %2").arg(bar.longLabel, bar.total));
+        }
+        setAccessibleDescription(lines.join(QStringLiteral(", ")));
+        update();
+    }
+
+protected:
+    // Shows the total for the bar under the pointer.
+    bool event(QEvent *event) override {
+        if (event->type() != QEvent::ToolTip || bars_.isEmpty()) return QWidget::event(event);
+        const auto *help = static_cast<QHelpEvent *>(event);
+        const int index = qBound(0, int(qint64(help->pos().x()) * bars_.size() / qMax(1, width())),
+                                 int(bars_.size()) - 1);
+        const ChartBar &bar = bars_.at(index);
+        QToolTip::showText(help->globalPos(),
+                           bar.total.isEmpty() ? bar.longLabel
+                                               : QStringLiteral("%1: %2").arg(bar.longLabel, bar.total),
+                           this);
+        return true;
+    }
+
+    void paintEvent(QPaintEvent *) override {
+        if (bars_.isEmpty()) return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QFont labelFont = font();
+        labelFont.setPointSize(10);
+        painter.setFont(labelFont);
+        const QFontMetrics metrics(labelFont);
+
+        const QPalette colors = QApplication::palette();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        QColor barColor = colors.color(QPalette::Active, QPalette::Accent);
+#else
+        QColor barColor = colors.color(QPalette::Active, QPalette::Highlight);
+#endif
+        const QColor textColor = colors.color(QPalette::WindowText);
+        const QColor baselineColor = colors.color(QPalette::PlaceholderText);
+
+        const int labelHeight = metrics.height();
+        const int barTop = showTotals_ ? labelHeight + 6 : 4;
+        const int barBottom = height() - labelHeight - 8;
+        const int barArea = qMax(0, barBottom - barTop);
+        const qreal slotWidth = qreal(width()) / bars_.size();
+        const qreal barWidth = qMax(2.0, qMin(slotWidth * 0.6, 48.0));
+
+        // The latest bar with a total is the current month or today.
+        int latest = -1;
+        for (int index = 0; index < bars_.size(); ++index) {
+            if (!bars_.at(index).total.isEmpty()) latest = index;
+        }
+
+        painter.setPen(baselineColor);
+        painter.drawLine(QPointF(0, barBottom + 0.5), QPointF(width(), barBottom + 0.5));
+
+        for (int index = 0; index < bars_.size(); ++index) {
+            const ChartBar &bar = bars_.at(index);
+            const qreal slotLeft = slotWidth * index;
+            const qreal barHeight = barArea * bar.barPercent / 100.0;
+            const QRectF barRect(slotLeft + (slotWidth - barWidth) / 2, barBottom - barHeight,
+                                 barWidth, barHeight);
+            // Earlier bars are lighter so the latest one stands out.
+            barColor.setAlpha(index == latest ? 255 : 150);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(barColor);
+            painter.drawRoundedRect(barRect, 2, 2);
+
+            painter.setPen(textColor);
+            if (showTotals_ && !bar.total.isEmpty()) {
+                const QRectF totalArea(slotLeft, barRect.top() - labelHeight - 3, slotWidth, labelHeight);
+                painter.drawText(totalArea, Qt::AlignCenter,
+                                 metrics.elidedText(bar.total, Qt::ElideRight, int(slotWidth) - 4));
+            }
+            const bool labelled = index == 0 || (index + 1) % labelEvery_ == 0;
+            if (labelled) {
+                const QRectF nameArea(slotLeft - slotWidth, barBottom + 6, slotWidth * 3, labelHeight);
+                painter.drawText(nameArea, Qt::AlignCenter, bar.label);
+            }
+        }
+    }
+
+private:
+    QVector<ChartBar> bars_;
+    bool showTotals_;
+    int labelEvery_;
+};
+
 BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     : QWidget(parent), controller_(controller) {
     setWindowTitle(QStringLiteral("SCU Student Budget"));
@@ -421,6 +525,79 @@ QWidget *BudgetView::makeHomePage() {
     activity->addWidget(recentExpensesEmpty_);
     homeColumns_->addWidget(activityPanel, 5, Qt::AlignTop);
     layout->addLayout(homeColumns_);
+
+    // A titled card with an optional note on the right of the title.
+    const auto makeCard = [](const QString &title, QLabel **note) {
+        auto *panel = new QWidget;
+        panel->setProperty("pageCard", true);
+        auto *card = new QVBoxLayout(panel);
+        card->setContentsMargins(15, 12, 15, 12);
+        card->setSpacing(6);
+        auto *cardHeading = new QHBoxLayout;
+        cardHeading->addWidget(makeLabel(title, 15, true));
+        cardHeading->addStretch();
+        if (note) {
+            *note = makeLabel(QString(), 11, false, true);
+            cardHeading->addWidget(*note);
+        }
+        card->addLayout(cardHeading);
+        return std::make_pair(panel, card);
+    };
+    // A summary figure: a caption, a large value, and a note under it.
+    const auto makeTile = [](QLabel *caption, QLabel *value, QLabel *note) {
+        auto *tile = new QVBoxLayout;
+        tile->setSpacing(2);
+        note->setWordWrap(true);
+        tile->addWidget(caption);
+        tile->addWidget(value);
+        tile->addWidget(note);
+        tile->addStretch();
+        return tile;
+    };
+
+    auto [summaryPanel, summary] = makeCard(QStringLiteral("Spending summary"), nullptr);
+    summaryTiles_ = new QHBoxLayout;
+    summaryTiles_->setSpacing(16);
+    summarySpentCaption_ = makeLabel(QString(), 11, false, true);
+    summaryThisMonth_ = makeLabel(QString(), 20, true);
+    summaryChange_ = makeLabel(QString(), 11);
+    summaryTiles_->addLayout(makeTile(summarySpentCaption_, summaryThisMonth_, summaryChange_), 1);
+    summaryAverage_ = makeLabel(QString(), 20, true);
+    summaryAverageNote_ = makeLabel(QString(), 11, false, true);
+    summaryTiles_->addLayout(makeTile(makeLabel(QStringLiteral("Average per month"), 11, false, true),
+                                      summaryAverage_, summaryAverageNote_), 1);
+    summaryDaily_ = makeLabel(QString(), 20, true);
+    summaryDailyNote_ = makeLabel(QString(), 11, false, true);
+    summaryTiles_->addLayout(makeTile(makeLabel(QStringLiteral("Average per day"), 11, false, true),
+                                      summaryDaily_, summaryDailyNote_), 1);
+    summaryTop_ = makeLabel(QString(), 20, true);
+    summaryTop_->setTextFormat(Qt::PlainText);
+    summaryTopTotal_ = makeLabel(QString(), 11, false, true);
+    summaryTiles_->addLayout(makeTile(makeLabel(QStringLiteral("Top category"), 11, false, true),
+                                      summaryTop_, summaryTopTotal_), 1);
+    summary->addLayout(summaryTiles_);
+    layout->addWidget(summaryPanel);
+
+    QLabel *monthlyNote = nullptr;
+    auto [monthlyPanel, monthly] = makeCard(QStringLiteral("Monthly spending"), &monthlyNote);
+    monthlyNote->setText(QStringLiteral("Last 6 months"));
+    monthlyChart_ = new SpendingBarChart(QStringLiteral("Monthly spending"), true, 1);
+    monthly->addWidget(monthlyChart_);
+    layout->addWidget(monthlyPanel);
+
+    auto [dailyPanel, daily] = makeCard(QStringLiteral("Daily spending"), &dailyChartMonth_);
+    dailyChart_ = new SpendingBarChart(QStringLiteral("Daily spending this month"), false, 5);
+    daily->addWidget(dailyChart_);
+    layout->addWidget(dailyPanel);
+
+    auto [categoryPanel, categories] = makeCard(QStringLiteral("Spending by category"),
+                                                &categoryMonth_);
+    categoryRows_ = new QVBoxLayout;
+    categoryRows_->setSpacing(8);
+    categories->addLayout(categoryRows_);
+    categoriesEmpty_ = makeLabel(QStringLiteral("No spending this month yet."), 12, false, true);
+    categories->addWidget(categoriesEmpty_);
+    layout->addWidget(categoryPanel);
     layout->addStretch(1);
     scroll->setWidget(page);
     return scroll;
@@ -462,6 +639,10 @@ QWidget *BudgetView::makeActiveBudgetRow(const ActiveBudgetRow &budget) {
     progress->setProperty("negative", budget.overBudget);
     progress->setValue(budget.spendingPercent);
     layout->addWidget(progress);
+
+    auto *pace = makeLabel(budget.dailyPace, 11, false, true);
+    pace->setWordWrap(true);
+    layout->addWidget(pace);
     return widget;
 }
 
@@ -846,6 +1027,7 @@ void BudgetView::resizeEvent(QResizeEvent *event) {
     homeColumns_->setDirection(direction);
     homeColumns_->setStretch(0, compact ? 0 : 6);
     homeColumns_->setStretch(1, compact ? 0 : 5);
+    summaryTiles_->setDirection(direction);
     expenseColumns_->setDirection(direction);
     expenseColumns_->setStretch(0, compact ? 0 : 5);
     expenseColumns_->setStretch(1, compact ? 0 : 6);
@@ -880,6 +1062,9 @@ void BudgetView::showHome(const BudgetScreen &screen) {
         widget->style()->polish(widget);
     }
     spendingProgress_->setValue(screen.spendingPercent);
+    monthlyChart_->setBars(screen.months);
+    dailyChart_->setBars(screen.days);
+    showSpendingSummary(screen);
 
     while (auto *item = activeBudgetRows_->takeAt(0)) {
         delete item->widget();
@@ -908,6 +1093,57 @@ void BudgetView::showHome(const BudgetScreen &screen) {
             row.amount->setText(expense.amount);
         }
     }
+}
+
+void BudgetView::showSpendingSummary(const BudgetScreen &screen) {
+    const SpendingSummary &summary = screen.summary;
+    summarySpentCaption_->setText(QStringLiteral("Spent in %1").arg(summary.monthName));
+    summaryThisMonth_->setText(summary.thisMonth);
+    summaryChange_->setText(summary.change);
+    // Spending more than last month is shown as a warning.
+    summaryChange_->setProperty("negative", summary.trend > 0);
+    summaryChange_->setProperty("muted", summary.trend <= 0);
+    summaryChange_->style()->unpolish(summaryChange_);
+    summaryChange_->style()->polish(summaryChange_);
+    summaryAverage_->setText(summary.monthlyAverage);
+    summaryAverageNote_->setText(summary.averageNote);
+    summaryDaily_->setText(summary.dailyAverage);
+    summaryDailyNote_->setText(QStringLiteral("In %1 so far").arg(summary.monthName));
+    summaryTop_->setText(summary.topCategory);
+    summaryTopTotal_->setText(summary.topCategoryTotal);
+    dailyChartMonth_->setText(summary.monthName);
+    categoryMonth_->setText(summary.monthName);
+
+    while (auto *item = categoryRows_->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    for (const CategoryRow &category : screen.categories) {
+        auto *row = new QWidget;
+        auto *rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->setSpacing(10);
+        auto *name = makeLabel(category.category, 12);
+        name->setTextFormat(Qt::PlainText);
+        name->setFixedWidth(120);
+        rowLayout->addWidget(name);
+        auto *share = makeSpendingProgress(
+            QStringLiteral("%1 share of spending").arg(category.category), 8);
+        share->setValue(category.sharePercent);
+        rowLayout->addWidget(share, 1);
+        auto *amount = makeLabel(category.total, 12, true);
+        amount->setMinimumWidth(80);
+        amount->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        rowLayout->addWidget(amount);
+        auto *percent = makeLabel(category.share, 11, false, true);
+        percent->setFixedWidth(36);
+        percent->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        rowLayout->addWidget(percent);
+        row->setAccessibleName(QStringLiteral("%1: %2, %3 of spending")
+                                   .arg(category.category, category.total, category.share));
+        categoryRows_->addWidget(row);
+    }
+    categoriesEmpty_->setVisible(screen.categories.isEmpty());
 }
 
 void BudgetView::showScreen(const BudgetScreen &screen) {
