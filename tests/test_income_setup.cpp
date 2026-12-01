@@ -1,5 +1,5 @@
 // The first-run income and fixed-bills setup: optional income, optional bills, skipping, and
-// saving the plan beside the version 2 tables.
+// saving the plan beside the versioned tables.
 #include "doctest.h"
 
 #include "BudgetController.h"
@@ -200,7 +200,7 @@ TEST_CASE("Income setup: a file from an older build gains the tables and is upgr
     CHECK_FALSE(model.incomePlan().has_value());
     REQUIRE(model.setIncomePlan({50000, {{"Rent", 40000}}}));
     REQUIRE(store.save(model));
-    CHECK(rawInt(tmp.path(), "PRAGMA user_version") == 2);
+    CHECK(rawInt(tmp.path(), "PRAGMA user_version") == 3);
     CHECK(rawInt(tmp.path(), "SELECT monthly_income_cents FROM income_plan") == 50000);
 }
 

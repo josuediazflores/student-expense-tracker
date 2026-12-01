@@ -4,6 +4,7 @@
 
 #include <QDate>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <optional>
@@ -44,7 +45,7 @@ public:
     bool updateBudget(int shownRow, const QString &category, const QString &amountText,
                       const QDate &startDate, const QDate &endDate);
     bool addExpense(const QString &amountText, const QDate &date,
-                    const QString &category = QString());
+                    const QString &category = QString(), const QStringList &tags = {});
 
     // True for a new student: no budgets, no expenses, and the setup never answered.
     bool needsIncomeSetup() const;
@@ -89,6 +90,7 @@ private:
         qsizetype index;
         QString category;
         QString amountCents;  // exact DecimalCents text
+        QStringList tags;
         QDate startDate;      // an expense's date
         QDate endDate;        // budgets only
     };
