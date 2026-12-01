@@ -32,6 +32,34 @@ struct ActiveBudgetRow {
     QString balance;
     int spendingPercent;
     bool overBudget;
+    QString dailyPace;  // "$8.33/day planned, $4.78/day so far, $10.25/day left for 12 days"
+};
+
+// One bar of a spending chart: a month or a day.
+struct ChartBar {
+    QString label;      // "Nov" or "5"
+    QString longLabel;  // "November 2026" or "Dec 5, 2026"
+    QString total;      // empty for a day that has not happened yet
+    int barPercent;     // share of the largest bar, 0 to 100
+};
+
+struct CategoryRow {
+    QString category;
+    QString total;
+    QString share;     // "42%" of this month's spending
+    int sharePercent;  // the same share as a number, 0 to 100
+};
+
+struct SpendingSummary {
+    QString monthName;       // "December"
+    QString thisMonth;       // spending so far this month
+    QString change;          // "Up $20.00 (14%) from November"
+    int trend = 0;           // 1 when spending went up, -1 when it went down, otherwise 0
+    QString monthlyAverage;  // average month, counted from the first month with spending
+    QString averageNote;     // "Over the last 4 months"
+    QString dailyAverage;    // this month's spending divided by the days so far
+    QString topCategory;     // "None yet" when nothing was spent this month
+    QString topCategoryTotal;
 };
 
 struct BudgetScreen {
@@ -42,6 +70,10 @@ struct BudgetScreen {
     QVector<ExpenseRow> expenses;  // newest first
     int spendingPercent = 0;
     QVector<ActiveBudgetRow> activeBudgets;  // soonest end date first
+    QVector<ChartBar> months;  // the last six months, oldest first, ending with this month
+    QVector<ChartBar> days;    // every day of this month, first day first
+    QVector<CategoryRow> categories;  // this month, most spending first
+    SpendingSummary summary;
 };
 
 // The user's answer to a duplicate-budget question.
