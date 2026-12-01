@@ -438,15 +438,22 @@ std::optional<ExpenseForm> BudgetController::expenseForm(int shownRow) const {
     const auto order = shownExpenseOrder();
     if (shownRow < 0 || shownRow >= order.size()) return std::nullopt;
     const Expense &expense = model_.expenses().at(order.at(shownRow));
-    return ExpenseForm{expense.amountCents.toDollarsString(), expense.date, expense.category};
+    return ExpenseForm{expense.amountCents.toDollarsString(), expense.date, expense.category,
+                       expense.tags};
 }
 
 bool BudgetController::updateExpense(int shownRow, const QString &amountText, const QDate &date,
                                      const QString &category) {
+    const auto form = expenseForm(shownRow);
+    return updateExpense(shownRow, amountText, date, category, form ? form->tags : QStringList{});
+}
+
+bool BudgetController::updateExpense(int shownRow, const QString &amountText, const QDate &date,
+                                     const QString &category, const QStringList &tags) {
     const auto order = shownExpenseOrder();
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
     QString error;
-    if (!model_.replaceExpense(index, amountText, date, category, &error))
+    if (!model_.replaceExpense(index, amountText, date, category, tags, &error))
         return commitAndShow(false, error, {});
     return showSavedExpense(index, QStringLiteral("Expense updated."));
 }

@@ -56,6 +56,8 @@
 
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <utility>
 
 #ifdef Q_OS_MACOS
@@ -591,6 +593,53 @@ QPushButton *makeButton(const QString &text, bool primary = false) {
     button->setMinimumHeight(36);
     button->setProperty("primary", primary);
     return button;
+}
+
+std::optional<QString> promptForExpenseTag(QWidget *parent, const QStringList &existingTags) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QStringLiteral("Add tag"));
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(QStringLiteral("Tag name"), &dialog));
+    auto *input = new QLineEdit(&dialog);
+    input->setObjectName(QStringLiteral("expenseTagInput"));
+    input->setMaxLength(ExpenseTagRules::maxLength);
+    input->setPlaceholderText(QStringLiteral("e.g. textbook"));
+    input->setAccessibleDescription(QStringLiteral("Tag name, up to 32 characters."));
+    layout->addWidget(input);
+    auto *tagFeedback = makeLabel(QString(), 11);
+    tagFeedback->setObjectName(QStringLiteral("expenseTagFeedback"));
+    tagFeedback->setAccessibleDescription(QStringLiteral("Tag validation message"));
+    layout->addWidget(tagFeedback);
+    auto *buttons = new QHBoxLayout;
+    buttons->addStretch();
+    auto *cancel = makeButton(QStringLiteral("Cancel"));
+    auto *add = makeButton(QStringLiteral("Add"), true);
+    buttons->addWidget(cancel);
+    buttons->addWidget(add);
+    layout->addLayout(buttons);
+    QObject::connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+    QObject::connect(add, &QPushButton::clicked, &dialog, [&dialog, input, tagFeedback, &existingTags] {
+        const QString tag = input->text().trimmed();
+        if (tag.isEmpty()) {
+            setInlineMessage(tagFeedback, QStringLiteral("Enter a tag name."), true);
+            input->setFocus();
+            return;
+        }
+        if (existingTags.contains(tag, Qt::CaseInsensitive)) {
+            setInlineMessage(tagFeedback, QStringLiteral("That tag has already been added."), true);
+            input->setFocus();
+            return;
+        }
+        dialog.accept();
+    });
+    QObject::connect(input, &QLineEdit::returnPressed, add, &QPushButton::click);
+    QObject::connect(input, &QLineEdit::textChanged, tagFeedback, [tagFeedback] {
+        setInlineMessage(tagFeedback, {}, false);
+    });
+    input->setFocus();
+
+    if (dialog.exec() != QDialog::Accepted) return std::nullopt;
+    return input->text().trimmed();
 }
 
 QDateEdit *makeDateEdit(const QDate &date) {
@@ -1855,14 +1904,64 @@ void BudgetView::editSelectedExpense() {
     addField(fields, QStringLiteral("Category"), category);
     addField(fields, QStringLiteral("Date"), date);
     content->addLayout(fields);
+    auto editedTags = std::make_shared<QStringList>(form->tags);
+    auto *tagsHeading = new QHBoxLayout;
+    tagsHeading->addWidget(makeLabel(QStringLiteral("Tags"), 12, true), 1);
+    auto *addTag = makeButton(QStringLiteral("Add tag"));
+    addTag->setObjectName(QStringLiteral("addExpenseEditTag"));
+    tagsHeading->addWidget(addTag);
+    content->addLayout(tagsHeading);
+    auto *tagScroll = new QScrollArea;
+    tagScroll->setObjectName(QStringLiteral("expenseEditTagsScroll"));
+    tagScroll->setFrameShape(QFrame::NoFrame);
+    tagScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    tagScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    tagScroll->setWidgetResizable(true);
+    tagScroll->setFixedHeight(44);
+    auto *tagContents = new QWidget;
+    auto *tagLayout = new QHBoxLayout(tagContents);
+    tagLayout->setContentsMargins(2, 3, 2, 3);
+    tagLayout->setSpacing(6);
+    tagScroll->setWidget(tagContents);
+    content->addWidget(tagScroll);
+    auto *emptyTags = makeLabel(QStringLiteral("No tags added"), 11, false, true);
+    tagLayout->addWidget(emptyTags);
+    tagLayout->addStretch();
+    const auto addEditorTagPill = [editedTags, tagLayout, tagContents, emptyTags](const QString &tag) {
+        emptyTags->hide();
+        auto *pill = new QPushButton(QStringLiteral("%1  ×").arg(tag));
+        pill->setObjectName(QStringLiteral("expenseEditTagPill"));
+        pill->setAccessibleName(QStringLiteral("Remove tag: %1").arg(tag));
+        pill->setToolTip(QStringLiteral("Remove tag %1").arg(tag));
+        pill->setFixedHeight(24);
+        pill->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        QObject::connect(pill, &QPushButton::clicked, pill,
+                         [editedTags, tagLayout, tagContents, emptyTags, tag, pill] {
+            editedTags->removeOne(tag);
+            tagLayout->removeWidget(pill);
+            pill->deleteLater();
+            emptyTags->setVisible(editedTags->isEmpty());
+            tagContents->adjustSize();
+        });
+        tagLayout->insertWidget(tagLayout->count() - 1, pill);
+        tagContents->adjustSize();
+    };
+    for (const QString &tag : *editedTags) addEditorTagPill(tag);
+    connect(addTag, &QPushButton::clicked, page, [editedTags, addEditorTagPill, page] {
+        const auto tag = promptForExpenseTag(page, *editedTags);
+        if (!tag) return;
+        editedTags->append(*tag);
+        addEditorTagPill(*tag);
+    });
     expenseEditFeedback_ = makeLabel(QString(), 12);
     expenseEditFeedback_->setWordWrap(true);
     expenseEditFeedback_->hide();
     content->addWidget(expenseEditFeedback_);
     auto *save = makeButton(QStringLiteral("Save changes"), true);
     content->addWidget(save);
-    connect(save, &QPushButton::clicked, page, [this, row, amount, date, category] {
-        controller_.updateExpense(row, amount->text(), date->date(), category->currentData().toString());
+    connect(save, &QPushButton::clicked, page, [this, row, amount, date, category, editedTags] {
+        controller_.updateExpense(row, amount->text(), date->date(),
+                                  category->currentData().toString(), *editedTags);
     });
     connect(amount, &QLineEdit::returnPressed, save, &QPushButton::click);
     layout->addWidget(card);
@@ -1942,11 +2041,11 @@ void BudgetView::applyAppearance() {
         }
         QWidget#expenseSheetForm { background: @card; }
         QScrollArea#expenseTagsScroll { background: transparent; border: none; }
-        QLabel#expenseTagBubble, QPushButton#expenseTagPill {
+        QLabel#expenseTagBubble, QPushButton#expenseTagPill, QPushButton#expenseEditTagPill {
             background: @tagFill; color: @tagInk; border: 1px solid transparent;
             border-radius: 10px; padding: 0 5px; min-height: 0;
         }
-        QPushButton#expenseTagPill:hover { border-color: @tagInk; }
+        QPushButton#expenseTagPill:hover, QPushButton#expenseEditTagPill:hover { border-color: @tagInk; }
         QPushButton#expenseTagPill:focus { border-color: @link; }
         QPushButton#budgetCard {
             background: @card; border: 1px solid @grid; border-radius: 15px; padding: 0;
@@ -2156,51 +2255,9 @@ void BudgetView::saveExpense() {
 }
 
 void BudgetView::addExpenseTag() {
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Add tag"));
-    auto *layout = new QVBoxLayout(&dialog);
-    layout->addWidget(new QLabel(QStringLiteral("Tag name"), &dialog));
-    auto *input = new QLineEdit(&dialog);
-    input->setObjectName(QStringLiteral("expenseTagInput"));
-    input->setMaxLength(ExpenseTagRules::maxLength);
-    input->setPlaceholderText(QStringLiteral("e.g. textbook"));
-    input->setAccessibleDescription(QStringLiteral("Tag name, up to 32 characters."));
-    layout->addWidget(input);
-    auto *tagFeedback = makeLabel(QString(), 11);
-    tagFeedback->setObjectName(QStringLiteral("expenseTagFeedback"));
-    tagFeedback->setAccessibleDescription(QStringLiteral("Tag validation message"));
-    layout->addWidget(tagFeedback);
-    auto *buttons = new QHBoxLayout;
-    buttons->addStretch();
-    auto *cancel = makeButton(QStringLiteral("Cancel"));
-    auto *add = makeButton(QStringLiteral("Add"), true);
-    buttons->addWidget(cancel);
-    buttons->addWidget(add);
-    layout->addLayout(buttons);
-    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
-    connect(add, &QPushButton::clicked, &dialog, [this, &dialog, input, tagFeedback] {
-        const QString tag = input->text().trimmed();
-        if (tag.isEmpty()) {
-            setInlineMessage(tagFeedback, QStringLiteral("Enter a tag name."), true);
-            input->setFocus();
-            return;
-        }
-        if (pendingExpenseTags_.contains(tag, Qt::CaseInsensitive)) {
-            setInlineMessage(tagFeedback, QStringLiteral("That tag has already been added."), true);
-            input->setFocus();
-            return;
-        }
-        dialog.accept();
-    });
-    connect(input, &QLineEdit::returnPressed, add, &QPushButton::click);
-    connect(input, &QLineEdit::textChanged, tagFeedback, [tagFeedback] {
-        setInlineMessage(tagFeedback, {}, false);
-    });
-    input->setFocus();
-
-    if (dialog.exec() != QDialog::Accepted) return;
-    const QString tag = input->text().trimmed();
-    pendingExpenseTags_.append(tag);
+    const auto tag = promptForExpenseTag(this, pendingExpenseTags_);
+    if (!tag) return;
+    pendingExpenseTags_.append(*tag);
     setInlineMessage(expenseFeedback_, {}, false);
     refreshExpenseTags();
 }

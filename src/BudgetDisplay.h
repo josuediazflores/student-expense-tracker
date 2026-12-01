@@ -32,6 +32,7 @@ struct ExpenseForm {
     QString amount;  // plain dollar text, including any fractional cents
     QDate date;
     QString category;  // empty for an uncategorized expense
+    QStringList tags;
 };
 
 struct ExpenseRow {
