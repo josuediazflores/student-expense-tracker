@@ -4,6 +4,7 @@
 
 #include <QDate>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <optional>
@@ -21,6 +22,9 @@ public:
     void setStore(BudgetStore *store);
     // Replaces the model with the saved data and shows it, or shows why it could not.
     bool loadSaved();
+    bool exportCsv(const QString &path, QString *error = nullptr) const;
+    // Saves the empty budget before clearing the screen or discarding pending actions.
+    bool deleteAllData(QString *error = nullptr);
     BudgetScreen screen() const;
     // Expenses matching the displayed budget's category and inclusive dates.
     std::optional<BudgetDetails> budgetDetails(int shownRow) const;
@@ -40,10 +44,10 @@ public:
     bool updateBudget(int shownRow, const QString &category, const QString &amountText,
                       const QDate &startDate, const QDate &endDate);
     bool addExpense(const QString &amountText, const QDate &date,
-                    const QString &category = QString());
-    // The category of the expense in a displayed row, or nothing for an invalid row.
-    std::optional<QString> expenseCategory(int shownRow) const;
-    bool updateExpenseCategory(int shownRow, const QString &category);
+                    const QString &category = QString(), const QStringList &tags = {});
+    std::optional<ExpenseForm> expenseForm(int shownRow) const;
+    bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
+                       const QString &category);
     // shownRow counts rows as the screen shows them. A valid row asks the display to confirm
     // and returns true; a bad row is an error. While a delete is waiting for its answer,
     // another request is refused: it shows nothing and returns false.
@@ -57,6 +61,7 @@ private:
     // A successful action shows successMessage, in error style when it carries a warning.
     bool commitAndShow(bool succeeded, const QString &error, const QString &successMessage,
                        bool successIsWarning = false);
+    bool showSavedExpense(qsizetype index, QString message);
     // Model indices in the order the screen shows them, so a shown row maps to its item.
     QVector<qsizetype> shownBudgetOrder() const;
     QVector<qsizetype> shownExpenseOrder() const;
@@ -78,6 +83,7 @@ private:
         qsizetype index;
         QString category;
         QString amountCents;  // exact DecimalCents text
+        QStringList tags;
         QDate startDate;      // an expense's date
         QDate endDate;        // budgets only
     };

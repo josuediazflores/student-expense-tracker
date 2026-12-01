@@ -48,7 +48,7 @@ Neither type uses floating-point numbers, so totals never pick up rounding error
 
 ### Expense
 
-Each expense is stored as a record with an exact amount, date, and optional category. The model keeps the running spending total as `DecimalCents`, so deleting an expense can update totals without losing fractional cents. Expenses without a category are shown as Uncategorized.
+Each expense is stored as a record with an exact amount, date, optional category, and a list of tags. Tags are trimmed, non-empty, no longer than 32 Qt text units, and unique without regard to case for each expense. The entry field prevents typing or pasting beyond the limit; the model also rejects overlong tags. Tags are separate from the category, do not affect budget calculations, and are saved with the expense. Expenses without a category are shown as Uncategorized.
 
 ## Business rules
 
@@ -92,17 +92,18 @@ On success, `error` is cleared.
 The main window, titled "SCU Student Budget," contains:
 
 - A budget form with a category drop-down (Meal plan, Groceries, Dining out, Transport, School supplies, Other), a dollar amount field, and start and end date pickers. The start date defaults to today and the end date to one month later. Budgets can be added, updated, or deleted after confirmation.
-- An expense form with a category drop-down that defaults to Uncategorized, a dollar amount field, and a date picker defaulting to today. Expenses can be saved and deleted after confirmation. Select an expense, choose a category in the form, and click Update category to categorize it later.
+- An expense form with a category drop-down that defaults to Uncategorized, a dollar amount field, a date picker defaulting to today, and an Add tag button. Added tags appear as bubbles in their own area and are cleared after a successful expense save. Expenses can be saved and deleted after confirmation.
+- Recent activity, expense history, and budget transactions show compact tag pills. Selecting a pill opens the full list. Selecting an expense in history enables editing its amount, date, and category while preserving its tags.
 - Labels for total budget, total spending, and remaining budget. A negative remaining budget is shown with a minus sign.
 - A budget table with Category, Total, Period, and Per day columns.
-- A newest-first expense table with Date, Category, and Amount columns.
+- A newest-first expense history. Selecting an entry enables editing its amount, date, and category. Saving replaces the selected record, preserves fractional cents, and recalculates the affected budgets. Cancel discards the draft.
 - Feedback messages for rejected actions, successful changes, and persistence failures. Duplicate overlapping budgets for the same category prompt the user to update the existing budget, choose another category, or cancel.
 
 ## Persistence
 
 The app stores budgets and expenses in `budget.sqlite` in the per-user application data folder. It loads the data at startup and saves successful changes transactionally. A lock file prevents two app instances from writing the same database at once. If loading fails, the store refuses to overwrite the saved file.
 
-The database schema is versioned. When upgrading a version 1 database, the app creates a backup before adding the expense category column. The backup uses `budget.sqlite.v1-backup.sqlite` when available; if that name already exists, a timestamped name is used instead. An existing backup is never overwritten.
+The database schema is versioned. Version 1 databases are backed up before adding category and tags columns; version 2 databases gain the tags column transactionally. Tags are stored as a JSON string list. The version 1 backup uses `budget.sqlite.v1-backup.sqlite` when available; if that name already exists, a timestamped name is used instead. An existing backup is never overwritten.
 
 ## Testing
 

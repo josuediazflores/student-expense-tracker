@@ -8,7 +8,7 @@ A native Qt Widgets and C++ walking skeleton for CSCI 187, built on the [course 
 - View the combined budget total and each budget's amount per day.
 - View categories in the budget list, with each budget's spending and what is left (shown in red when it is over). Spending counts only expenses in that category and inside the budget's dates. Double-click a budget to see those expenses. When the window is too narrow for every column, the table hides Period and Planned per day instead of scrolling sideways or cutting them off; double-clicking a budget still shows both in its details.
 - Reject negative amounts and end dates before start dates in the model.
-- Record expenses with an amount and a date (today by default) in the GUI.
+- Record expenses with an amount and a date (today by default) in the GUI. From **Home → Recent transactions → View all**, select a transaction and choose **Edit expense** to change its amount, date, or category. Saving updates the affected budgets and spending totals.
 - View total spending, remaining budget (negative when overspent), and a newest-first list of expenses.
 - Delete a budget or an expense: select its row and click **Delete budget** or **Delete expense**. The app asks you to confirm first. **Deletes can't be undone.**
 
@@ -18,9 +18,11 @@ The planned daily amount includes both the start and end dates.
 - **Daily spending allowance.** Home shows, for each active budget, what is left spread over the days left, today and the last day included, and adds those up as "You can spend $X/day across active budgets". Allowances are rounded down to the cent, so following them never overspends. A budget that is used up or over allows $0.00/day. Meal-plan balance imports and charts are later increments.
 
 - **Saving.** The app saves budgets and expenses after every successful change and loads them when it starts, so they remain available after the app is closed and reopened. If the saved file can't be loaded, the app says so and doesn't overwrite it.
+- **Exporting.** CSV exports include each expense's tags in a separate Tags column.
 - **Entering amounts.** The GUI provides budget entry and update, expense entry, the totals, and the expense list. You type amounts as dollar text, and the model validates them.
 - **Duplicate budgets.** Adding a budget for a category that already has one in an overlapping time frame doesn't create a second budget. The app tells you about the existing budget and lets you update it, choose another category, or cancel.
-- **Expense categories.** The expense form defaults to Uncategorized; you can choose one of the budget categories instead. To categorize an expense later, select it, choose a category, and click **Update category**. Expenses without a category appear as Uncategorized in the expense list.
+- **Expense categories.** New expenses default to Uncategorized, and you can choose a budget category instead. Saved expenses can be recategorized in Expense history using **Edit expense**. Expenses without a category appear as Uncategorized.
+- **Expense tags.** Add one or more tags while logging an expense. Home, expense history, and budget details show compact tag pills. Selecting a pill shows the full list. Editing the amount, date, or category preserves the tags.
 - **Upgrade backup.** The first time the app opens and upgrades a version 1 data file, it first copies the file to `budget.sqlite.v1-backup.sqlite` in the same folder. If that name already exists, it uses a timestamped name instead. It never replaces an existing backup.
 
 ## Design diagrams

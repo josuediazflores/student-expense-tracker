@@ -2,7 +2,10 @@
 
 #include <QDate>
 #include <QString>
+#include <QStringList>
 #include <QVector>
+
+#include <array>
 
 // View-ready values, so a display never needs a Model type to draw the screen.
 struct BudgetRow {
@@ -14,6 +17,7 @@ struct BudgetRow {
     QString balance;  // "$8.85 left" or "$4.00 over"
     bool overBudget = false;
     bool nearLimit = false;  // at least 80% spent but not over
+    int spendingPercent = 0;
 };
 
 // A budget's current values, ready to fill the editing form.
@@ -24,15 +28,23 @@ struct BudgetForm {
     QDate endDate;
 };
 
+struct ExpenseForm {
+    QString amount;  // plain dollar text, including any fractional cents
+    QDate date;
+    QString category;  // empty for an uncategorized expense
+};
+
 struct ExpenseRow {
     QString date;
     QString amount;
     QString category;  // "Uncategorized" when none was recorded
+    QStringList tags;
 };
 
 struct BudgetDetails {
     QString category;
     QString period;
+    QString totalBudget;
     QString totalSpent;
     QString plannedPerDay;  // the amount spread over every day of the period
     QString spending;  // "$71.15 of $80.00 spent"
@@ -53,6 +65,24 @@ struct ActiveBudgetRow {
     bool nearLimit = false;  // at least 80% spent but not over
 };
 
+struct WeeklySpendingBar {
+    QString startLabel;
+    QString period;
+    QString amount;
+    double fraction = 0;
+};
+
+struct WeeklySpending {
+    static constexpr int weekCount = 4;
+
+    QString period;
+    QString total;
+    QString middleTick;
+    QString topTick;
+    std::array<WeeklySpendingBar, weekCount> weeks;
+    bool hasSpending = false;
+};
+
 struct BudgetScreen {
     QString totalBudget;
     QString totalSpending;
@@ -62,6 +92,7 @@ struct BudgetScreen {
     int spendingPercent = 0;
     QVector<ActiveBudgetRow> activeBudgets;  // soonest end date first
     QString dailyAllowance;  // the active budgets' allowances added up; empty when none
+    WeeklySpending weeklySpending;
 };
 
 // The user's answer to a duplicate-budget question.
