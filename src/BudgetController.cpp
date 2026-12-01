@@ -47,6 +47,61 @@ bool matchesBudget(const Expense &expense, const Budget &budget) {
            expense.category.compare(budget.category, Qt::CaseInsensitive) == 0;
 }
 
+constexpr int kChartMonths = 6;
+
+// Averages and daily rates are display-only, so they use rounded currency like Per day.
+QString roundedMoney(double dollars) {
+    return QLocale(QLocale::English, QLocale::UnitedStates).toCurrencyString(dollars);
+}
+
+double toDollars(const DecimalCents &cents) {
+    return cents.toString().toDouble() / 100.0;
+}
+
+// Bar height only. A bar with any spending stays visible.
+int scaledBarPercent(const DecimalCents &total, const DecimalCents &largest) {
+    if (total == 0) return 0;
+    if (total == largest) return 100;
+    const double share = total.toString().toDouble() / largest.toString().toDouble();
+    return qBound(1, static_cast<int>(100.0 * share), 99);
+}
+
+// Called only for an active budget, so today is inside its dates.
+QString dailyPace(const Budget &budget, const DecimalCents &spent, const QDate &today) {
+    const qint64 daysSoFar = budget.startDate.daysTo(today) + 1;
+    const qint64 daysLeft = today.daysTo(budget.endDate) + 1;
+    const QString pace = QStringLiteral("%1/day planned, %2/day so far")
+                             .arg(roundedMoney(budget.amountPerDay()),
+                                  roundedMoney(toDollars(spent) / daysSoFar));
+    const DecimalCents limit(budget.amountCents);
+    if (spent >= limit) return pace + QStringLiteral(", nothing left to spend");
+    const QString period = daysLeft == 1 ? QStringLiteral("today")
+                                         : QStringLiteral("%1 days").arg(daysLeft);
+    return pace + QStringLiteral(", %1/day left for %2")
+                      .arg(roundedMoney(toDollars(limit - spent) / daysLeft), period);
+}
+
+QString monthChange(const DecimalCents &current, const DecimalCents &previous,
+                    const QString &previousName, const QString &currentName, int *trend) {
+    *trend = 0;
+    if (previous == 0) {
+        return current == 0
+            ? QStringLiteral("No spending in %1 or %2").arg(previousName, currentName)
+            : QStringLiteral("No spending in %1 to compare").arg(previousName);
+    }
+    if (current == previous) return QStringLiteral("Same as %1").arg(previousName);
+
+    const bool up = current > previous;
+    *trend = up ? 1 : -1;
+    const DecimalCents difference = up ? current - previous : previous - current;
+    const int percent = qRound(100.0 * toDollars(difference) / toDollars(previous));
+    const QString percentText = percent < 1 ? QStringLiteral("less than 1%")
+                                            : QStringLiteral("%1%").arg(percent);
+    return QStringLiteral("%1 %2 (%3) from %4")
+        .arg(up ? QStringLiteral("Up") : QStringLiteral("Down"), formatMoney(difference),
+             percentText, previousName);
+}
+
 int spendingPercent(const DecimalCents &spent, qint64 limit) {
     if (spent == 0) return 0;
     if (spent >= DecimalCents(limit)) return 100;
@@ -120,11 +175,108 @@ BudgetScreen BudgetController::screen() const {
             QStringLiteral("%1 of %2 spent").arg(formatMoney(spent), formatMoney(limit)),
             (overBudget ? QStringLiteral("%1 over") : QStringLiteral("%1 left")).arg(formatMoney(balance)),
             spendingPercent(spent, budget.amountCents), overBudget,
+            dailyPace(budget, spent, today),
         });
     }
 
     for (qsizetype index : shownExpenseOrder())
         result.expenses.append(formatExpense(model_.expenses().at(index)));
+
+    const QDate thisMonth(today.year(), today.month(), 1);
+    QVector<DecimalCents> monthTotals(kChartMonths);
+    for (const Expense &expense : model_.expenses()) {
+        const int monthsAgo = (thisMonth.year() - expense.date.year()) * 12 +
+                              thisMonth.month() - expense.date.month();
+        if (monthsAgo < 0 || monthsAgo >= kChartMonths) continue;
+        DecimalCents &total = monthTotals[kChartMonths - 1 - monthsAgo];
+        total = total + expense.amountCents;
+    }
+    const DecimalCents largest = *std::max_element(monthTotals.begin(), monthTotals.end());
+    for (int index = 0; index < kChartMonths; ++index) {
+        const QDate month = thisMonth.addMonths(index - (kChartMonths - 1));
+        result.months.append({month.toString(QStringLiteral("MMM")),
+                              month.toString(QStringLiteral("MMMM yyyy")),
+                              formatMoney(monthTotals.at(index)),
+                              scaledBarPercent(monthTotals.at(index), largest)});
+    }
+
+    // Days of this month. A later day has no total unless an expense is already dated then.
+    QVector<DecimalCents> dayTotals(thisMonth.daysInMonth());
+    struct CategoryTotal {
+        QString category;
+        DecimalCents total;
+    };
+    QVector<CategoryTotal> categoryTotals;
+    for (const Expense &expense : model_.expenses()) {
+        if (expense.date < thisMonth || expense.date >= thisMonth.addMonths(1)) continue;
+        DecimalCents &dayTotal = dayTotals[expense.date.day() - 1];
+        dayTotal = dayTotal + expense.amountCents;
+
+        const QString category = expense.category.isEmpty() ? QStringLiteral("Uncategorized")
+                                                            : expense.category;
+        auto found = std::find_if(categoryTotals.begin(), categoryTotals.end(),
+                                  [&category](const CategoryTotal &existing) {
+            return existing.category.compare(category, Qt::CaseInsensitive) == 0;
+        });
+        if (found == categoryTotals.end()) categoryTotals.append({category, expense.amountCents});
+        else found->total = found->total + expense.amountCents;
+    }
+    const DecimalCents largestDay = *std::max_element(dayTotals.begin(), dayTotals.end());
+    for (int day = 1; day <= dayTotals.size(); ++day) {
+        const QDate date(thisMonth.year(), thisMonth.month(), day);
+        const DecimalCents &total = dayTotals.at(day - 1);
+        result.days.append({QString::number(day), formatDate(date),
+                            date <= today || total != 0 ? formatMoney(total) : QString(),
+                            scaledBarPercent(total, largestDay)});
+    }
+
+    const DecimalCents &spentThisMonth = monthTotals.last();
+    std::sort(categoryTotals.begin(), categoryTotals.end(),
+              [](const CategoryTotal &left, const CategoryTotal &right) {
+        if (left.total != right.total) return left.total > right.total;
+        return left.category.compare(right.category, Qt::CaseInsensitive) < 0;
+    });
+    for (const CategoryTotal &category : categoryTotals) {
+        const int share = spentThisMonth == 0
+            ? 0 : qRound(100.0 * toDollars(category.total) / toDollars(spentThisMonth));
+        result.categories.append({category.category, formatMoney(category.total),
+                                  QStringLiteral("%1%").arg(share), share});
+    }
+
+    SpendingSummary &summary = result.summary;
+    const QDate lastMonth = thisMonth.addMonths(-1);
+    summary.monthName = thisMonth.toString(QStringLiteral("MMMM"));
+    summary.thisMonth = formatMoney(spentThisMonth);
+    summary.change = monthChange(spentThisMonth, monthTotals.at(kChartMonths - 2),
+                                 lastMonth.toString(QStringLiteral("MMMM")), summary.monthName,
+                                 &summary.trend);
+    summary.dailyAverage = roundedMoney(toDollars(spentThisMonth) / today.day());
+
+    // Months before the first spending are left out so they do not pull the average down.
+    const auto firstSpending = std::find_if(monthTotals.begin(), monthTotals.end(),
+                                            [](const DecimalCents &total) { return total != 0; });
+    const int monthsCounted = static_cast<int>(monthTotals.end() - firstSpending);
+    if (monthsCounted == 0) {
+        summary.monthlyAverage = formatMoney(DecimalCents());
+        summary.averageNote = QStringLiteral("No spending in the last %1 months").arg(kChartMonths);
+    } else {
+        DecimalCents counted;
+        for (auto total = firstSpending; total != monthTotals.end(); ++total)
+            counted = counted + *total;
+        summary.monthlyAverage = roundedMoney(toDollars(counted) / monthsCounted);
+        summary.averageNote = monthsCounted == 1
+            ? QStringLiteral("This month only")
+            : QStringLiteral("Over the last %1 months").arg(monthsCounted);
+    }
+
+    if (result.categories.isEmpty()) {
+        summary.topCategory = QStringLiteral("None yet");
+    } else {
+        const CategoryRow &top = result.categories.first();
+        summary.topCategory = top.category;
+        summary.topCategoryTotal = QStringLiteral("%1, %2 of %3").arg(top.total, top.share,
+                                                                       summary.monthName);
+    }
     return result;
 }
 
