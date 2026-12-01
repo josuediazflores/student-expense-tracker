@@ -7,6 +7,7 @@
 #include <QBitmap>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCursor>
 #include <QDateEdit>
 #include <QDialog>
 #include <QEvent>
@@ -649,6 +650,41 @@ std::optional<QString> promptForExpenseTag(QWidget *parent, const QStringList &e
     if (dialog.exec() != QDialog::Accepted) return std::nullopt;
     return input->text().trimmed();
 }
+
+class ExpenseTagHoverFilter final : public QObject {
+public:
+    ExpenseTagHoverFilter(QWidget *chip, QWidget *edit, QWidget *remove)
+        : QObject(chip), chip_(chip), edit_(edit), remove_(remove) {
+        edit_->installEventFilter(this);
+        remove_->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (event->type() == QEvent::Enter) {
+            setHovered(chip_, "tagHovered", watched == edit_);
+            setHovered(remove_, "hovered", watched == remove_);
+        } else if (event->type() == QEvent::Leave &&
+                   !chip_->rect().contains(chip_->mapFromGlobal(QCursor::pos()))) {
+            setHovered(chip_, "tagHovered", false);
+            setHovered(remove_, "hovered", false);
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    static void setHovered(QWidget *widget, const char *property, bool hovered) {
+        if (widget->property(property).toBool() == hovered) return;
+        widget->setProperty(property, hovered);
+        widget->style()->unpolish(widget);
+        widget->style()->polish(widget);
+        widget->update();
+    }
+
+    QWidget *chip_;
+    QWidget *edit_;
+    QWidget *remove_;
+};
 
 QDateEdit *makeDateEdit(const QDate &date) {
     auto *edit = new QDateEdit(date);
@@ -1947,16 +1983,19 @@ void BudgetView::editSelectedExpense() {
         edit->setObjectName(QStringLiteral("expenseEditTagPill"));
         edit->setAccessibleName(QStringLiteral("Edit tag: %1").arg(tag));
         edit->setToolTip(QStringLiteral("Edit tag %1").arg(tag));
+        edit->setCursor(Qt::PointingHandCursor);
         edit->setFixedHeight(22);
         edit->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         auto *remove = new QPushButton(QStringLiteral("×"));
         remove->setObjectName(QStringLiteral("removeExpenseEditTag"));
         remove->setAccessibleName(QStringLiteral("Remove tag: %1").arg(tag));
         remove->setToolTip(QStringLiteral("Remove tag %1").arg(tag));
+        remove->setCursor(Qt::PointingHandCursor);
         remove->setFixedSize(22, 22);
         pill->setFixedHeight(24);
         pillLayout->addWidget(edit);
         pillLayout->addWidget(remove);
+        new ExpenseTagHoverFilter(pill, edit, remove);
         QObject::connect(edit, &QPushButton::clicked, page,
                          [editedTags, edit, page, currentTag] {
             const auto updatedTag = promptForExpenseTag(page, *editedTags, *currentTag);
@@ -2075,18 +2114,22 @@ void BudgetView::applyAppearance() {
         }
         QWidget#expenseSheetForm { background: @card; }
         QScrollArea#expenseTagsScroll { background: transparent; border: none; }
-        QLabel#expenseTagBubble, QLabel#expenseTagPill, QPushButton#expenseTagOverflow,
-        QWidget#expenseEditTagContainer {
+        QLabel#expenseTagBubble, QLabel#expenseTagPill, QWidget#expenseEditTagContainer {
             background: @tagFill; color: @tagInk; border: 1px solid transparent;
             border-radius: 10px; padding: 0 5px; min-height: 0;
         }
-        QPushButton#expenseTagOverflow:hover { border-color: @tagInk; }
-        QPushButton#expenseTagOverflow:focus { border-color: @link; }
+        QWidget#expenseEditTagContainer[tagHovered="true"] { border-color: @tagInk; }
+        QPushButton#expenseTagOverflow {
+            background: @tint; color: @link; border: 1px solid @link;
+            border-radius: 10px; padding: 0 8px; min-height: 0; font-weight: 600;
+        }
+        QPushButton#expenseTagOverflow:hover { background: @link; color: @onAccent; }
+        QPushButton#expenseTagOverflow:focus { border-width: 2px; }
         QPushButton#expenseEditTagPill, QPushButton#removeExpenseEditTag {
             background: transparent; color: @tagInk; border: none;
             border-radius: 0; padding: 0; min-height: 0;
         }
-        QPushButton#removeExpenseEditTag:hover {
+        QPushButton#removeExpenseEditTag[hovered="true"] {
             background: @tagInk; color: @tagFill; border-radius: 9px;
         }
         QPushButton#budgetCard {

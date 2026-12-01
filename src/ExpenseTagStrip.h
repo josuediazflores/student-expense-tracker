@@ -14,7 +14,7 @@ public:
     explicit ExpenseTagStrip(QWidget *parent = nullptr) : QWidget(parent) {
         setMinimumHeight(24);
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        more_ = new QPushButton(QStringLiteral("..."), this);
+        more_ = new QPushButton(QStringLiteral("Show tags"), this);
         more_->setObjectName(QStringLiteral("expenseTagOverflow"));
         more_->setFocusPolicy(Qt::StrongFocus);
         more_->setAutoDefault(false);
@@ -66,23 +66,23 @@ private:
     void arrange() {
         constexpr int horizontalPadding = 12;
         constexpr int gap = 4;
-        const QFontMetrics metrics(more_->font());
-        const auto pillWidth = [&](const QString &text) {
-            return metrics.horizontalAdvance(text) + horizontalPadding;
+        const auto pillWidth = [&](int index) {
+            return QFontMetrics(pills_[index]->font()).horizontalAdvance(tags_[index]) +
+                   horizontalPadding;
         };
         const int available = qMax(0, width() - 4);
-        const int overflowWidth = pillWidth(QStringLiteral("..."));
+        const int overflowWidth = more_->sizeHint().width() + 4;
         const int y = (height() - 22) / 2;
         int x = 2;
         int shown = 0;
         int allTagsWidth = 0;
         for (int i = 0; i < tags_.size(); ++i)
-            allTagsWidth += pillWidth(tags_[i]) + (i > 0 ? gap : 0);
+            allTagsWidth += pillWidth(i) + (i > 0 ? gap : 0);
 
         const bool needsOverflow = !tags_.isEmpty() && allTagsWidth > available;
         const int tagsRoom = needsOverflow ? qMax(0, available - overflowWidth - gap) : available;
         while (shown < pills_.size()) {
-            const int itemWidth = pillWidth(tags_[shown]);
+            const int itemWidth = pillWidth(shown);
             const int usedWidth = x - 2;
             const int requiredWidth = itemWidth + (shown > 0 ? gap : 0);
             if (usedWidth + requiredWidth > tagsRoom) break;
