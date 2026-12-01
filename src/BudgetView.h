@@ -36,6 +36,8 @@ public:
     // Opens the question after the controller call that raised it has returned.
     void askBudgetConflict(const QString &message) override;
     void askDeleteConfirmation(const QString &message) override;
+    // No setup screen in this UI yet; a new student starts without income or bills.
+    void askIncomeSetup() override {}
 
 protected:
     void changeEvent(QEvent *event) override;

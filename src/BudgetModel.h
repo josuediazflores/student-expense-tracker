@@ -19,6 +19,21 @@ struct Budget {
     double amountPerDay() const;
 };
 
+// A bill that costs the same every month, such as rent or a phone plan.
+struct FixedBill {
+    QString name;  // trimmed, never empty
+    qint64 amountCents;
+};
+
+// What the student told the first-run setup, per month. Both parts are optional: a student
+// on an irregular allowance has no monthly income, and some students have no fixed bills.
+struct IncomePlan {
+    std::optional<qint64> monthlyIncomeCents;
+    QVector<FixedBill> bills;
+
+    qint64 billsCents() const;
+};
+
 struct Expense {
     DecimalCents amountCents;  // exact, may hold a fraction of a cent
     QDate date;
@@ -44,6 +59,16 @@ public:
     // Typed budget text becomes whole cents here so no caller needs a double.
     static std::optional<qint64> parseBudgetAmount(const QString &amountDollars,
                                                    QString *error = nullptr);
+    // The same parsing for any whole-cent amount; `label` names it in error messages, such
+    // as "Monthly income".
+    static std::optional<qint64> parseWholeCents(const QString &amountDollars,
+                                                 const QString &label, QString *error = nullptr);
+
+    // Empty until the first-run setup is answered. A skipped setup is a plan with no income
+    // and no bills, so the app knows not to ask again.
+    const std::optional<IncomePlan> &incomePlan() const { return incomePlan_; }
+    // Rejects a negative amount, a bill without a name, and bills that add up past qint64.
+    bool setIncomePlan(const IncomePlan &plan, QString *error = nullptr);
 
     // Dollar text avoids precision already lost by upstream floating-point math.
     bool addExpense(const QString &amountDollars, QString *error = nullptr);
@@ -96,5 +121,6 @@ private:
                          const QString &category, QString *error);
     QVector<Budget> budgets_;
     QVector<Expense> expenses_;
+    std::optional<IncomePlan> incomePlan_;
     DecimalCents spendingCents_;
 };

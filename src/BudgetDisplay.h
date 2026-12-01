@@ -27,6 +27,24 @@ struct BudgetForm {
     QDate endDate;
 };
 
+// One line of the income-and-bills form, exactly as typed.
+struct BillEntry {
+    QString name;
+    QString amount;
+};
+
+// The saved income and bills, ready to fill the form again.
+struct IncomeForm {
+    QString monthlyIncome;  // plain dollars such as "1200.00"; empty when none was given
+    QVector<BillEntry> bills;
+};
+
+// A fixed monthly bill, formatted for the Recurring page.
+struct BillRow {
+    QString name;
+    QString amount;  // "$650.00"
+};
+
 struct ExpenseRow {
     QString date;
     QString amount;
@@ -85,6 +103,17 @@ struct BudgetScreen {
     QVector<ActiveBudgetRow> activeBudgets;  // soonest end date first
     QString dailyAllowance;  // the active budgets' allowances added up; empty when none
     WeeklySpending weeklySpending;
+
+    // From the income-and-bills setup, per month. Each is empty when the student left it out.
+    QString monthlyIncome;
+    QString monthlyBills;     // fixed bills added up
+    QVector<BillRow> bills;   // in the order they were entered
+    QString leftAfterBills;   // income minus fixed bills; needs an income
+    bool billsExceedIncome = false;
+    // This calendar month, measured against income minus bills. Empty without an income.
+    QString monthSpending;      // every expense dated this month
+    QString leftThisMonth;      // income minus bills minus monthSpending; may be negative
+    int monthSpendingPercent = 0;
 };
 
 // The user's answer to a duplicate-budget question.
@@ -105,4 +134,7 @@ public:
     // Asks the user to confirm deleting the item the message names. The answer comes back
     // later through BudgetController::resolveDelete.
     virtual void askDeleteConfirmation(const QString &message) = 0;
+    // Asks a new student for their monthly income and fixed bills. The answer comes back
+    // later through BudgetController::saveIncomePlan or skipIncomeSetup.
+    virtual void askIncomeSetup() = 0;
 };
