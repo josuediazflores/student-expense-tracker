@@ -1940,20 +1940,21 @@ void BudgetView::editSelectedExpense() {
         auto currentTag = std::make_shared<QString>(tag);
         auto *pill = new QWidget(tagContents);
         auto *pillLayout = new QHBoxLayout(pill);
-        pillLayout->setContentsMargins(0, 0, 0, 0);
-        pillLayout->setSpacing(2);
+        pillLayout->setContentsMargins(5, 0, 2, 0);
+        pillLayout->setSpacing(0);
         auto *edit = new QPushButton(tag);
         pill->setObjectName(QStringLiteral("expenseEditTagContainer"));
         edit->setObjectName(QStringLiteral("expenseEditTagPill"));
         edit->setAccessibleName(QStringLiteral("Edit tag: %1").arg(tag));
         edit->setToolTip(QStringLiteral("Edit tag %1").arg(tag));
-        edit->setFixedHeight(24);
+        edit->setFixedHeight(22);
         edit->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         auto *remove = new QPushButton(QStringLiteral("×"));
         remove->setObjectName(QStringLiteral("removeExpenseEditTag"));
         remove->setAccessibleName(QStringLiteral("Remove tag: %1").arg(tag));
         remove->setToolTip(QStringLiteral("Remove tag %1").arg(tag));
-        remove->setFixedSize(24, 24);
+        remove->setFixedSize(22, 22);
+        pill->setFixedHeight(24);
         pillLayout->addWidget(edit);
         pillLayout->addWidget(remove);
         QObject::connect(edit, &QPushButton::clicked, page,
@@ -2074,16 +2075,15 @@ void BudgetView::applyAppearance() {
         }
         QWidget#expenseSheetForm { background: @card; }
         QScrollArea#expenseTagsScroll { background: transparent; border: none; }
-        QLabel#expenseTagBubble, QPushButton#expenseTagPill, QPushButton#expenseEditTagPill {
+        QLabel#expenseTagBubble, QPushButton#expenseTagPill, QWidget#expenseEditTagContainer {
             background: @tagFill; color: @tagInk; border: 1px solid transparent;
             border-radius: 10px; padding: 0 5px; min-height: 0;
         }
-        QPushButton#expenseTagPill:hover, QPushButton#expenseEditTagPill:hover,
-        QPushButton#removeExpenseEditTag:hover { border-color: @tagInk; }
-        QPushButton#expenseTagPill:focus, QPushButton#expenseEditTagPill:focus { border-color: @link; }
-        QPushButton#removeExpenseEditTag {
-            background: @tagFill; color: @tagInk; border: 1px solid transparent;
-            border-radius: 10px; padding: 0; min-height: 0;
+        QWidget#expenseEditTagContainer:hover { border-color: @tagInk; }
+        QPushButton#expenseTagPill:focus { border-color: @link; }
+        QPushButton#expenseEditTagPill, QPushButton#removeExpenseEditTag {
+            background: transparent; color: @tagInk; border: none;
+            border-radius: 0; padding: 0; min-height: 0;
         }
         QPushButton#budgetCard {
             background: @card; border: 1px solid @grid; border-radius: 15px; padding: 0;
