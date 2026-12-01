@@ -120,6 +120,23 @@ TEST_CASE("CSV export includes budgets and expenses with exact amounts and dates
     CHECK(rawInt(app.tmp.path(), "SELECT COUNT(*) FROM expenses") == 3);
 }
 
+TEST_CASE("CSV export escapes semicolons and backslashes inside tags") {
+    App app;
+    REQUIRE(app.controller.addExpense("3", QDate(2026, 1, 9), "Food",
+                                      {QStringLiteral("books; supplies"),
+                                       QStringLiteral("a\\b")}));
+    REQUIRE(app.controller.addExpense("4", QDate(2026, 1, 8), "Food",
+                                      {QStringLiteral("books"), QStringLiteral("supplies")}));
+
+    QString error;
+    REQUIRE(app.controller.exportCsv(app.tmp.path("budget.csv"), &error));
+    QFile file(app.tmp.path("budget.csv"));
+    REQUIRE(file.open(QIODevice::ReadOnly));
+    const auto contents = QString::fromUtf8(file.readAll());
+    CHECK(contents.contains(QStringLiteral(",\"books\\; supplies; a\\\\b\"\r\n")));
+    CHECK(contents.contains(QStringLiteral(",\"books; supplies\"\r\n")));
+}
+
 TEST_CASE("deleting all data empties the screen and persists across reopening") {
     App app;
     REQUIRE(app.controller.createBudget("Food", "100", kJan1, kJan31));

@@ -84,11 +84,12 @@ bool createSchema(QSqlDatabase &db, QString *error) {
 
 // The first free backup name: the plain one, else one stamped with the time, else that
 // with a counter, so an existing file (even an empty one from a crash) is never replaced.
-QString freeBackupName(const QString &databasePath) {
-    const QString plain = databasePath + QStringLiteral(".v1-backup.sqlite");
+QString freeBackupName(const QString &databasePath, int version) {
+    const QString prefix = databasePath + QStringLiteral(".v%1-backup").arg(version);
+    const QString plain = prefix + QStringLiteral(".sqlite");
     if (!QFile::exists(plain)) return plain;
     const QString stamped =
-        databasePath + QStringLiteral(".v1-backup-") +
+        prefix + QStringLiteral("-") +
         QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
     QString candidate = stamped + QStringLiteral(".sqlite");
     for (int counter = 2; QFile::exists(candidate); ++counter)
@@ -96,11 +97,11 @@ QString freeBackupName(const QString &databasePath) {
     return candidate;
 }
 
-// The upgrade is one-way and older builds refuse a newer file, so a version 1 copy is kept
-// as the way back. The copy is written to a .tmp file and renamed, so a crash can never
+// The upgrade is one-way and older builds refuse a newer file, so a copy at the old version
+// is kept as the way back. The copy is written to a .tmp file and renamed, so a crash can never
 // leave a half-written file at a real backup name.
-bool backUpVersion1(QSqlDatabase &db, QString *error) {
-    const QString backup = freeBackupName(db.databaseName());
+bool backUpBeforeUpgrade(QSqlDatabase &db, int version, QString *error) {
+    const QString backup = freeBackupName(db.databaseName(), version);
     const QString temp = backup + QStringLiteral(".tmp");
     // A leftover from an earlier crash; VACUUM INTO refuses to write over an existing file.
     QFile::remove(temp);
@@ -277,7 +278,7 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
         replayed = createSchema(db, error) && replay();
     } else if (*version == 1) {
         // The upgrade commits only if every row is accepted; otherwise the file stays version 1.
-        replayed = backUpVersion1(db, error) && inTransaction(db, error, [&] {
+        replayed = backUpBeforeUpgrade(db, 1, error) && inTransaction(db, error, [&] {
             return run(db,
                        QStringLiteral("ALTER TABLE expenses"
                                       " ADD COLUMN category TEXT NOT NULL DEFAULT ''"),
@@ -291,7 +292,7 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
                    replay();
         });
     } else if (*version == 2) {
-        replayed = inTransaction(db, error, [&] {
+        replayed = backUpBeforeUpgrade(db, 2, error) && inTransaction(db, error, [&] {
             return run(db,
                        QStringLiteral("ALTER TABLE expenses"
                                       " ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'"),
