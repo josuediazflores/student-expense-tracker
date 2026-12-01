@@ -7,6 +7,7 @@
 
 #include <array>
 
+class SpendingBarChart;
 class QComboBox;
 class QDateEdit;
 class QGroupBox;
@@ -52,6 +53,7 @@ private:
     void toggleBudgetDetails(int row);
     void hideBudgetDetails();
     void showHome(const BudgetScreen &screen);
+    void showSpendingSummary(const BudgetScreen &screen);
     void applyAppearance();
     void saveBudget();
     void updateSelectedBudget();
@@ -84,6 +86,22 @@ private:
     std::array<RecentExpenseRow, 5> recentExpenses_;
     QLabel *recentExpensesEmpty_;
     QPushButton *recentExpensesAction_;
+    QHBoxLayout *summaryTiles_ = nullptr;
+    QLabel *summarySpentCaption_;
+    QLabel *summaryThisMonth_;
+    QLabel *summaryChange_;
+    QLabel *summaryAverage_;
+    QLabel *summaryAverageNote_;
+    QLabel *summaryDaily_;
+    QLabel *summaryDailyNote_;
+    QLabel *summaryTop_;
+    QLabel *summaryTopTotal_;
+    SpendingBarChart *monthlyChart_;
+    SpendingBarChart *dailyChart_;
+    QLabel *dailyChartMonth_;
+    QLabel *categoryMonth_;
+    QVBoxLayout *categoryRows_;
+    QLabel *categoriesEmpty_;
     QLabel *feedback_;
     QTableWidget *budgetsTable_;
     QTableWidget *expensesTable_;
