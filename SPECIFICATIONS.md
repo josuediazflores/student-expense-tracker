@@ -93,10 +93,10 @@ The main window, titled "SCU Student Budget," contains:
 
 - A budget form with a category drop-down (Meal plan, Groceries, Dining out, Transport, School supplies, Other), a dollar amount field, and start and end date pickers. The start date defaults to today and the end date to one month later. Budgets can be added, updated, or deleted after confirmation.
 - An expense form with a category drop-down that defaults to Uncategorized, a dollar amount field, a date picker defaulting to today, and an Add tag button. Added tags appear as bubbles in their own area and are cleared after a successful expense save. Expenses can be saved and deleted after confirmation.
-- Recent activity, expense history, and budget transactions show compact tag pills. Selecting a pill opens the full list. Selecting an expense in history enables editing its amount, date, category, and tags. Tags can be added or removed from the editor, and saving replaces the full tag list.
+- Recent activity, expense history, and budget transactions show compact tag pills. Selecting a pill opens the full list. Selecting an expense in history enables editing its amount, date, category, and tags. Clicking a tag in the editor opens a prefilled text dialog to change it; tags can also be added or removed, and saving replaces the full tag list.
 - Labels for total budget, total spending, and remaining budget. A negative remaining budget is shown with a minus sign.
 - A budget table with Category, Total, Period, and Per day columns.
-- A newest-first expense history. Selecting an entry enables editing its amount, date, category, and tags. Saving replaces the selected record, preserves fractional cents, and recalculates the affected budgets. Cancel discards the draft.
+- A newest-first expense history. Selecting an entry enables editing its amount, date, category, and tags. Clicking a tag opens a prefilled editor; a separate control removes it. Saving replaces the selected record, preserves fractional cents, and recalculates the affected budgets. Cancel discards the draft.
 - Feedback messages for rejected actions, successful changes, and persistence failures. Duplicate overlapping budgets for the same category prompt the user to update the existing budget, choose another category, or cancel.
 
 ## Persistence
