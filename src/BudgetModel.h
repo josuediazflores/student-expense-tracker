@@ -88,6 +88,9 @@ public:
 
     bool replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
                         const QString &category, QString *error = nullptr);
+    bool replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
+                        const QString &category, const QStringList &tags,
+                        QString *error = nullptr);
     const QVector<Expense> &expenses() const { return expenses_; }  // entry order
     // Removes one expense and its exact amount from total spending; the rest keep their order.
     bool removeExpense(qsizetype index, QString *error = nullptr);

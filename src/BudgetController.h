@@ -48,6 +48,8 @@ public:
     std::optional<ExpenseForm> expenseForm(int shownRow) const;
     bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
                        const QString &category);
+    bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
+                       const QString &category, const QStringList &tags);
     // shownRow counts rows as the screen shows them. A valid row asks the display to confirm
     // and returns true; a bad row is an error. While a delete is waiting for its answer,
     // another request is refused: it shows nothing and returns false.

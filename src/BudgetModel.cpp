@@ -183,7 +183,16 @@ bool BudgetModel::replaceExpense(qsizetype index, const QString &amountDollars, 
         if (error) *error = QStringLiteral("Choose an expense to edit.");
         return false;
     }
-    return writeExpense(index, amountDollars, date, category, expenses_.at(index).tags, error);
+    return replaceExpense(index, amountDollars, date, category, expenses_.at(index).tags, error);
+}
+
+bool BudgetModel::replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
+                                 const QString &category, const QStringList &tags, QString *error) {
+    if (index < 0 || index >= expenses_.size()) {
+        if (error) *error = QStringLiteral("Choose an expense to edit.");
+        return false;
+    }
+    return writeExpense(index, amountDollars, date, category, tags, error);
 }
 
 bool BudgetModel::addExpense(const char *amountDollars, const QDate &date, QString *error) {
@@ -235,7 +244,7 @@ bool BudgetModel::writeExpense(qsizetype index, const QString &amountDollars, co
         const QString normalized = tag.trimmed();
         if (normalized.isEmpty()) continue;
         if (normalized.size() > ExpenseTagRules::maxLength) {
-            if (error) *error = QStringLiteral("A tag cannot be longer than 32 characters.");
+            if (error) *error = QStringLiteral("A tag cannot be longer than 16 characters.");
             return false;
         }
         if (!normalizedTags.contains(normalized, Qt::CaseInsensitive))

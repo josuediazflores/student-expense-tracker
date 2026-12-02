@@ -21,8 +21,8 @@ The planned daily amount includes both the start and end dates.
 - **Exporting.** CSV exports include each expense's tags in a separate Tags column.
 - **Entering amounts.** The GUI provides budget entry and update, expense entry, the totals, and the expense list. You type amounts as dollar text, and the model validates them.
 - **Duplicate budgets.** Adding a budget for a category that already has one in an overlapping time frame doesn't create a second budget. The app tells you about the existing budget and lets you update it, choose another category, or cancel.
-- **Expense categories.** You can give each expense one of the budget categories, and the expense list shows it in a Category column. Expenses saved before categories existed show as Uncategorized.
-- **Expense tags.** Add one or more tags while logging an expense. Home, expense history, and budget details show up to two tags per expense. A +N pill counts additional tags. Select any pill to see the full list. Editing the amount, date, or category preserves the tags.
+- **Expense categories.** New expenses default to Uncategorized, and you can choose a budget category instead. Saved expenses can be recategorized in Expense history using **Edit expense**. Expenses without a category appear as Uncategorized.
+- **Expense tags.** Add one or more tags while logging an expense. Home, expense history, and budget details show as many full tag pills as fit, plus a **Show tags** button to view all tags when some do not fit. In the expense editor, hovering a tag highlights the chip; hovering its remove control highlights just the **×**. Click tag text to edit it; tags can also be added alongside the amount, date, and category.
 - **Upgrade backup.** The first time the app opens and upgrades a version 1 data file, it first copies the file to `budget.sqlite.v1-backup.sqlite` in the same folder. If that name already exists, it uses a timestamped name instead. It never replaces an existing backup.
 
 ## Design diagrams
