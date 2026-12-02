@@ -78,6 +78,7 @@ These features came from user research but are not needed for the MVP.
 - The user can add, remove, and replace descriptive tags independently of an expense's category, and view the tags in expense history.
 - The user can search expense history by tag and filter it by categories with a budget active today, Uncategorized, or categories without an active budget.
 - The user can filter spending entries by date, amount, category, or budget period.
+- The user can filter expense history by year, month, and day, selecting each date level in order and leaving later levels unset for broader results.
 - The user can view spending by category as a pie chart and compare categories or periods with a bar chart.
 
 ### SCU dining points

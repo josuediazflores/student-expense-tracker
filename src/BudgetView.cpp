@@ -38,6 +38,7 @@
 #include <QRegion>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QSet>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QShortcut>
@@ -1863,6 +1864,37 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     historyTagSearch_->setPlaceholderText(QStringLiteral("Search tags"));
     historyTagSearch_->setClearButtonEnabled(true);
     history->addWidget(historyTagSearch_);
+    auto *dateFilters = new QHBoxLayout;
+    const auto addDateFilter = [dateFilters](const QString &labelText, const QString &name,
+                                             const QString &accessibleName) {
+        auto *field = new QWidget;
+        auto *fieldLayout = new QVBoxLayout(field);
+        fieldLayout->setContentsMargins(0, 0, 0, 0);
+        fieldLayout->setSpacing(2);
+        fieldLayout->addWidget(makeLabel(labelText, 10, false, true));
+        auto *combo = new QComboBox;
+        combo->setObjectName(name);
+        combo->setAccessibleName(accessibleName);
+        combo->setMinimumHeight(34);
+        fieldLayout->addWidget(combo);
+        dateFilters->addWidget(field);
+        return combo;
+    };
+    historyYearFilter_ =
+        addDateFilter(QStringLiteral("Year"), QStringLiteral("expenseHistoryYear"),
+                      QStringLiteral("Filter by year"));
+    historyMonthFilter_ =
+        addDateFilter(QStringLiteral("Month"), QStringLiteral("expenseHistoryMonth"),
+                      QStringLiteral("Filter by month"));
+    historyDayFilter_ =
+        addDateFilter(QStringLiteral("Day"), QStringLiteral("expenseHistoryDay"),
+                      QStringLiteral("Filter by day"));
+    historyYearFilter_->addItem(QStringLiteral("Any year"), 0);
+    historyMonthFilter_->addItem(QStringLiteral("Any month"), 0);
+    historyDayFilter_->addItem(QStringLiteral("Any day"), 0);
+    historyMonthFilter_->setEnabled(false);
+    historyDayFilter_->setEnabled(false);
+    history->addLayout(dateFilters);
     auto *filterHeading = new QHBoxLayout;
     filterHeading->addWidget(makeLabel(QStringLiteral("Filter by category"), 11, true), 1);
     historyToggleAllCategories_ = makeButton(QStringLiteral("Deselect all"));
@@ -1876,6 +1908,18 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     historyCategoryFilters_->setVerticalSpacing(4);
     history->addLayout(historyCategoryFilters_);
     connect(historyTagSearch_, &QLineEdit::textChanged, this,
+            [this] { refreshExpenseHistoryFilters(); });
+    connect(historyYearFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this] {
+                updateExpenseHistoryMonthOptions(true);
+                refreshExpenseHistoryFilters();
+            });
+    connect(historyMonthFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this] {
+                updateExpenseHistoryDayOptions(true);
+                refreshExpenseHistoryFilters();
+            });
+    connect(historyDayFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] { refreshExpenseHistoryFilters(); });
     connect(historyToggleAllCategories_, &QPushButton::clicked, this, [this] {
         const bool anyUnchecked = std::any_of(
@@ -1992,6 +2036,72 @@ void BudgetView::rebuildExpenseHistoryFilters(const QStringList &activeCategorie
     refreshExpenseHistoryFilters();
 }
 
+void BudgetView::rebuildExpenseHistoryDates(const QVector<ExpenseRow> &expenses) {
+    const int previousYear = historyYearFilter_->currentData().toInt();
+    const int previousMonth = historyMonthFilter_->currentData().toInt();
+    const int previousDay = historyDayFilter_->currentData().toInt();
+    QSet<int> years;
+    for (const ExpenseRow &expense : expenses)
+        if (expense.dateValue.isValid()) years.insert(expense.dateValue.year());
+    QList<int> sortedYears = years.values();
+    std::sort(sortedYears.begin(), sortedYears.end(), std::greater<int>());
+
+    {
+        const QSignalBlocker blocker(historyYearFilter_);
+        historyYearFilter_->clear();
+        historyYearFilter_->addItem(QStringLiteral("Any year"), 0);
+        for (int year : sortedYears)
+            historyYearFilter_->addItem(QString::number(year), year);
+        const int index = historyYearFilter_->findData(previousYear);
+        historyYearFilter_->setCurrentIndex(index >= 0 ? index : 0);
+    }
+    const bool yearChanged = historyYearFilter_->currentData().toInt() != previousYear;
+    updateExpenseHistoryMonthOptions(yearChanged);
+    if (!yearChanged && previousMonth > 0) {
+        const int monthIndex = historyMonthFilter_->findData(previousMonth);
+        if (monthIndex >= 0) historyMonthFilter_->setCurrentIndex(monthIndex);
+    }
+    updateExpenseHistoryDayOptions(yearChanged || historyMonthFilter_->currentData().toInt() != previousMonth);
+    if (!yearChanged && historyMonthFilter_->currentData().toInt() == previousMonth &&
+        previousDay > 0) {
+        const int dayIndex = historyDayFilter_->findData(previousDay);
+        if (dayIndex >= 0) historyDayFilter_->setCurrentIndex(dayIndex);
+    }
+}
+
+void BudgetView::updateExpenseHistoryMonthOptions(bool resetSelection) {
+    const int year = historyYearFilter_->currentData().toInt();
+    const int previousMonth = resetSelection ? 0 : historyMonthFilter_->currentData().toInt();
+    const QSignalBlocker blocker(historyMonthFilter_);
+    historyMonthFilter_->clear();
+    historyMonthFilter_->addItem(QStringLiteral("Any month"), 0);
+    if (year > 0) {
+        for (int month = 1; month <= 12; ++month)
+            historyMonthFilter_->addItem(QLocale().monthName(month, QLocale::LongFormat), month);
+    }
+    const int index = historyMonthFilter_->findData(previousMonth);
+    historyMonthFilter_->setCurrentIndex(index >= 0 ? index : 0);
+    historyMonthFilter_->setEnabled(year > 0);
+    updateExpenseHistoryDayOptions(resetSelection || historyMonthFilter_->currentData().toInt() == 0);
+}
+
+void BudgetView::updateExpenseHistoryDayOptions(bool resetSelection) {
+    const int year = historyYearFilter_->currentData().toInt();
+    const int month = historyMonthFilter_->currentData().toInt();
+    const int previousDay = resetSelection ? 0 : historyDayFilter_->currentData().toInt();
+    const QSignalBlocker blocker(historyDayFilter_);
+    historyDayFilter_->clear();
+    historyDayFilter_->addItem(QStringLiteral("Any day"), 0);
+    if (year > 0 && month > 0) {
+        const int daysInMonth = QDate(year, month, 1).daysInMonth();
+        for (int day = 1; day <= daysInMonth; ++day)
+            historyDayFilter_->addItem(QString::number(day), day);
+    }
+    const int index = historyDayFilter_->findData(previousDay);
+    historyDayFilter_->setCurrentIndex(index >= 0 ? index : 0);
+    historyDayFilter_->setEnabled(year > 0 && month > 0);
+}
+
 void BudgetView::updateExpenseHistoryFilterButton() {
     if (!historyToggleAllCategories_) return;
     const bool allChecked = std::all_of(
@@ -2007,6 +2117,9 @@ void BudgetView::refreshExpenseHistoryFilters() {
     expensesTable_->clearSelection();
     int visibleRows = 0;
     const QString query = historyTagSearch_->text().trimmed();
+    const int selectedYear = historyYearFilter_->currentData().toInt();
+    const int selectedMonth = historyMonthFilter_->currentData().toInt();
+    const int selectedDay = historyDayFilter_->currentData().toInt();
     for (int row = 0; row < historyExpenses_.size(); ++row) {
         const ExpenseRow &expense = historyExpenses_.at(row);
         const bool uncategorized =
@@ -2022,7 +2135,10 @@ void BudgetView::refreshExpenseHistoryFilters() {
         const bool tagMatches = query.isEmpty() ||
             std::any_of(expense.tags.cbegin(), expense.tags.cend(),
                         [&query](const QString &tag) { return tag.contains(query, Qt::CaseInsensitive); });
-        const bool visible = categorySelected && tagMatches;
+        const bool dateMatches = (selectedYear == 0 || expense.dateValue.year() == selectedYear) &&
+                                 (selectedMonth == 0 || expense.dateValue.month() == selectedMonth) &&
+                                 (selectedDay == 0 || expense.dateValue.day() == selectedDay);
+        const bool visible = categorySelected && tagMatches && dateMatches;
         expensesTable_->setRowHidden(row, !visible);
         if (visible) ++visibleRows;
     }
@@ -2036,11 +2152,11 @@ void BudgetView::refreshExpenseHistoryFilters() {
         expensesEmpty_->findChild<QLabel *>(QStringLiteral("emptyStateTitle"))
             ->setText(QStringLiteral("No matching expenses"));
         expensesEmpty_->findChild<QLabel *>(QStringLiteral("emptyStateHint"))
-            ->setText(QStringLiteral("Try changing the tag search or category filters."));
+            ->setText(QStringLiteral("Try changing the search, date, or category filters."));
     }
     expensesEmpty_->setVisible(visibleRows == 0);
     expensesTable_->setAccessibleDescription(visibleRows == 0
-        ? QStringLiteral("No expenses match the current tag search and category filters.")
+        ? QStringLiteral("No expenses match the current search and filters.")
         : QStringLiteral("%1 matching expenses. Newest first. Select an expense to edit or delete it.")
               .arg(visibleRows));
 }
@@ -2608,6 +2724,7 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
         setExpenseTags(expensesTable_, row, expense);
     }
     historyExpenses_ = screen.expenses;
+    rebuildExpenseHistoryDates(screen.expenses);
     rebuildExpenseHistoryFilters(screen.activeBudgetCategories);
 
     // Rows may have moved or gone, so a delete must not act on a stale highlight. This runs after

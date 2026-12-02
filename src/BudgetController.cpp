@@ -105,7 +105,7 @@ QString formatPeriod(const Budget &budget) {
 ExpenseRow formatExpense(const Expense &expense) {
     return {formatDate(expense.date), formatMoney(expense.amountCents),
             expense.category.isEmpty() ? QStringLiteral("Uncategorized") : expense.category,
-            expense.tags};
+            expense.tags, expense.date};
 }
 
 bool matchesBudget(const Expense &expense, const Budget &budget) {

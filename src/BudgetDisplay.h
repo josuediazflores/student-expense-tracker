@@ -40,6 +40,7 @@ struct ExpenseRow {
     QString amount;
     QString category;  // "Uncategorized" when none was recorded
     QStringList tags;
+    QDate dateValue;
 };
 
 struct BudgetDetails {

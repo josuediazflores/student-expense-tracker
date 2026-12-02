@@ -119,6 +119,7 @@ TEST_CASE("the controller records the category and shows it in the expense row")
     REQUIRE(display.screens.back().expenses.size() == 1);
     const ExpenseRow &row = display.screens.back().expenses.at(0);
     CHECK(row.date == QStringLiteral("Mar 2, 2026"));
+    CHECK(row.dateValue == kMar2);
     CHECK(row.amount == QStringLiteral("$12.50"));
     CHECK(row.category == QStringLiteral("Groceries"));
     REQUIRE(controller.budgetDetails(0).has_value());

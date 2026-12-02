@@ -74,6 +74,9 @@ private:
     void editSelectedExpense();
     void closeExpenseEditor();
     void rebuildExpenseHistoryFilters(const QStringList &activeCategories);
+    void rebuildExpenseHistoryDates(const QVector<ExpenseRow> &expenses);
+    void updateExpenseHistoryMonthOptions(bool resetSelection);
+    void updateExpenseHistoryDayOptions(bool resetSelection);
     void refreshExpenseHistoryFilters();
     void updateExpenseHistoryFilterButton();
     void openExpenseSheet(QWidget *source);
@@ -150,6 +153,9 @@ private:
     QLabel *historyFeedback_;
     QTableWidget *expensesTable_;
     QLineEdit *historyTagSearch_ = nullptr;
+    QComboBox *historyYearFilter_ = nullptr;
+    QComboBox *historyMonthFilter_ = nullptr;
+    QComboBox *historyDayFilter_ = nullptr;
     QGridLayout *historyCategoryFilters_ = nullptr;
     QPushButton *historyToggleAllCategories_ = nullptr;
     QHash<QString, QCheckBox *> historyCategoryChecks_;
