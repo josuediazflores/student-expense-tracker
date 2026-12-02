@@ -1192,6 +1192,7 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
             openExpenseSheet(recentExpensesAction_);
             return;
         }
+        setInlineMessage(historyFeedback_, {}, false);
         pages_->showPage(expenseHistoryPage_);
         expensesTable_->setFocus();
     });
