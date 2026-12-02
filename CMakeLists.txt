@@ -26,8 +26,13 @@ add_library(budget_controller STATIC src/BudgetController.cpp)
 target_link_libraries(budget_controller PUBLIC budget_model budget_store Qt6::Core)
 
 # The GUI application.
+# Painted chart widgets, shared by the pages and tested on their own.
+add_library(budget_charts STATIC src/view/Charts.cpp)
+target_include_directories(budget_charts PUBLIC src/view)
+target_link_libraries(budget_charts PUBLIC Qt6::Widgets)
+
 add_executable(app src/main.cpp src/BudgetView.cpp src/ui.qrc)
-target_link_libraries(app PRIVATE budget_controller Qt6::Widgets)
+target_link_libraries(app PRIVATE budget_controller budget_charts Qt6::Widgets)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     enable_language(OBJCXX)
@@ -64,6 +69,14 @@ if(BUILD_TESTING)
     target_link_libraries(test_build PRIVATE budget_controller Qt6::Core Qt6::Sql)
     target_include_directories(test_build PRIVATE tests)
     add_test(NAME test_build COMMAND test_build)
+    # Widget tests live in tests/view so the Core-only test_build above never links Widgets.
+    file(GLOB VIEW_TEST_SOURCES CONFIGURE_DEPENDS tests/view/*.cpp)
+    add_executable(view_tests ${VIEW_TEST_SOURCES})
+    target_link_libraries(view_tests PRIVATE budget_charts Qt6::Widgets)
+    target_include_directories(view_tests PRIVATE tests)
+    add_test(NAME view_tests COMMAND view_tests)
+    # No window server is needed: the tests render offscreen.
+    set_tests_properties(view_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME layering
              COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
                      -P ${CMAKE_SOURCE_DIR}/tests/CheckLayering.cmake)
