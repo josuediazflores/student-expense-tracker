@@ -294,7 +294,11 @@ protected:
         const int shared = width() - (expenseSlot_ >= 0 ? kExpenseSlotWidth : 0);
         return {qMax(kMinimumTabWidth, shared / qMax(1, tabs)), kBarHeight};
     }
-    QSize minimumTabSizeHint(int index) const override { return tabSizeHint(index); }
+    // Fixed, not tabSizeHint: a minimum that follows width() makes the window's minimum
+    // width chase its own width, and on macOS the window then widens without end.
+    QSize minimumTabSizeHint(int index) const override {
+        return {index == expenseSlot_ ? kExpenseSlotWidth : kMinimumTabWidth, kBarHeight};
+    }
 
     void tabLayoutChange() override {
         QTabBar::tabLayoutChange();
