@@ -233,7 +233,7 @@ TEST_CASE("budget cents are stored as integers and dates as ISO text") {
     CHECK(expenseDates.at(1).at(0).toString() == QStringLiteral("2026-01-10"));
 }
 
-TEST_CASE("a new database is marked schema version 3") {
+TEST_CASE("a new database is marked schema version 4") {
     TempDir tmp;
     saveFilled(tmp.path());
 

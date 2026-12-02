@@ -110,7 +110,7 @@ struct App {
 
 // ---- A new file is version 3 ---------------------------------------------------------
 
-TEST_CASE("a new file is version 3, has category and tags columns, and makes no backup") {
+TEST_CASE("a new file is version 4, has category and tags columns, and makes no backup") {
     TempDir tmp;
     {
         BudgetStore store(tmp.path());
@@ -240,7 +240,7 @@ TEST_CASE("a version 1 file with duplicate budgets loads with both rows and an u
     CHECK(model.expenses().at(0).category.isEmpty());
 }
 
-TEST_CASE("loading a version 1 file upgrades it to 3, changes no row, and keeps a version 1 backup") {
+TEST_CASE("loading a version 1 file upgrades it to 4, changes no row, and keeps a version 1 backup") {
     TempDir tmp;
     REQUIRE(writeV1(tmp.path()));
     const QVector<QVariantList> budgetsBefore = rawRows(tmp.path(), kBudgetRows);
