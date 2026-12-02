@@ -142,8 +142,16 @@ QString csvCategory(QString category) {
     return QLatin1Char('"') + category + QLatin1Char('"');
 }
 
+// Tags are joined with "; ". A backslash escapes any ';' or backslash inside a tag, so the cell can
+// be split back into the same tags.
 QString csvTags(const QStringList &tags) {
-    return tags.isEmpty() ? QString() : csvCategory(tags.join(QStringLiteral("; ")));
+    QStringList escaped;
+    for (QString tag : tags) {
+        tag.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+        tag.replace(QLatin1Char(';'), QStringLiteral("\\;"));
+        escaped.append(tag);
+    }
+    return escaped.isEmpty() ? QString() : csvCategory(escaped.join(QStringLiteral("; ")));
 }
 
 // A budget at or past this share of its amount is near its limit.
