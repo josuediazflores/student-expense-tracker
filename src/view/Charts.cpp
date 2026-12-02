@@ -48,15 +48,14 @@ std::pair<qreal, qreal> plotRange(const QWidget *widget, int height) {
 
 // A bar with rounded top corners, flat on its baseline, like Home's weekly chart.
 QPainterPath barShape(const QRectF &bar) {
-    const qreal bottomRadius = qMin(2.0, qMin(bar.width(), bar.height()) / 2);
-    const qreal topRadius = qMin(6.0, qMin(bar.width() / 2, bar.height() - bottomRadius));
-    const qreal top = 2 * topRadius;
-    const qreal bottom = 2 * bottomRadius;
-    QPainterPath shape(QPointF(bar.left() + topRadius, bar.top()));
-    shape.arcTo(bar.right() - top, bar.top(), top, top, 90, -90);
-    shape.arcTo(bar.right() - bottom, bar.bottom() - bottom, bottom, bottom, 0, -90);
-    shape.arcTo(bar.left(), bar.bottom() - bottom, bottom, bottom, -90, -90);
-    shape.arcTo(bar.left(), bar.top(), top, top, 180, -90);
+    // At most 4px at the top and square on the baseline, so short bars still read as bars.
+    const qreal radius = qMin(4.0, qMin(bar.width() / 2, bar.height()));
+    const qreal arc = 2 * radius;
+    QPainterPath shape(QPointF(bar.left(), bar.bottom()));
+    shape.lineTo(bar.left(), bar.top() + radius);
+    shape.arcTo(bar.left(), bar.top(), arc, arc, 180, -90);
+    shape.arcTo(bar.right() - arc, bar.top(), arc, arc, 90, -90);
+    shape.lineTo(bar.right(), bar.bottom());
     shape.closeSubpath();
     return shape;
 }
@@ -275,7 +274,8 @@ BarChart::BarChart(QWidget *parent) : QWidget(parent) {
     scroll_->setFrameShape(QFrame::NoFrame);
     scroll_->setWidgetResizable(false);
     scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    // No desktop scroll bar on a phone: the bars scroll by dragging or swiping them.
+    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll_->viewport()->setAutoFillBackground(false);
     canvas_ = new BarCanvas(this);
     scroll_->setWidget(canvas_);
@@ -360,10 +360,7 @@ void BarChart::updateLegend() {
 void BarChart::updateCanvasWidth() {
     const int viewport = scroll_->viewport()->width();
     const int needed = int(data_.groups.size()) * minimumGroupWidth;
-    const bool scrolls = needed > viewport;
-    // Leave room for the scroll bar under the labels when the bars scroll.
-    const int bar = scrolls ? scroll_->horizontalScrollBar()->sizeHint().height() : 0;
-    canvas_->setFixedSize(qMax(viewport, needed), qMax(0, scroll_->height() - bar));
+    canvas_->setFixedSize(qMax(viewport, needed), scroll_->height());
     canvas_->placeButtons();
     // Keep the newest group in view, or the selected one when there is a selection. Queued:
     // the scroll area updates its range only after it handles the canvas's new size.
@@ -429,7 +426,7 @@ QRectF RingChart::ringBounds() const {
                   side - 2 * inset);
 }
 
-qreal RingChart::thickness() const { return qMax(10.0, qMin(width(), height()) * 0.11); }
+qreal RingChart::thickness() const { return qMax(8.0, qMin(width(), height()) * 0.08); }
 
 double RingChart::ringTotal() const {
     double sum = 0;

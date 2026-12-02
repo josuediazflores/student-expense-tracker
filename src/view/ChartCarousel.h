@@ -10,9 +10,10 @@
 #include <QWidget>
 
 class QLabel;
-class QPropertyAnimation;
+class QVariantAnimation;
 class QToolButton;
 class QHBoxLayout;
+class QScrollBar;
 
 class ChartCarousel : public QWidget {
     Q_OBJECT
@@ -44,8 +45,11 @@ public:
     void setAnimated(bool animated) { animated_ = animated; }
     void setColors(const QColor &accent, const QColor &inactive, const QColor &muted);
 
-    // How far a drag must go, as a share of the width, to move to the next graph.
+    // How far a drag must go, as a share of the width, to move to the next graph. A flick
+    // counts where it would have coasted to, so a fast short one also moves.
     static constexpr double swipeThreshold = 0.25;
+    // The slide's spring: critically damped (no overshoot), settling in about this long.
+    static constexpr double springResponse = 0.35;
 
 signals:
     void currentChanged(int index);
@@ -64,12 +68,22 @@ private:
         QWidget *chart;
     };
     void toggleDefault();
+    // Makes index current and slides there, starting at velocity.
+    void changeTo(int index, double velocity);
     void layoutStrip();
-    void moveStripTo(int index, bool animate);
+    // Slides to a graph on a spring that starts at velocity (pixels per second), so a
+    // flick carries on at the finger's speed.
+    void moveStripTo(int index, bool animate, double velocity = 0);
+    // The strip's speed right now, in pixels per second, while it slides; 0 at rest.
+    double stripVelocity() const;
+    void trackDrag(int x, quint64 time);
+    double releaseVelocity() const;
     void updateChrome();
     void watch(QObject *object);
-    // A sideways swipe of dx: true when a scrollable graph should take it instead.
-    bool childScrollsSideways(QObject *target, int dx) const;
+    // A sideways move of dx over target: the scroll bar of a graph that can still scroll that
+    // way (it takes the move before the card does), or null.
+    QScrollBar *sidewaysScroller(QObject *target, int dx) const;
+    void elideTitle();
     bool handleWheel(QObject *target, QWheelEvent *event);
 
     QVector<Page> pages_;
@@ -88,14 +102,30 @@ private:
     QToolButton *next_;
     QWidget *dotsRow_;
     QHBoxLayout *dots_;
-    QPropertyAnimation *slide_;
+    QVariantAnimation *slide_;
+    // The running spring: where it started relative to its target, its starting speed.
+    double springFrom_ = 0;
+    double springVelocity_ = 0;
+    int springTarget_ = 0;
 
     // Mouse drag state.
     bool pressed_ = false;
     bool dragging_ = false;
+    bool caught_ = false;
     QPoint pressPos_;
     int dragStartX_ = 0;
+    // Recent pointer positions and event times (ms), for the speed at release.
+    struct Sample {
+        int x;
+        quint64 time;
+    };
+    QVector<Sample> samples_;
     // Sideways trackpad swipes add up until they pass a step.
     int wheelTotal_ = 0;
-    qint64 lastWheelSwitch_ = 0;
+    quint64 lastWheelTime_ = 0;
+    // After a swipe turns the page, the rest of that gesture (its momentum) is used up.
+    bool wheelSpent_ = false;
+    // A drag that scrolls a graph's own bars instead of turning the page.
+    QScrollBar *dragScroll_ = nullptr;
+    int dragScrollStart_ = 0;
 };

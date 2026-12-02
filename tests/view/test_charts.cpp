@@ -41,7 +41,7 @@ void process() { QApplication::processEvents(); }
 QPointF onRing(const RingChart &ring, double degrees) {
     // The ring's centerline sits half a thickness plus 3px inside the widget's edge.
     const qreal side = qMin(ring.width(), ring.height());
-    const qreal thickness = qMax(10.0, side * 0.11);
+    const qreal thickness = qMax(8.0, side * 0.08);
     const qreal radius = side / 2 - thickness / 2 - 3;
     const double radians = qDegreesToRadians(degrees);
     return {ring.width() / 2.0 + radius * std::sin(radians),
@@ -342,6 +342,7 @@ TEST_CASE("BarChart: bar tops are rounded and bottoms sit flat on the baseline")
     CHECK(image.pixelColor(left, top) != QColor("#ff0000"));
     CHECK(image.pixelColor(right, top) != QColor("#ff0000"));
     CHECK(image.pixelColor((left + right) / 2, top) == QColor("#ff0000"));
-    // A bottom corner, a few pixels in, is solid: the base is nearly square.
-    CHECK(image.pixelColor(left + 2, bottom - 2) == QColor("#ff0000"));
+    // The bottom corners are square: the bar sits flat on the baseline.
+    CHECK(image.pixelColor(left, bottom) == QColor("#ff0000"));
+    CHECK(image.pixelColor(right, bottom) == QColor("#ff0000"));
 }

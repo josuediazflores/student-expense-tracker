@@ -2,26 +2,48 @@
 
 #include <QAbstractButton>
 #include <QAbstractScrollArea>
-#include <QDateTime>
+#include <QtMath>
 #include <QEasingCurve>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPropertyAnimation>
 #include <QScrollBar>
 #include <QToolButton>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
 namespace {
-constexpr int kSlideMs = 260;
+// The spring's natural frequency, from its response time (Apple's "response" parameter).
+constexpr double kOmega = 2 * M_PI / ChartCarousel::springResponse;
+// How far a released graph coasts, per pixel per second of speed: Apple's scroll
+// deceleration (rate 0.998 per millisecond), so a flick lands where scrolling would.
+constexpr double kCoast = 0.998 / (1 - 0.998) / 1000;
+// Only the last stretch of a drag sets its release speed.
+constexpr quint64 kVelocityWindowMs = 100;
+
+// A critically damped spring released at offset x0 from its target with speed v0, t seconds
+// later: where it is, and how fast it moves. It never overshoots.
+double springOffset(double x0, double v0, double t) {
+    return (x0 + (v0 + kOmega * x0) * t) * std::exp(-kOmega * t);
+}
+double springSpeed(double x0, double v0, double t) {
+    return (v0 - kOmega * t * (v0 + kOmega * x0)) * std::exp(-kOmega * t);
+}
+
+// Past the first or last graph the card still follows, but less the further it goes, the
+// way a scroll view's edge stretches.
+double rubberBand(double overshoot, double width) {
+    constexpr double c = 0.55;
+    return overshoot * width * c / (width + c * std::abs(overshoot));
+}
 // A drag only becomes a swipe once it has gone this far sideways, so taps still tap.
 constexpr int kDragStart = 10;
-// Trackpad pixels that make one step, and the pause before the next one can start, so a
-// single flick with momentum moves one graph, not three.
+// Trackpad pixels that make one step. One gesture, momentum included, turns one page.
 constexpr int kWheelStep = 60;
-constexpr qint64 kWheelPauseMs = 400;
+// A pause this long between trackpad events starts a new gesture.
+constexpr quint64 kWheelGapMs = 200;
 
 // One page dot. It is a button so it can be clicked and read out, but it paints a small
 // circle inside a larger hit area.
@@ -91,6 +113,10 @@ ChartCarousel::ChartCarousel(QWidget *parent) : QWidget(parent) {
     titleFont.setPointSize(17);
     titleFont.setBold(true);
     title_->setFont(titleFont);
+    // A long title is shortened with "…" rather than widening the card past the phone.
+    title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    title_->setMinimumWidth(0);
+    title_->installEventFilter(this);
     header->addWidget(title_, 1);
     star_ = makeChromeButton(QStringLiteral("☆"), QStringLiteral("Show this graph first"));
     star_->setObjectName(QStringLiteral("chartDefaultStar"));
@@ -103,9 +129,15 @@ ChartCarousel::ChartCarousel(QWidget *parent) : QWidget(parent) {
     strip_ = new QWidget(viewport_);
     layout->addWidget(viewport_);
     viewport_->installEventFilter(this);
-    slide_ = new QPropertyAnimation(strip_, "pos", this);
-    slide_->setDuration(kSlideMs);
-    slide_->setEasingCurve(QEasingCurve::OutCubic);
+    slide_ = new QVariantAnimation(this);
+    slide_->setStartValue(0.0);
+    slide_->setEndValue(1.0);
+    connect(slide_, &QVariantAnimation::valueChanged, this, [this] {
+        const double t = slide_->currentTime() / 1000.0;
+        strip_->move(springTarget_ + qRound(springOffset(springFrom_, springVelocity_, t)), 0);
+    });
+    connect(slide_, &QVariantAnimation::finished, this,
+            [this] { strip_->move(springTarget_, 0); });
 
     auto *footer = new QHBoxLayout;
     footer->setContentsMargins(0, 0, 0, 0);
@@ -160,14 +192,16 @@ QWidget *ChartCarousel::chart(int index) const {
     return index >= 0 && index < pages_.size() ? pages_.at(index).chart : nullptr;
 }
 
-void ChartCarousel::setCurrentIndex(int index) {
+void ChartCarousel::setCurrentIndex(int index) { changeTo(index, stripVelocity()); }
+
+void ChartCarousel::changeTo(int index, double velocity) {
     if (index < 0 || index >= pages_.size() || index == current_) {
         // A drag that didn't go far enough springs back.
-        moveStripTo(current_, animated_ && isVisible());
+        moveStripTo(current_, animated_ && isVisible(), velocity);
         return;
     }
     current_ = index;
-    moveStripTo(current_, animated_ && isVisible());
+    moveStripTo(current_, animated_ && isVisible(), velocity);
     updateChrome();
     emit currentChanged(current_);
 }
@@ -213,22 +247,51 @@ void ChartCarousel::layoutStrip() {
     strip_->move(-qMax(0, current_) * width, 0);
 }
 
-void ChartCarousel::moveStripTo(int index, bool animate) {
-    const QPoint target(-qMax(0, index) * viewport_->width(), 0);
+void ChartCarousel::moveStripTo(int index, bool animate, double velocity) {
+    const int target = -qMax(0, index) * viewport_->width();
+    // Start from where the strip is on screen now, so a slide that is interrupted (a tap on
+    // an arrow mid-slide, a finger catching it) carries on from there without a jump.
     slide_->stop();
-    if (!animate || strip_->pos() == target) {
-        strip_->move(target);
+    if (!animate || (strip_->x() == target && velocity == 0)) {
+        strip_->move(target, 0);
         return;
     }
-    slide_->setStartValue(strip_->pos());
-    slide_->setEndValue(target);
+    springTarget_ = target;
+    springFrom_ = strip_->x() - target;
+    springVelocity_ = velocity;
+    // Run until the strip is within half a pixel and nearly still.
+    int ms = 16;
+    while (ms < 1500 && (std::abs(springOffset(springFrom_, velocity, ms / 1000.0)) > 0.5 ||
+                         std::abs(springSpeed(springFrom_, velocity, ms / 1000.0)) > 20))
+        ms += 16;
+    slide_->setDuration(ms);
     slide_->start();
+}
+
+double ChartCarousel::stripVelocity() const {
+    if (slide_->state() != QAbstractAnimation::Running) return 0;
+    return springSpeed(springFrom_, springVelocity_, slide_->currentTime() / 1000.0);
+}
+
+void ChartCarousel::trackDrag(int x, quint64 time) {
+    samples_.append({x, time});
+    while (samples_.size() > 2 && time - samples_.first().time > kVelocityWindowMs)
+        samples_.removeFirst();
+}
+
+double ChartCarousel::releaseVelocity() const {
+    if (samples_.size() < 2) return 0;
+    const quint64 elapsed = samples_.last().time - samples_.first().time;
+    // Events without times (or a pause before letting go) give no speed.
+    if (elapsed == 0 || elapsed > kVelocityWindowMs) return 0;
+    return (samples_.last().x - samples_.first().x) * 1000.0 / double(elapsed);
 }
 
 void ChartCarousel::updateChrome() {
     const bool any = current_ >= 0;
     const bool several = pages_.size() > 1;
-    title_->setText(any ? pages_.at(current_).title : QString());
+    title_->setAccessibleName(any ? pages_.at(current_).title : QString());
+    elideTitle();
     const bool isDefault = any && !defaultId_.isEmpty() && currentId() == defaultId_;
     star_->setVisible(several);
     star_->setText(isDefault ? QStringLiteral("★") : QStringLiteral("☆"));
@@ -239,12 +302,17 @@ void ChartCarousel::updateChrome() {
     const auto chromeStyle = [this](const QColor &ink) {
         QColor disabled = muted_;
         disabled.setAlphaF(0.35);
+        // Shown the moment the button goes down, before it is released.
+        QColor pressed = muted_;
+        pressed.setAlphaF(0.18);
         return QStringLiteral(
                    "QToolButton { border: 2px solid transparent; border-radius: 22px;"
                    " background: transparent; color: %1; padding: 0; }"
                    "QToolButton:focus { border-color: %2; }"
+                   "QToolButton:pressed { background: %4; }"
                    "QToolButton:disabled { color: %3; }")
-            .arg(ink.name(QColor::HexArgb), accent_.name(), disabled.name(QColor::HexArgb));
+            .arg(ink.name(QColor::HexArgb), accent_.name(), disabled.name(QColor::HexArgb),
+                 pressed.name(QColor::HexArgb));
     };
     star_->setStyleSheet(chromeStyle(isDefault ? accent_ : muted_));
     for (QToolButton *arrow : {previous_, next_}) {
@@ -274,33 +342,48 @@ void ChartCarousel::watch(QObject *object) {
     for (QObject *child : object->children()) watch(child);
 }
 
-bool ChartCarousel::childScrollsSideways(QObject *target, int dx) const {
+QScrollBar *ChartCarousel::sidewaysScroller(QObject *target, int dx) const {
     for (QObject *object = target; object && object != viewport_; object = object->parent()) {
         const auto *area = qobject_cast<const QAbstractScrollArea *>(object);
         if (!area) continue;
-        const QScrollBar *bar = area->horizontalScrollBar();
+        QScrollBar *bar = area->horizontalScrollBar();
         if (bar->maximum() <= bar->minimum()) continue;
         // A negative dx scrolls the content right, raising the scroll bar's value.
         if ((dx < 0 && bar->value() < bar->maximum()) || (dx > 0 && bar->value() > bar->minimum()))
-            return true;
+            return bar;
     }
-    return false;
+    return nullptr;
+}
+
+void ChartCarousel::elideTitle() {
+    const QString full = title_->accessibleName();
+    title_->setText(title_->fontMetrics().elidedText(full, Qt::ElideRight, title_->width()));
+    title_->setToolTip(title_->text() == full ? QString() : full);
 }
 
 bool ChartCarousel::handleWheel(QObject *target, QWheelEvent *event) {
     const QPoint delta = event->pixelDelta().isNull() ? event->angleDelta() / 2 : event->pixelDelta();
     if (std::abs(delta.x()) <= std::abs(delta.y())) return false;
-    if (childScrollsSideways(target, delta.x())) return false;
-    if (event->phase() == Qt::ScrollBegin) wheelTotal_ = 0;
+    const quint64 time = event->timestamp();
+    // macOS sends momentum events after the fingers lift (after ScrollEnd), so a gesture
+    // only ends at the next ScrollBegin or after a pause.
+    if (event->phase() == Qt::ScrollBegin || time - lastWheelTime_ > kWheelGapMs) {
+        wheelTotal_ = 0;
+        wheelSpent_ = false;
+    }
+    lastWheelTime_ = time;
+    if (wheelSpent_) {
+        event->accept();
+        return true;
+    }
+    if (sidewaysScroller(target, delta.x())) return false;
     wheelTotal_ += delta.x();
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (std::abs(wheelTotal_) >= kWheelStep && now - lastWheelSwitch_ >= kWheelPauseMs) {
-        lastWheelSwitch_ = now;
+    if (std::abs(wheelTotal_) >= kWheelStep) {
+        wheelSpent_ = true;
         // Fingers moving left (a negative delta) bring in the next graph, like a page.
         wheelTotal_ < 0 ? next() : previous();
         wheelTotal_ = 0;
     }
-    if (event->phase() == Qt::ScrollEnd) wheelTotal_ = 0;
     event->accept();
     return true;
 }
@@ -322,6 +405,7 @@ bool ChartCarousel::eventFilter(QObject *watched, QEvent *event) {
         break;
     case QEvent::Resize:
         if (watched == viewport_) layoutStrip();
+        if (watched == title_) elideTitle();
         break;
     case QEvent::Wheel:
         return handleWheel(watched, static_cast<QWheelEvent *>(event));
@@ -331,6 +415,11 @@ bool ChartCarousel::eventFilter(QObject *watched, QEvent *event) {
         pressed_ = true;
         dragging_ = false;
         pressPos_ = mouse->globalPosition().toPoint();
+        samples_.clear();
+        trackDrag(pressPos_.x(), mouse->timestamp());
+        // A finger on a sliding graph catches it where it is.
+        caught_ = slide_->state() == QAbstractAnimation::Running;
+        slide_->stop();
         break;
     }
     case QEvent::MouseMove: {
@@ -341,33 +430,61 @@ bool ChartCarousel::eventFilter(QObject *watched, QEvent *event) {
             if (std::abs(moved.x()) < kDragStart || std::abs(moved.x()) <= std::abs(moved.y()))
                 break;
             dragging_ = true;
-            slide_->stop();
-            dragStartX_ = -current_ * viewport_->width();
             // The press landed on a graph part, such as a bar; it must not count as a tap.
             if (auto *button = qobject_cast<QAbstractButton *>(watched)) button->setDown(false);
+            // A graph that can still scroll this way (older months) scrolls first; the card
+            // turns once it reaches its end, on the next swipe.
+            dragScroll_ = sidewaysScroller(watched, moved.x());
+            dragScrollStart_ = dragScroll_ ? dragScroll_->value() : 0;
+            // Follow the finger from where the strip is, even if it was caught mid-slide.
+            // The first few pixels only decided that this is a swipe, so they don't move it.
+            dragStartX_ = strip_->x() - (moved.x() > 0 ? kDragStart : -kDragStart);
         }
-        int dx = moved.x();
-        // Past the first or last graph, the card follows the finger at a third of the speed.
-        const bool pastStart = current_ == 0 && dx > 0;
-        const bool pastEnd = current_ == pages_.size() - 1 && dx < 0;
-        if (pastStart || pastEnd) dx /= 3;
-        strip_->move(dragStartX_ + dx, 0);
+        if (dragScroll_) {
+            const int slop = moved.x() > 0 ? kDragStart : -kDragStart;
+            dragScroll_->setValue(dragScrollStart_ - (moved.x() - slop));
+            return true;
+        }
+        trackDrag(mouse->globalPosition().toPoint().x(), mouse->timestamp());
+        const int width = viewport_->width();
+        const int first = 0;
+        const int last = -(int(pages_.size()) - 1) * width;
+        double x = dragStartX_ + moved.x();
+        if (x > first) x = first + rubberBand(x - first, width);
+        if (x < last) x = last - rubberBand(last - x, width);
+        strip_->move(qRound(x), 0);
         return true;
     }
     case QEvent::MouseButtonRelease: {
         if (!pressed_) break;
         pressed_ = false;
-        if (!dragging_) break;
+        if (!dragging_) {
+            // A tap on a caught graph lets it finish its slide.
+            if (caught_) moveStripTo(current_, animated_ && isVisible());
+            caught_ = false;
+            break;
+        }
+        caught_ = false;
         dragging_ = false;
+        if (dragScroll_) {
+            dragScroll_ = nullptr;
+            if (auto *button = qobject_cast<QAbstractButton *>(watched)) button->setDown(false);
+            return true;
+        }
         auto *mouse = static_cast<QMouseEvent *>(event);
-        const int dx = mouse->globalPosition().toPoint().x() - pressPos_.x();
-        const int needed = int(viewport_->width() * swipeThreshold);
-        if (dx <= -needed)
-            setCurrentIndex(current_ + 1);
-        else if (dx >= needed)
-            setCurrentIndex(current_ - 1);
+        trackDrag(mouse->globalPosition().toPoint().x(), mouse->timestamp());
+        const double velocity = releaseVelocity();
+        // Decide by where the graph would coast to, not where the finger let go, so a quick
+        // short flick turns the page and a slow drag back cancels it.
+        const double offset = strip_->x() + current_ * viewport_->width();
+        const double landing = offset + velocity * kCoast;
+        const double needed = viewport_->width() * swipeThreshold;
+        if (landing <= -needed && current_ < pages_.size() - 1)
+            changeTo(current_ + 1, velocity);
+        else if (landing >= needed && current_ > 0)
+            changeTo(current_ - 1, velocity);
         else
-            moveStripTo(current_, animated_);
+            moveStripTo(current_, animated_ && isVisible(), velocity);
         if (auto *button = qobject_cast<QAbstractButton *>(watched)) button->setDown(false);
         return true;
     }

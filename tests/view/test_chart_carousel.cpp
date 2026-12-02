@@ -7,6 +7,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -46,12 +47,35 @@ struct Card {
 };
 
 // global is where the pointer is on screen; by default, the local point's spot right now.
-void mouse(QWidget *target, QEvent::Type type, const QPoint &local, QPoint global = {}) {
+// time is the event's timestamp in ms; 0 leaves it unset, like a synthetic event.
+void mouse(QWidget *target, QEvent::Type type, const QPoint &local, QPoint global = {},
+           quint64 time = 0) {
     if (global.isNull()) global = target->mapToGlobal(local);
     QMouseEvent event(type, QPointF(local), QPointF(global), Qt::LeftButton,
                       type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,
                       Qt::NoModifier);
+    if (time) event.setTimestamp(time);
     QApplication::sendEvent(target, &event);
+}
+
+// A drag of dx pixels in four even steps that takes ms milliseconds from press to release.
+void timedDrag(QWidget *target, int dx, quint64 ms) {
+    const QPoint start(target->width() / 2, target->height() / 2);
+    const QPoint origin = target->mapToGlobal(start);
+    const quint64 t0 = 1000;
+    mouse(target, QEvent::MouseButtonPress, start, origin, t0);
+    for (int step = 1; step <= 4; ++step) {
+        const QPoint moved(dx * step / 4, 0);
+        mouse(target, QEvent::MouseMove, start + moved, origin + moved, t0 + ms * step / 4);
+    }
+    mouse(target, QEvent::MouseButtonRelease, start + QPoint(dx, 0), origin + QPoint(dx, 0),
+          t0 + ms);
+}
+
+void waitMs(int ms) {
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < ms) QApplication::processEvents(QEventLoop::AllEvents, 5);
 }
 
 // Drags across target by dx pixels in a few steps, the way a finger or mouse would.
@@ -67,12 +91,40 @@ void drag(QWidget *target, int dx) {
     mouse(target, QEvent::MouseButtonRelease, start + QPoint(dx, 0), origin + QPoint(dx, 0));
 }
 
-void swipe(QWidget *target, int dx, int dy = 0) {
+void swipe(QWidget *target, int dx, int dy = 0, Qt::ScrollPhase phase = Qt::ScrollUpdate,
+           quint64 time = 0) {
     const QPointF at(target->width() / 2.0, target->height() / 2.0);
     QWheelEvent event(at, target->mapToGlobal(at), QPoint(dx, dy), QPoint(dx * 2, dy * 2),
-                      Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+                      Qt::NoButton, Qt::NoModifier, phase, false);
+    if (time) event.setTimestamp(time);
     QApplication::sendEvent(target, &event);
 }
+
+// A carousel whose middle graph is a 12-month bar chart too wide for the card.
+struct MonthsCard {
+    ChartCarousel carousel;
+    BarChart *bars = new BarChart;
+    QScrollBar *scroll = nullptr;
+
+    MonthsCard() {
+        carousel.setAnimated(false);
+        carousel.resize(300, 300);
+        BarChartData data;
+        data.seriesNames = {"Income", "Spent"};
+        data.topTick = "$10";
+        data.middleTick = "$5";
+        for (int i = 0; i < 12; ++i)
+            data.groups.append({QString::number(i), {{0.5, "$5"}, {0.4, "$4"}}});
+        bars->setData(data);
+        carousel.addChart("first", "First", new QWidget);
+        carousel.addChart("months", "Months", bars);
+        carousel.addChart("last", "Last", new QWidget);
+        carousel.next();
+        carousel.show();
+        QApplication::processEvents();
+        scroll = bars->findChild<QScrollArea *>("barChartScroll")->horizontalScrollBar();
+    }
+};
 }  // namespace
 
 TEST_CASE("Graph card: starts on the first graph with its title") {
@@ -270,4 +322,144 @@ TEST_CASE("Graph card: a bar chart that can still scroll takes the trackpad swip
     scroll->horizontalScrollBar()->setValue(scroll->horizontalScrollBar()->maximum());
     swipe(scroll->viewport(), -80);
     CHECK(carousel.currentIndex() == 2);
+}
+
+TEST_CASE("Graph card: a quick short flick turns the page; the same slow drag doesn't") {
+    Card card;
+    // 60px is under the quarter-width a plain drag needs on a 390px card.
+    timedDrag(card.charts.at(0), -60, 40);
+    CHECK(card.carousel.currentIndex() == 1);
+    timedDrag(card.charts.at(1), -60, 2000);
+    CHECK(card.carousel.currentIndex() == 1);
+    // A flick back the other way returns.
+    timedDrag(card.charts.at(1), 60, 40);
+    CHECK(card.carousel.currentIndex() == 0);
+}
+
+TEST_CASE("Graph card: catching a graph mid-slide holds it where it is, without a jump") {
+    Card card;
+    card.carousel.setAnimated(true);
+    QWidget *strip = card.charts.at(0)->parentWidget();
+    card.carousel.next();
+    waitMs(40);
+    int caught = strip->x();
+    // Still on the way: neither where it started nor where it is going.
+    REQUIRE(caught < 0);
+    REQUIRE(caught > -card.carousel.width());
+
+    QWidget *chart = card.charts.at(1);
+    const QPoint start(chart->width() / 2, chart->height() / 2);
+    const QPoint origin = chart->mapToGlobal(start);
+    mouse(chart, QEvent::MouseButtonPress, start, origin);
+    // The press stops it where it is.
+    caught = strip->x();
+    CHECK(caught < 0);
+    CHECK(caught > -card.carousel.width());
+    waitMs(40);
+    CHECK(strip->x() == caught);
+    // Past the 10px that make it a swipe, it follows the finger from there.
+    mouse(chart, QEvent::MouseMove, start + QPoint(30, 0), origin + QPoint(30, 0));
+    CHECK(std::abs(strip->x() - (caught + 20)) <= 1);
+    mouse(chart, QEvent::MouseButtonRelease, start + QPoint(30, 0), origin + QPoint(30, 0));
+}
+
+TEST_CASE("Graph card: the slide settles exactly on the graph") {
+    Card card;
+    card.carousel.setAnimated(true);
+    QWidget *strip = card.charts.at(0)->parentWidget();
+    card.carousel.next();
+    waitMs(1600);
+    CHECK(strip->x() == -card.carousel.width());
+}
+
+TEST_CASE("Graph card: past the first graph the card stretches less than the finger moves") {
+    Card card;
+    QWidget *strip = card.charts.at(0)->parentWidget();
+    QWidget *chart = card.charts.at(0);
+    const QPoint start(chart->width() / 2, chart->height() / 2);
+    const QPoint origin = chart->mapToGlobal(start);
+    mouse(chart, QEvent::MouseButtonPress, start, origin);
+    mouse(chart, QEvent::MouseMove, start + QPoint(100, 0), origin + QPoint(100, 0));
+    const int small = strip->x();
+    mouse(chart, QEvent::MouseMove, start + QPoint(200, 0), origin + QPoint(200, 0));
+    const int large = strip->x();
+    CHECK(small > 0);
+    CHECK(small < 100);
+    // Each extra pixel of finger moves the card less than the last.
+    CHECK(large - small < small);
+    mouse(chart, QEvent::MouseButtonRelease, start + QPoint(200, 0), origin + QPoint(200, 0));
+    CHECK(strip->x() == 0);
+}
+
+TEST_CASE("Graph card: the dot for the shown graph is the highlighted one") {
+    Card card;
+    card.carousel.setColors(QColor("#ff0000"), QColor("#00ff00"), QColor("#60606b"));
+    const auto dotColor = [&](int i) {
+        QAbstractButton *dot = card.dots().at(i);
+        const QImage image = dot->grab().toImage();
+        return image.pixelColor(image.width() / 2, image.height() / 2);
+    };
+    // The highlighted dot is also larger: 8px across against 6px.
+    const auto dotWidth = [&](int i) {
+        const QImage image = card.dots().at(i)->grab().toImage();
+        int width = 0;
+        for (int x = 0; x < image.width(); ++x)
+            if (image.pixelColor(x, image.height() / 2).alpha() == 255 &&
+                image.pixelColor(x, image.height() / 2) != image.pixelColor(0, 0))
+                ++width;
+        return width;
+    };
+    for (int shown : {0, 2}) {
+        card.carousel.setCurrentIndex(shown);
+        for (int i = 0; i < 3; ++i) {
+            CAPTURE(shown);
+            CAPTURE(i);
+            CHECK(dotColor(i) == QColor(i == shown ? "#ff0000" : "#00ff00"));
+        }
+        CHECK(dotWidth(shown) > dotWidth(shown == 0 ? 1 : 0));
+    }
+}
+
+TEST_CASE("Graph card: dragging a bar chart that can scroll scrolls its months first") {
+    MonthsCard card;
+    REQUIRE(card.scroll->value() == card.scroll->maximum());
+    const int newest = card.scroll->value();
+    // Dragging right, toward older months, moves the bars and keeps the card where it is.
+    drag(card.bars->groupButton(11), 100);
+    CHECK(card.carousel.currentIndex() == 1);
+    CHECK(card.scroll->value() < newest);
+    // Back at the newest month, dragging left turns to the next graph.
+    card.scroll->setValue(card.scroll->maximum());
+    drag(card.bars->groupButton(11), -150);
+    CHECK(card.carousel.currentIndex() == 2);
+}
+
+TEST_CASE("Graph card: one trackpad flick, momentum and all, turns one page") {
+    Card card(4);
+    quint64 t = 1000;
+    swipe(card.charts.at(0), -30, 0, Qt::ScrollBegin, t);
+    for (int i = 0; i < 4; ++i) swipe(card.charts.at(0), -40, 0, Qt::ScrollUpdate, t += 16);
+    swipe(card.charts.at(0), 0, 0, Qt::ScrollEnd, t += 16);
+    // macOS keeps sending the flick's momentum, well past the old 400ms pause.
+    for (int speed = 120; speed > 0; speed -= 4)
+        swipe(card.charts.at(1), -speed, 0, Qt::ScrollMomentum, t += 16);
+    CHECK(card.carousel.currentIndex() == 1);
+    // The next gesture turns the next page.
+    swipe(card.charts.at(1), -30, 0, Qt::ScrollBegin, t += 300);
+    swipe(card.charts.at(1), -40, 0, Qt::ScrollUpdate, t += 16);
+    CHECK(card.carousel.currentIndex() == 2);
+}
+
+TEST_CASE("Graph card: a long title is shortened instead of widening the card") {
+    ChartCarousel carousel;
+    carousel.addChart("a", "Spending by category this semester so far, week by week", new QWidget);
+    carousel.addChart("b", "Short", new QWidget);
+    carousel.resize(375, 300);
+    carousel.show();
+    QApplication::processEvents();
+    CHECK(carousel.minimumSizeHint().width() <= 375);
+    CHECK(carousel.width() == 375);
+    auto *title = carousel.findChild<QLabel *>("chartCarouselTitle");
+    CHECK(title->text().endsWith(QChar(0x2026)));
+    CHECK(title->accessibleName() == "Spending by category this semester so far, week by week");
 }
