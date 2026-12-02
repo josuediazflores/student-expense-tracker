@@ -1892,7 +1892,7 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     historyAmountFeedback_ = makeLabel(QString(), 11);
     historyAmountFeedback_->setAccessibleDescription(QStringLiteral("Amount filter validation message"));
     historyAmountFeedback_->setWordWrap(true);
-    historyAmountFeedback_->hide();
+    historyAmountFeedback_->setFixedHeight(32);
     history->addWidget(historyAmountFeedback_);
     auto *dateFilters = new QHBoxLayout;
     const auto addDateFilter = [dateFilters](const QString &labelText, const QString &name,
@@ -2176,7 +2176,11 @@ void BudgetView::refreshExpenseHistoryFilters() {
         amountError = QStringLiteral("Enter a non-negative decimal maximum, such as 12.99.");
     else if (minimum && maximum && ExpenseAmountFilter::compare(*minimum, *maximum) > 0)
         amountError = QStringLiteral("Minimum amount cannot exceed maximum amount.");
-    setInlineMessage(historyAmountFeedback_, amountError, !amountError.isEmpty());
+    const bool amountErrorShown = !amountError.isEmpty();
+    historyAmountFeedback_->setProperty("error", amountErrorShown);
+    historyAmountFeedback_->style()->unpolish(historyAmountFeedback_);
+    historyAmountFeedback_->style()->polish(historyAmountFeedback_);
+    historyAmountFeedback_->setText(amountError);
 
     const int selectedYear = historyYearFilter_->currentData().toInt();
     const int selectedMonth = historyMonthFilter_->currentData().toInt();
