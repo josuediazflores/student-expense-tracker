@@ -1356,7 +1356,6 @@ QWidget *BudgetView::makeHomePage() {
     spending->addSpacing(2);
     homeSummary_->addLayout(spending, 1);
     layout->addWidget(balanceCard);
-    layout->addWidget(makeMonthlyMoneyCard());
 
     homeColumns_ = new QHBoxLayout;
     homeColumns_->setSpacing(12);
@@ -1671,6 +1670,7 @@ QWidget *BudgetView::makeBudgetsPage() {
     auto *layout = makePageLayout(page);
     layout->setSizeConstraint(QLayout::SetMinimumSize);
     layout->setSpacing(12);
+    layout->addWidget(makeMonthlyMoneyCard());
     budgetCards_ = new QVBoxLayout;
     budgetCards_->setSpacing(12);
     layout->addLayout(budgetCards_);
@@ -2561,7 +2561,7 @@ QWidget *BudgetView::makeMonthlyMoneyCard() {
     layout->setContentsMargins(16, 12, 16, 14);
     layout->setSpacing(4);
     auto *heading = new QHBoxLayout;
-    heading->addWidget(makeLabel(QStringLiteral("Monthly money"), 17, true), 1);
+    heading->addWidget(makeLabel(QStringLiteral("Monthly plan"), 17, true), 1);
     monthlyMoneyAction_ = new QPushButton;
     monthlyMoneyAction_->setObjectName(QStringLiteral("monthlyMoneyAction"));
     monthlyMoneyAction_->setFlat(true);
@@ -2581,7 +2581,8 @@ QWidget *BudgetView::makeMonthlyMoneyCard() {
     leftThisMonth_->setWordWrap(true);
     layout->addWidget(leftThisMonth_);
     monthlyMoneyHint_ = makeLabel(QStringLiteral("Add your income and fixed bills to see what "
-                                                 "is left each month."), 12, false, true);
+                                                 "is left each month. On an allowance? Add just "
+                                                 "your bills."), 12, false, true);
     monthlyMoneyHint_->setWordWrap(true);
     layout->addWidget(monthlyMoneyHint_);
     return card;
@@ -2603,8 +2604,8 @@ QWidget *BudgetView::makeIncomeSetupForm() {
     heading->addWidget(skip);
     layout->addLayout(heading);
     auto *intro = makeLabel(QStringLiteral("Add what comes in and the bills that go out every "
-                                           "month, and Home will show what is left. Both are "
-                                           "optional."), 12, false, true);
+                                           "month, and Budgets will show what is left. Both "
+                                           "are optional."), 12, false, true);
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
@@ -2672,9 +2673,9 @@ QWidget *BudgetView::makeRecurringPage() {
     page->setObjectName(QStringLiteral("recurringPage"));
     auto *layout = makePageLayout(page);
 
-    auto *back = makeButton(QStringLiteral("← Home"));
+    auto *back = makeButton(QStringLiteral("← Budgets"));
     back->setProperty("pageBack", true);
-    back->setAccessibleName(QStringLiteral("Back to Home"));
+    back->setAccessibleName(QStringLiteral("Back to Budgets"));
     back->setFlat(true);
     layout->addWidget(back, 0, Qt::AlignLeft);
     connect(back, &QPushButton::clicked, this, &BudgetView::closeRecurringPage);
@@ -2685,8 +2686,8 @@ QWidget *BudgetView::makeRecurringPage() {
     auto *heading = new QVBoxLayout;
     heading->setSpacing(4);
     heading->addWidget(makeLabel(QStringLiteral("Income & bills"), 23, true));
-    auto *subtitle = makeLabel(QStringLiteral("Amounts per month. Home subtracts the bills "
-                                              "from your income."), 11, false, true);
+    auto *subtitle = makeLabel(QStringLiteral("Amounts per month. Budgets subtracts the "
+                                              "bills from your income."), 11, false, true);
     subtitle->setWordWrap(true);
     heading->addWidget(subtitle);
     layout->addLayout(heading);

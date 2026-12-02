@@ -142,7 +142,8 @@ public:
     // Asks the user to confirm deleting the item the message names. The answer comes back
     // later through BudgetController::resolveDelete.
     virtual void askDeleteConfirmation(const QString &message) = 0;
-    // Asks a new student for their monthly income and fixed bills. The answer comes back
+    // Asks for monthly income and fixed bills, right after the student's first budget is
+    // added, unless they already answered. The answer comes back
     // later through BudgetController::saveIncomePlan or skipIncomeSetup.
     virtual void askIncomeSetup() = 0;
 };

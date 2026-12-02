@@ -213,8 +213,6 @@ bool BudgetController::loadSaved() {
     }
     if (display_) {
         display_->showScreen(screen());
-        // Asked only after a successful load: after a failed one nothing could be saved.
-        if (needsIncomeSetup()) display_->askIncomeSetup();
     }
     return true;
 }
@@ -401,7 +399,13 @@ bool BudgetController::createBudget(const QString &category, const QString &amou
     const std::optional<qint64> cents = BudgetModel::parseBudgetAmount(amountText, &error);
     const bool added =
         cents && model_.addBudget({category, *cents, startDate, endDate}, &error, &conflictIndex);
-    if (conflictIndex < 0) return commitAndShow(added, error, QStringLiteral("Budget added."));
+    if (conflictIndex < 0) {
+        const bool shown = commitAndShow(added, error, QStringLiteral("Budget added."));
+        // The monthly plan belongs with budgets, so it is offered with the first one.
+        if (shown && display_ && needsIncomeSetup() && model_.budgets().size() == 1)
+            display_->askIncomeSetup();
+        return shown;
+    }
 
     // Nothing changed, so nothing is saved; the display's answer decides what happens next.
     // Only one question is open at a time, so this one replaces a pending delete.
@@ -503,7 +507,7 @@ bool BudgetController::showSavedExpense(qsizetype index, QString message) {
 }
 
 bool BudgetController::needsIncomeSetup() const {
-    return !model_.incomePlan() && model_.budgets().isEmpty() && model_.expenses().isEmpty();
+    return !model_.incomePlan();
 }
 
 IncomeForm BudgetController::incomeForm() const {
@@ -548,7 +552,7 @@ bool BudgetController::skipIncomeSetup() {
     QString error;
     const bool saved = model_.setIncomePlan(IncomePlan{}, &error);
     return commitAndShow(saved, error,
-                         QStringLiteral("Skipped. You can add income and bills from Home anytime."));
+                         QStringLiteral("Skipped. You can add income and bills from Budgets anytime."));
 }
 
 bool BudgetController::requestDeleteBudget(int shownRow) {

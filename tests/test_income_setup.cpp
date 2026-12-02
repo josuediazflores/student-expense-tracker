@@ -70,13 +70,29 @@ TEST_CASE("Income plan: amounts parse with their own label") {
     CHECK(error == "Budget amount is required.");
 }
 
-TEST_CASE("Income setup: a new student is asked once, after the screen is shown") {
+TEST_CASE("Income setup: a new student is asked after their first budget, not at launch") {
     App app;
     CHECK(app.controller.needsIncomeSetup());
-    app.store.reset();
+    CHECK(app.display.incomeSetupQuestions == 0);
+    REQUIRE(app.controller.createBudget("Food", "100", QDate(2026, 11, 1), QDate(2026, 11, 30)));
     CHECK(app.display.incomeSetupQuestions == 1);
-    // setDisplay shows a screen, then loadSaved shows the loaded one and asks.
-    CHECK(app.display.events == std::vector<char>{'S', 'S', 'I'});
+    // The new budget is shown first, then the question.
+    CHECK(app.display.events.back() == 'I');
+    REQUIRE(app.controller.createBudget("Rent", "500", QDate(2026, 11, 1), QDate(2026, 11, 30)));
+    CHECK(app.display.incomeSetupQuestions == 1);
+}
+
+TEST_CASE("Income setup: a budget that is not added does not ask") {
+    App app;
+    CHECK_FALSE(app.controller.createBudget("Food", "abc", QDate(2026, 11, 1), QDate(2026, 11, 30)));
+    CHECK(app.display.incomeSetupQuestions == 0);
+}
+
+TEST_CASE("Income setup: a student who answered is not asked at their first budget") {
+    App app;
+    REQUIRE(app.controller.skipIncomeSetup());
+    REQUIRE(app.controller.createBudget("Food", "100", QDate(2026, 11, 1), QDate(2026, 11, 30)));
+    CHECK(app.display.incomeSetupQuestions == 0);
 }
 
 TEST_CASE("Income setup: income minus fixed bills is what is left") {
@@ -165,7 +181,7 @@ TEST_CASE("Income setup: skipping is remembered and shows no plan") {
     CHECK(app.display.incomeSetupQuestions == 0);
 }
 
-TEST_CASE("Income setup: a student who already has data is not asked") {
+TEST_CASE("Income setup: opening the app never asks, even with data") {
     App app;
     REQUIRE(app.controller.createBudget("Food", "100", QDate(2026, 11, 1), QDate(2026, 11, 30)));
     app.open();
@@ -266,7 +282,7 @@ TEST_CASE("This month: without an income it is empty") {
     }
 }
 
-TEST_CASE("Income setup: deleting all data removes the plan and asks again next launch") {
+TEST_CASE("Income setup: deleting all data removes the plan so the next first budget asks again") {
     App app;
     REQUIRE(app.controller.saveIncomePlan("1200", {{"Rent", "800"}}));
     REQUIRE(app.controller.deleteAllData());
