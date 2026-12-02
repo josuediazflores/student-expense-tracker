@@ -408,11 +408,10 @@ void BudgetView::showHome(const BudgetScreen &screen) {
         homeIncomeSummary_->setText(QStringLiteral("%1 · %2 in, %3 spent").arg(month.title, month.income, month.spend));
         homeIncomeChart_->setSelectedGroup(-1);
     }
-    if (!homeGraphsShown_) {
-        // The starred graph may be one that only exists once the data is in.
-        homeGraphs_->showDefault();
-        homeGraphsShown_ = true;
-    }
+    // Until the window opens, every fill picks the starred graph again: Home is first filled
+    // before the saved data loads, and "Income vs. spend" only exists once an income does.
+    // After that, the card stays where the student left it.
+    if (!isVisible()) homeGraphs_->showDefault();
 
     const bool noExpenses = screen.expenses.isEmpty();
     recentExpensesEmpty_->setVisible(noExpenses);

@@ -178,7 +178,6 @@ private:
     QLabel *homeRingEmpty_ = nullptr;
     BarChart *homeIncomeChart_ = nullptr;  // only while the student has an income plan
     QLabel *homeIncomeSummary_ = nullptr;
-    bool homeGraphsShown_ = false;
     // Opens the Spending tab on this month, with one bar selected or -1 for all of it.
     void openSpendingMonth(int selected);
     QWidget *dailyCard_;
