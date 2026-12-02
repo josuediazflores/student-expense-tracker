@@ -1,5 +1,7 @@
 #include "ChartCarousel.h"
 
+#include <algorithm>
+
 #include <QAbstractButton>
 #include <QAbstractScrollArea>
 #include <QtMath>
@@ -168,15 +170,12 @@ int ChartCarousel::addChart(const QString &id, const QString &title, QWidget *ch
     chart->show();
     pages_.append({id, title, chart});
     watch(chart);
-    int tallest = 0;
-    for (const Page &page : pages_) tallest = qMax(tallest, page.chart->sizeHint().height());
-    for (const Page &page : pages_)
-        tallest = qMax(tallest, page.chart->minimumHeight());
-    viewport_->setFixedHeight(tallest);
+    fitHeight();
     if (current_ < 0) current_ = 0;
     auto *dot = new PageDot(dotsRow_);
     const int index = int(pages_.size()) - 1;
-    connect(dot, &QAbstractButton::clicked, this, [this, index] { setCurrentIndex(index); });
+    // Looked up on click: removing a graph shifts the ones after it.
+    connect(dot, &QAbstractButton::clicked, this, [this, dot] { setCurrentIndex(dots_->indexOf(dot)); });
     dots_->addWidget(dot);
     layoutStrip();
     updateChrome();
@@ -188,6 +187,25 @@ QString ChartCarousel::currentId() const {
 }
 
 void ChartCarousel::setCurrentIndex(int index) { changeTo(index, stripVelocity()); }
+
+bool ChartCarousel::hasChart(const QString &id) const {
+    return std::any_of(pages_.cbegin(), pages_.cend(), [&id](const Page &page) { return page.id == id; });
+}
+
+void ChartCarousel::removeChart(const QString &id) {
+    const auto found = std::find_if(pages_.cbegin(), pages_.cend(), [&id](const Page &page) { return page.id == id; });
+    if (found == pages_.cend()) return;
+    const int index = int(found - pages_.cbegin());
+    delete pages_.at(index).chart;
+    pages_.remove(index);
+    delete dots_->itemAt(index)->widget();
+    // Stay on the same graph when an earlier one goes; fall back to the one before.
+    if (current_ > index || current_ >= pages_.size()) --current_;
+    if (current_ < 0 && !pages_.isEmpty()) current_ = 0;
+    fitHeight();
+    layoutStrip();
+    updateChrome();
+}
 
 void ChartCarousel::changeTo(int index, double velocity) {
     if (index < 0 || index >= pages_.size() || index == current_) {
@@ -335,6 +353,13 @@ void ChartCarousel::updateChrome() {
                                  : QString());
 }
 
+void ChartCarousel::fitHeight() {
+    int tallest = 0;
+    for (const Page &page : pages_)
+        tallest = std::max({tallest, page.chart->sizeHint().height(), page.chart->minimumHeight()});
+    viewport_->setFixedHeight(tallest);
+}
+
 void ChartCarousel::watch(QObject *object) {
     object->installEventFilter(this);
     for (QObject *child : object->children()) watch(child);
@@ -403,6 +428,11 @@ bool ChartCarousel::eventFilter(QObject *watched, QEvent *event) {
     case QEvent::ChildAdded:
         // Graphs rebuild their parts (a bar chart's group buttons) when their data changes.
         watch(static_cast<QChildEvent *>(event)->child());
+        break;
+    case QEvent::LayoutRequest:
+        // A graph showed or hid a part (an empty-state line), so its height changed.
+        for (const Page &page : pages_)
+            if (page.chart == watched) fitHeight();
         break;
     case QEvent::Resize:
         if (watched == viewport_) layoutStrip();

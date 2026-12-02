@@ -3,7 +3,6 @@
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
 #include "ExpenseSheet.h"
-#include "HomePage.h"
 #include "SpendingPage.h"
 #include "TransactionsPage.h"
 #include "Theme.h"
@@ -43,8 +42,8 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     tabs_->setIconSize(QSize(16, 16));
     const int homeTab = tabs_->addTab(makeHomePage(), QIcon::fromTheme(QStringLiteral("house")),
                                       QStringLiteral("Home"));
-    tabs_->addTab(makeSpendingPage(), QIcon::fromTheme(QStringLiteral("chart.pie")),
-                  QStringLiteral("Spending"));
+    spendingTab_ = tabs_->addTab(makeSpendingPage(), QIcon::fromTheme(QStringLiteral("chart.pie")),
+                                 QStringLiteral("Spending"));
     // Reserve the middle slot for the action so two tabs sit on each side of the +.
     const int expenseSlot = tabs_->addTab(new QWidget, QString());
     tabs_->setTabEnabled(expenseSlot, false);
@@ -169,6 +168,7 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
     editingRow_ = -1;
     budgetOverviewSource_.clear();
     showHome(screen);
+    refreshSpending();
     while (auto *item = budgetCards_->takeAt(0)) {
         delete item->widget();
         delete item;

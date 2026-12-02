@@ -905,6 +905,11 @@ inline QColor warningColor() {
     return QColor(dark ? QStringLiteral("#ffb74d") : QStringLiteral("#8a5300"));
 }
 
+// Whether the app is drawing its dark colors right now.
+inline bool appearanceIsDark() {
+    return QApplication::palette().color(QPalette::Window).lightness() < 128;
+}
+
 inline QVBoxLayout *makePageLayout(QWidget *page) {
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(6, 6, 6, 12);

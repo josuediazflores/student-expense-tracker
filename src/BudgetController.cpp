@@ -3,6 +3,7 @@
 #include "BudgetModel.h"
 #include "BudgetStore.h"
 #include "DecimalCents.h"
+#include "SpendingReport.h"
 
 #include <QFileInfo>
 #include <QLocale>
@@ -59,6 +60,30 @@ int scaledBarPercent(const DecimalCents &total, const DecimalCents &largest) {
     return std::isfinite(share) ? qBound(1, static_cast<int>(100.0 * share), 99) : 1;
 }
 
+// A chart's top tick and its half, rounded to 1, 2, 2.5, or 5 times a power of ten so the
+// tallest bar sits in the upper half.
+struct ChartScale {
+    double top = 0;
+    QString topTick;
+    QString middleTick;
+};
+
+ChartScale chartScale(double peakDollars, const QLocale &currency) {
+    const double half = qMax(0.01, peakDollars / 2.0);
+    const double unit = std::pow(10.0, std::floor(std::log10(half)));
+    const std::array<double, 5> steps{unit, 2 * unit, 2.5 * unit, 5 * unit, 10 * unit};
+    const auto step = std::lower_bound(steps.begin(), steps.end(), half);
+    const double midpoint = step == steps.end() ? steps.back() : *step;
+    const auto tick = [&currency](double dollars) {
+        // A 2.5-cent tick needs three decimal places. Trim zeros for larger ticks.
+        QString label = currency.toCurrencyString(dollars, QStringLiteral("$"), 3);
+        while (label.endsWith(QLatin1Char('0'))) label.chop(1);
+        if (label.endsWith(QLatin1Char('.'))) label.chop(1);
+        return label;
+    };
+    return {2 * midpoint, tick(2 * midpoint), tick(midpoint)};
+}
+
 WeeklySpending summarizeWeeklySpending(const QVector<Expense> &expenses, const QDate &today,
                                        const QLocale &currency) {
     constexpr int daysInWeek = 7;
@@ -81,21 +106,10 @@ WeeklySpending summarizeWeeklySpending(const QVector<Expense> &expenses, const Q
 
     // Only the grid and bar heights use approximate values. Currency labels stay exact.
     const auto peak = std::max_element(totals.cbegin(), totals.cend());
-    const double half = qMax(0.01, peak->toDollarsString().toDouble() / 2.0);
-    const double unit = std::pow(10.0, std::floor(std::log10(half)));
-    const std::array<double, 5> steps{unit, 2 * unit, 2.5 * unit, 5 * unit, 10 * unit};
-    const auto step = std::lower_bound(steps.begin(), steps.end(), half);
-    const double midpoint = step == steps.end() ? steps.back() : *step;
-    const double ceiling = 2 * midpoint;
-    const auto tick = [&currency](double dollars) {
-        // A 2.5-cent tick needs three decimal places. Trim zeros for larger ticks.
-        QString label = currency.toCurrencyString(dollars, QStringLiteral("$"), 3);
-        while (label.endsWith(QLatin1Char('0'))) label.chop(1);
-        if (label.endsWith(QLatin1Char('.'))) label.chop(1);
-        return label;
-    };
-    chart.middleTick = tick(midpoint);
-    chart.topTick = tick(ceiling);
+    const ChartScale scale = chartScale(peak->toDollarsString().toDouble(), currency);
+    const double ceiling = scale.top;
+    chart.middleTick = scale.middleTick;
+    chart.topTick = scale.topTick;
 
     for (int index = 0; index < WeeklySpending::weekCount; ++index) {
         const QDate start = firstDay.addDays(index * daysInWeek);
@@ -722,3 +736,122 @@ bool BudgetController::commitAndShow(bool succeeded, const QString &error,
     }
     return true;
 }
+
+SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDate &anchor,
+                                                int selected, bool includeBills) const {
+    const QLocale usEnglish(QLocale::English, QLocale::UnitedStates);
+    const SpendingReport report = buildSpendingReport(model_, period, anchor);
+    const auto &plan = model_.incomePlan();
+
+    SpendingScreen screen;
+    screen.period = period;
+    screen.anchor = anchor;
+    screen.hasIncome = plan && plan->monthlyIncomeCents.has_value();
+    screen.hasBills = plan && plan->billsCents() > 0;
+    screen.includeBills = includeBills;
+    QString shortTitle;
+    switch (period) {
+    case SpendingPeriod::Week:
+        screen.title = shortPeriod(report.start, report.end);
+        shortTitle = screen.title;
+        break;
+    case SpendingPeriod::Month:
+        screen.title = usEnglish.toString(report.start, QStringLiteral("MMMM yyyy"));
+        shortTitle = usEnglish.toString(report.start, QStringLiteral("MMMM"));
+        break;
+    case SpendingPeriod::Quarter:
+        shortTitle = QStringLiteral("Q%1").arg((report.start.month() - 1) / 3 + 1);
+        screen.title = QStringLiteral("%1 %2").arg(shortTitle).arg(report.start.year());
+        break;
+    case SpendingPeriod::Year:
+        screen.title = QString::number(report.start.year());
+        shortTitle = screen.title;
+        break;
+    }
+
+    // Bar heights only; every amount shown stays exact.
+    double peak = 0;
+    for (const SpendingStep &step : report.steps) {
+        peak = qMax(peak, step.spend.toDollarsString().toDouble());
+        if (step.incomeCents) peak = qMax(peak, *step.incomeCents / 100.0);
+    }
+    const ChartScale scale = chartScale(peak, usEnglish);
+    screen.topTick = scale.topTick;
+    screen.middleTick = scale.middleTick;
+    for (const SpendingStep &step : report.steps) {
+        SpendingBar bar;
+        switch (period) {
+        case SpendingPeriod::Week:
+            bar.label = usEnglish.toString(step.start, QStringLiteral("ddd"));
+            bar.period = formatDate(step.start);
+            break;
+        case SpendingPeriod::Month:
+            // The day the week starts; the month is in the title. "Dec 20" doesn't fit five
+            // bars on a phone.
+            bar.label = QString::number(step.start.day());
+            bar.period = shortPeriod(step.start, step.end);
+            break;
+        case SpendingPeriod::Quarter:
+        case SpendingPeriod::Year:
+            bar.label = usEnglish.toString(step.start, QStringLiteral("MMM"));
+            bar.period = usEnglish.toString(step.start, QStringLiteral("MMMM yyyy"));
+            break;
+        }
+        bar.spend = formatMoney(step.spend);
+        bar.spendFraction = qMin(1.0, step.spend.toDollarsString().toDouble() / scale.top);
+        if (step.incomeCents) {
+            bar.income = formatMoney(DecimalCents(*step.incomeCents));
+            bar.incomeFraction = qMin(1.0, *step.incomeCents / 100.0 / scale.top);
+        }
+        screen.bars.append(bar);
+    }
+
+    screen.selected = selected >= 0 && selected < report.steps.size() ? selected : -1;
+    QDate from = report.start;
+    QDate to = report.end;
+    DecimalCents spend;
+    qint64 income = 0;
+    if (screen.selected >= 0) {
+        const SpendingStep &step = report.steps.at(screen.selected);
+        from = step.start;
+        to = step.end;
+        spend = step.spend;
+        income = step.incomeCents.value_or(0);
+        screen.selectionTitle = screen.bars.at(screen.selected).period;
+        shortTitle = screen.selectionTitle;
+    } else {
+        for (const SpendingStep &step : report.steps) {
+            spend = spend + step.spend;
+            income += step.incomeCents.value_or(0);
+        }
+        screen.selectionTitle = screen.title;
+    }
+    screen.spend = formatMoney(spend);
+    screen.hasSpending = spend != 0;
+    const qint64 bills = screen.hasBills && includeBills ? spreadMonthly(plan->billsCents(), from, to) : 0;
+    if (screen.hasIncome) {
+        screen.income = formatMoney(DecimalCents(income));
+        const DecimalCents net = DecimalCents(income) - spend - DecimalCents(bills);
+        screen.net = formatMoney(net);
+        screen.netNegative = net.isNegative();
+    }
+
+    const QVector<CategorySpend> split = spendByCategory(model_, from, to, includeBills);
+    QVector<DecimalCents> amounts;
+    DecimalCents breakdown;
+    for (const CategorySpend &entry : split) {
+        amounts.append(entry.spend);
+        breakdown = breakdown + entry.spend;
+    }
+    const QVector<int> percents = roundedPercents(amounts);
+    for (int i = 0; i < split.size(); ++i) {
+        const CategorySpend &entry = split.at(i);
+        screen.slices.append({entry.category, formatMoney(entry.spend),
+                              QStringLiteral("%1%").arg(percents.at(i)),
+                              entry.spend.toDollarsString().toDouble(), entry.isBills});
+    }
+    screen.breakdownLabel = QStringLiteral("Total in %1").arg(shortTitle);
+    screen.breakdownTotal = formatMoney(breakdown);
+    return screen;
+}
+

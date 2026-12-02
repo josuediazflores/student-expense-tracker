@@ -3,8 +3,9 @@
 
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
+#include "ChartCarousel.h"
+#include "Charts.h"
 #include "ExpenseSheet.h"
-#include "HomePage.h"
 #include "Theme.h"
 
 void BudgetView::applyAppearance() {
@@ -25,7 +26,11 @@ void BudgetView::applyAppearance() {
     QPalette windowPalette = colors;
     windowPalette.setColor(QPalette::Window, canvas);
     setPalette(windowPalette);
-    weeklySpendingPlot_->setColors(accent, grid, muted);
+    weeklyChart_->setColors({accent}, grid, muted);
+    homeGraphs_->setColors(accent, grid, muted);
+    // The Home graphs and the Spending page pick their colors for light or dark as they fill.
+    if (homeRing_) showHome(controller_.screen());
+    refreshSpending();
     auto *navigation = static_cast<NavigationTabBar *>(tabs_->tabBar());
     navigation->setCapsuleColors(card, grid);
     navigation->setTabColors(QColor(dark ? "#293a55" : "#e8f0fc"), QColor(dark ? "#95c1ff" : "#1158b3"),
@@ -39,30 +44,36 @@ void BudgetView::applyAppearance() {
         QPushButton[weekButton="true"]:disabled { color: @disabled; }
         QPushButton[weekButton="true"]:focus { border-color: @link; }
         QPushButton[weekButton="true"]:pressed { background: @grid; }
-        QPushButton#weekColumn {
-            background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 0;
-        }
-        QPushButton#weekColumn:focus { border-color: @accent; }
         QLabel[muted="true"] { color: @muted; }
         QLabel[negative="true"], QLabel[error="true"] { color: @negative; }
         QLabel[warning="true"] { color: @warning; }
         QTabWidget#navigationTabs::pane { background: @canvas; border: none; }
         QTabWidget#navigationTabs::tab-bar { alignment: center; }
+        QWidget#periodSegments { background: @fill; border-radius: 10px; }
+        QPushButton[periodSegment="true"] {
+            min-height: 0; padding: 6px 0; border: 1px solid transparent; border-radius: 8px;
+            background: transparent; color: palette(text); font-size: 12pt;
+        }
+        QPushButton[periodSegment="true"]:checked { background: @card; font-weight: 600; }
+        QPushButton[periodSegment="true"]:focus { border-color: @link; }
+        QScrollArea#spendingScroll, QWidget#spendingPage,
         QScrollArea#homeScroll, QScrollArea#budgetsScroll, QWidget#homePage, QWidget#budgetsPage,
         QScrollArea#recurringScroll, QWidget#recurringPage,
         QDialog#settingsSheet { background: @canvas; border: none; }
-        QScrollArea#homeScroll QScrollBar:vertical, QScrollArea#budgetsScroll QScrollBar:vertical, QScrollArea#recurringScroll QScrollBar:vertical {
+        QScrollArea#homeScroll QScrollBar:vertical, QScrollArea#budgetsScroll QScrollBar:vertical, QScrollArea#recurringScroll QScrollBar:vertical, QScrollArea#spendingScroll QScrollBar:vertical {
             background: @canvas; width: 7px; margin: 2px 0; border: none;
         }
-        QScrollArea#homeScroll QScrollBar::handle:vertical, QScrollArea#budgetsScroll QScrollBar::handle:vertical, QScrollArea#recurringScroll QScrollBar::handle:vertical {
+        QScrollArea#homeScroll QScrollBar::handle:vertical, QScrollArea#budgetsScroll QScrollBar::handle:vertical, QScrollArea#recurringScroll QScrollBar::handle:vertical, QScrollArea#spendingScroll QScrollBar::handle:vertical {
             background: @scrollThumb; min-height: 26px; border-radius: 3px;
         }
         QScrollArea#homeScroll QScrollBar::add-line:vertical, QScrollArea#homeScroll QScrollBar::sub-line:vertical,
-        QScrollArea#budgetsScroll QScrollBar::add-line:vertical, QScrollArea#recurringScroll QScrollBar::add-line:vertical, QScrollArea#budgetsScroll QScrollBar::sub-line:vertical, QScrollArea#recurringScroll QScrollBar::sub-line:vertical {
+        QScrollArea#budgetsScroll QScrollBar::add-line:vertical, QScrollArea#recurringScroll QScrollBar::add-line:vertical, QScrollArea#budgetsScroll QScrollBar::sub-line:vertical, QScrollArea#recurringScroll QScrollBar::sub-line:vertical,
+        QScrollArea#spendingScroll QScrollBar::add-line:vertical, QScrollArea#spendingScroll QScrollBar::sub-line:vertical {
             height: 0;
         }
         QScrollArea#homeScroll QScrollBar::add-page:vertical, QScrollArea#homeScroll QScrollBar::sub-page:vertical,
-        QScrollArea#budgetsScroll QScrollBar::add-page:vertical, QScrollArea#recurringScroll QScrollBar::add-page:vertical, QScrollArea#budgetsScroll QScrollBar::sub-page:vertical, QScrollArea#recurringScroll QScrollBar::sub-page:vertical {
+        QScrollArea#budgetsScroll QScrollBar::add-page:vertical, QScrollArea#recurringScroll QScrollBar::add-page:vertical, QScrollArea#budgetsScroll QScrollBar::sub-page:vertical, QScrollArea#recurringScroll QScrollBar::sub-page:vertical,
+        QScrollArea#spendingScroll QScrollBar::add-page:vertical, QScrollArea#spendingScroll QScrollBar::sub-page:vertical {
             background: @canvas;
         }
         QFrame#categoryGlyph { background: @fill; border: none; border-radius: 10px; }

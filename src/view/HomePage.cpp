@@ -3,9 +3,16 @@
 
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
+#include "ChartCarousel.h"
+#include "Charts.h"
 #include "ExpenseSheet.h"
-#include "HomePage.h"
+#include "SpendingPage.h"
 #include "Theme.h"
+
+namespace {
+// Remembers which graph the student starred, so it shows first next time.
+const QString kHomeDefaultGraph = QStringLiteral("home/defaultGraph");
+}
 
 QWidget *BudgetView::makeDailySpendingCard() {
     auto *card = new QWidget;
@@ -23,10 +30,11 @@ QWidget *BudgetView::makeDailySpendingCard() {
     header->addStretch();
     connect(backToWeeks_, &QPushButton::clicked, this, [this] {
         dailyCard_->hide();
-        weeklyCard_->show();
+        graphCard_->show();
         const int i = qBound(0, WeeklySpending::weekCount - 1 + dailyWeekOffset_,
                              WeeklySpending::weekCount - 1);
-        weeklySpendingPlot_->weekButton(i)->setFocus();
+        weeklyChart_->setSelectedGroup(-1);
+        if (auto *week = weeklyChart_->groupButton(i)) week->setFocus();
     });
     auto weekButton = [this, header](const QString &text, const QString &name, int step) {
         auto *button = new QPushButton(text);
@@ -129,11 +137,6 @@ QWidget *BudgetView::makeHomePage() {
     auto *empty = new QHBoxLayout(activeBudgetsEmpty_);
     empty->setContentsMargins(0, 5, 0, 4);
     empty->setSpacing(10);
-    homeMascot_ = new QLabel;
-    homeMascot_->setPixmap(QPixmap(QStringLiteral(":/ui/student-mascot.png")));
-    homeMascot_->setScaledContents(true);
-    homeMascot_->setFixedSize(54, 54);
-    empty->addWidget(homeMascot_);
     auto *emptyContent = new QVBoxLayout;
     emptyContent->setSpacing(5);
     activeBudgetsEmptyTitle_ = makeLabel(QString(), 12, true);
@@ -151,50 +154,72 @@ QWidget *BudgetView::makeHomePage() {
     budgetCards->addWidget(budgetPanel);
     homeColumns_->addWidget(budgetColumn, 6, Qt::AlignTop);
 
-    weeklyCard_ = new QWidget;
-    weeklyCard_->setObjectName(QStringLiteral("weeklySpending"));
-    weeklyCard_->setProperty("pageCard", true);
-    auto *weeklyLayout = new QVBoxLayout(weeklyCard_);
-    weeklyLayout->setContentsMargins(16, 14, 16, 14);
-    weeklyLayout->setSpacing(5);
+    graphCard_ = new QWidget;
+    graphCard_->setObjectName(QStringLiteral("graphCard"));
+    graphCard_->setProperty("pageCard", true);
+    auto *graphLayout = new QVBoxLayout(graphCard_);
+    graphLayout->setContentsMargins(16, 14, 16, 10);
+    graphLayout->setSpacing(0);
+    homeGraphs_ = new ChartCarousel;
+    graphLayout->addWidget(homeGraphs_);
 
-    auto *weeklyHeader = new QHBoxLayout;
-    auto *weeklyHeading = new QVBoxLayout;
-    weeklyHeading->setSpacing(2);
-    weeklyHeading->addWidget(makeLabel(QStringLiteral("Weekly spending"), 17, true));
-    weeklySpendingPeriod_ = makeLabel(QString(), 11, false, true);
-    weeklySpendingPeriod_->setObjectName(QStringLiteral("weeklySpendingPeriod"));
-    weeklySpendingPeriod_->setWordWrap(true);
-    weeklyHeading->addWidget(weeklySpendingPeriod_);
-    weeklyHeader->addLayout(weeklyHeading);
-    weeklySpendingTotal_ = makeLabel(QString(), 11, false, true);
-    weeklySpendingTotal_->setObjectName(QStringLiteral("weeklySpendingTotal"));
-    weeklySpendingTotal_->setWordWrap(true);
-    weeklySpendingTotal_->setAlignment(Qt::AlignRight | Qt::AlignTop);
-    weeklyHeader->addWidget(weeklySpendingTotal_, 1, Qt::AlignTop);
-    weeklyLayout->addLayout(weeklyHeader);
-
-    weeklySpendingPlot_ = new WeeklySpendingPlot;
-    weeklyLayout->addWidget(weeklySpendingPlot_);
+    // Graph 1: the past four weeks. More graphs join from the Spending page's numbers.
+    auto *weekly = new QWidget;
+    weekly->setObjectName(QStringLiteral("weeklySpending"));
+    auto *weeklyLayout = new QVBoxLayout(weekly);
+    weeklyLayout->setContentsMargins(0, 0, 0, 0);
+    weeklyLayout->setSpacing(6);
+    weeklySummary_ = makeLabel(QString(), 11, false, true);
+    weeklySummary_->setObjectName(QStringLiteral("weeklySpendingSummary"));
+    weeklySummary_->setWordWrap(true);
+    weeklyLayout->addWidget(weeklySummary_);
+    weeklyChart_ = new BarChart;
+    weeklyChart_->setAccessibleName(QStringLiteral("Weekly spending chart, oldest week first"));
+    weeklyLayout->addWidget(weeklyChart_);
     weeklySpendingEmpty_ = makeLabel(QStringLiteral("No spending in the past four weeks."),
                                     11, false, true);
     weeklySpendingEmpty_->setWordWrap(true);
     weeklyLayout->addWidget(weeklySpendingEmpty_);
     weekHint_ = makeLabel(QStringLiteral("Select a week to see daily spending"), 11, false, true);
     weeklyLayout->addWidget(weekHint_);
-    budgetCards->addWidget(weeklyCard_);
+    weeklyLayout->addStretch(1);
+    homeGraphs_->addChart(QStringLiteral("weekly-spending"), QStringLiteral("Weekly spending"), weekly);
+
+    // Graph 2: this month by category. "Income vs. spend" joins when there is an income.
+    auto *categories = new QWidget;
+    auto *categoryLayout = new QVBoxLayout(categories);
+    categoryLayout->setContentsMargins(0, 0, 0, 0);
+    categoryLayout->setSpacing(6);
+    homeRing_ = new RingChart;
+    homeRing_->setAccessibleName(QStringLiteral("This month's spending by category"));
+    homeRing_->setMinimumHeight(190);
+    categoryLayout->addWidget(homeRing_);
+    homeRingEmpty_ = makeLabel(QString(), 11, false, true);
+    homeRingEmpty_->setWordWrap(true);
+    categoryLayout->addWidget(homeRingEmpty_);
+    categoryLayout->addStretch(1);
+    connect(homeRing_, &RingChart::sliceSelected, this, [this] { openSpendingMonth(-1); });
+    homeGraphs_->addChart(QStringLiteral("category-ring"), QStringLiteral("Spending by category"),
+                          categories);
+
+    homeGraphs_->setDefaultId(navigationSettings().value(kHomeDefaultGraph).toString());
+    homeGraphs_->showDefault();
+    connect(homeGraphs_, &ChartCarousel::defaultChanged, this, [](const QString &id) {
+        auto settings = navigationSettings();
+        if (id.isEmpty()) settings.remove(kHomeDefaultGraph);
+        else settings.setValue(kHomeDefaultGraph, id);
+    });
+    budgetCards->addWidget(graphCard_);
     dailyCard_ = makeDailySpendingCard();
     budgetCards->addWidget(dailyCard_);
     dailyCard_->hide();
-    for (int i = 0; i < WeeklySpending::weekCount; ++i) {
-        connect(weeklySpendingPlot_->weekButton(i), &QPushButton::clicked, this, [this, i] {
-            dailyWeekOffset_ = i - (WeeklySpending::weekCount - 1);
-            refreshDailyWeek();
-            weeklyCard_->hide();
-            dailyCard_->show();
-            backToWeeks_->setFocus();
-        });
-    }
+    connect(weeklyChart_, &BarChart::groupSelected, this, [this](int i) {
+        dailyWeekOffset_ = i - (WeeklySpending::weekCount - 1);
+        refreshDailyWeek();
+        graphCard_->hide();
+        dailyCard_->show();
+        backToWeeks_->setFocus();
+    });
 
     auto *activityPanel = new QWidget;
     activityPanel->setProperty("pageCard", true);
@@ -319,20 +344,74 @@ void BudgetView::showHome(const BudgetScreen &screen) {
     activeBudgetsEmpty_->setVisible(screen.activeBudgets.isEmpty());
     activeBudgetsEmptyTitle_->setText(noBudgets ? QStringLiteral("No budgets yet.")
                                               : QStringLiteral("No active budgets."));
-    homeMascot_->setVisible(noBudgets);
 
     dailyAsOf_ = screen.asOf;
     if (!dailyCard_->isHidden()) refreshDailyWeek();
     const auto &weekly = screen.weeklySpending;
-    weeklySpendingPeriod_->setText(weekly.period);
-    weeklySpendingTotal_->setText(QStringLiteral("%1 total").arg(weekly.total));
-    weeklySpendingPlot_->setSpending(weekly);
-    weeklySpendingPlot_->setVisible(weekly.hasSpending);
+    weeklySummary_->setText(QStringLiteral("%1 · %2 total").arg(weekly.period, weekly.total));
+    BarChartData weeks;
+    weeks.seriesNames = {QStringLiteral("Spent")};
+    weeks.topTick = weekly.topTick;
+    weeks.middleTick = weekly.middleTick;
+    for (const WeeklySpendingBar &week : weekly.weeks)
+        weeks.groups.append({week.startLabel, {{week.fraction, week.amount}}});
+    weeklyChart_->setData(weeks);
+    weeklyChart_->setVisible(weekly.hasSpending);
     weeklySpendingEmpty_->setVisible(!weekly.hasSpending);
     weekHint_->setVisible(weekly.hasSpending);
+    homeGraphs_->setAnimated(navigationSettings().value(kAnimateTabChanges, true).toBool() &&
+                             allowsNavigationAnimation(*homeGraphs_));
     if (!weekly.hasSpending) {
         dailyCard_->hide();
-        weeklyCard_->show();
+        graphCard_->show();
+    }
+
+    // Bills are left out of Home's ring: they cost the same every month and would hide the
+    // categories. The Spending page has a switch for them.
+    const SpendingScreen month =
+        controller_.spendingScreen(SpendingPeriod::Month, screen.asOf, -1, false);
+    const bool dark = appearanceIsDark();
+    const QColor grid(dark ? "#414148" : "#dcdce3");
+    const QColor muted(dark ? "#b5b5bf" : "#60606b");
+    const RingParts ring = spendingRingParts(month.slices, dark);
+    homeRing_->setSlices(ring.slices);
+    homeRing_->setCenter(month.breakdownLabel, month.breakdownTotal);
+    homeRing_->setColors(ring.colors, grid, muted);
+    homeRing_->setVisible(!month.slices.isEmpty());
+    homeRingEmpty_->setText(QStringLiteral("Nothing spent in %1 yet.").arg(month.title));
+    homeRingEmpty_->setVisible(month.slices.isEmpty());
+
+    const QString incomeId = QStringLiteral("income-vs-spend");
+    if (month.hasIncome && !homeIncomeChart_) {
+        auto *incomeGraph = new QWidget;
+        auto *incomeLayout = new QVBoxLayout(incomeGraph);
+        incomeLayout->setContentsMargins(0, 0, 0, 0);
+        incomeLayout->setSpacing(6);
+        homeIncomeSummary_ = makeLabel(QString(), 11, false, true);
+        homeIncomeSummary_->setWordWrap(true);
+        incomeLayout->addWidget(homeIncomeSummary_);
+        homeIncomeChart_ = new BarChart;
+        homeIncomeChart_->setAccessibleName(QStringLiteral("Income and spending this month, by week"));
+        incomeLayout->addWidget(homeIncomeChart_);
+        incomeLayout->addStretch(1);
+        connect(homeIncomeChart_, &BarChart::groupSelected, this, [this](int i) { openSpendingMonth(i); });
+        homeGraphs_->addChart(incomeId, QStringLiteral("Income vs. spend"), incomeGraph);
+    } else if (!month.hasIncome && homeIncomeChart_) {
+        homeGraphs_->removeChart(incomeId);
+        homeIncomeChart_ = nullptr;
+        homeIncomeSummary_ = nullptr;
+    }
+    if (homeIncomeChart_) {
+        const QVector<QColor> colors = chartCategoryColors(dark);
+        homeIncomeChart_->setColors({colors.at(2), colors.at(0)}, grid, muted);
+        homeIncomeChart_->setData(spendingBarData(month));
+        homeIncomeSummary_->setText(QStringLiteral("%1 · %2 in, %3 spent").arg(month.title, month.income, month.spend));
+        homeIncomeChart_->setSelectedGroup(-1);
+    }
+    if (!homeGraphsShown_) {
+        // The starred graph may be one that only exists once the data is in.
+        homeGraphs_->showDefault();
+        homeGraphsShown_ = true;
     }
 
     const bool noExpenses = screen.expenses.isEmpty();
@@ -355,4 +434,12 @@ void BudgetView::showHome(const BudgetScreen &screen) {
             row.amount->setText(expense.amount);
         }
     }
+}
+
+void BudgetView::openSpendingMonth(int selected) {
+    spendingPeriod_ = SpendingPeriod::Month;
+    spendingAnchor_ = dailyAsOf_;
+    spendingSelected_ = selected;
+    refreshSpending();
+    tabs_->setCurrentIndex(spendingTab_);
 }

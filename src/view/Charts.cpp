@@ -491,6 +491,10 @@ void RingChart::paintEvent(QPaintEvent *) {
     QFont amountFont = font();
     amountFont.setBold(true);
     amountFont.setPointSizeF(qBound(13.0, inner.width() / 7, 26.0));
+    // A long total ("$10,444.00") shrinks to fit inside the ring rather than losing digits.
+    const qreal room = inner.width() * 0.88;
+    while (amountFont.pointSizeF() > 11 && QFontMetricsF(amountFont, this).horizontalAdvance(amount) > room)
+        amountFont.setPointSizeF(amountFont.pointSizeF() - 1);
     QFont labelFont = font();
     labelFont.setPointSize(11);
     const QFontMetrics amountMetrics(amountFont, this);

@@ -22,7 +22,7 @@ target_link_libraries(budget_model PUBLIC Qt6::Core)
 add_library(budget_store STATIC src/BudgetStore.cpp)
 target_link_libraries(budget_store PUBLIC budget_model Qt6::Core Qt6::Sql)
 
-add_library(budget_controller STATIC src/BudgetController.cpp)
+add_library(budget_controller STATIC src/BudgetController.cpp src/SpendingReport.cpp)
 target_link_libraries(budget_controller PUBLIC budget_model budget_store Qt6::Core)
 
 # The GUI application.
@@ -43,15 +43,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_link_libraries(app PRIVATE "${APPKIT_FRAMEWORK}")
 
     set(app_name "SCU Student Budget")
-    set(app_icon src/assets/app-icon.icns)
-    set_source_files_properties("${app_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    target_sources(app PRIVATE "${app_icon}")
     set_target_properties(app PROPERTIES
         MACOSX_BUNDLE TRUE
         OUTPUT_NAME "${app_name}"
         MACOSX_BUNDLE_BUNDLE_NAME "${app_name}"
         MACOSX_BUNDLE_GUI_IDENTIFIER edu.scu.studentbudget.local
-        MACOSX_BUNDLE_ICON_FILE app-icon.icns
     )
 
     # Keep the original command-line entry point alongside the Mac app.

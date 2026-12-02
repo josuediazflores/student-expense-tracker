@@ -25,6 +25,10 @@ public:
     // setting, so it must stay the same between launches, for example "category-ring".
     // The carousel takes ownership of chart.
     int addChart(const QString &id, const QString &title, QWidget *chart);
+    // Takes a graph out, if there is one with this id. The default stays saved, so the graph
+    // shows first again if it comes back.
+    void removeChart(const QString &id);
+    bool hasChart(const QString &id) const;
     int count() const { return int(pages_.size()); }
     int currentIndex() const { return current_; }
     QString currentId() const;
@@ -78,6 +82,8 @@ private:
     // Makes index current and slides there, starting at velocity.
     void changeTo(int index, double velocity);
     void layoutStrip();
+    // Sizes the card to its tallest graph.
+    void fitHeight();
     // Slides to a graph on a spring that starts at velocity (pixels per second), so a
     // flick carries on at the finger's speed.
     void moveStripTo(int index, bool animate, double velocity = 0);

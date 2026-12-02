@@ -28,6 +28,10 @@ public:
     bool deleteAllData(QString *error = nullptr);
     BudgetScreen screen() const;
     DailySpendingWeek dailySpending(const QDate &ending) const;
+    // The Spending page for the period of this kind that holds anchor. selected picks one
+    // bar for the totals and the breakdown, or -1 for the whole period.
+    SpendingScreen spendingScreen(SpendingPeriod period, const QDate &anchor, int selected = -1,
+                                  bool includeBills = true) const;
     // Expenses matching the displayed budget's category and inclusive dates.
     std::optional<BudgetDetails> budgetDetails(int shownRow) const;
     // The displayed budget's values for the editing form, or nothing for a bad row.

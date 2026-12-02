@@ -120,6 +120,50 @@ struct WeeklySpending {
     bool hasSpending = false;
 };
 
+// The Spending page, or a Home graph built from it: one period split into steps.
+enum class SpendingPeriod { Week, Month, Quarter, Year };
+
+struct SpendingBar {
+    QString label;   // under the bar: "Sun", "Dec 6", "Oct"
+    QString period;  // the step in full, for screen readers: "Dec 6 to Dec 12, 2026"
+    QString income;  // empty without an income plan
+    QString spend;
+    double incomeFraction = 0;  // bar heights as a share of the top tick, 0 to 1
+    double spendFraction = 0;
+};
+
+struct SpendingSlice {
+    QString category;
+    QString amount;
+    QString percent;  // "42%"; all of them add up to 100%
+    double value = 0;  // approximate dollars, for the ring's proportions only
+    bool isBills = false;
+};
+
+struct SpendingScreen {
+    SpendingPeriod period = SpendingPeriod::Month;
+    QDate anchor;           // any day inside the period
+    QString title;          // "December 2026", "Week of Nov 29", "Q4 2026", "2026"
+    QString selectionTitle;  // the selected bar's step, or the whole period: "Dec 6–12"
+    bool hasIncome = false;
+    QVector<SpendingBar> bars;
+    QString topTick;
+    QString middleTick;
+    int selected = -1;  // the selected bar, or -1 for the whole period
+
+    // For the selected bar, or the whole period.
+    QString income;     // empty without an income plan
+    QString spend;
+    QString net;        // income minus spend (and bills when included); empty without income
+    bool netNegative = false;
+    bool hasBills = false;  // an income plan with bills, so the Include bills switch applies
+    bool includeBills = true;
+    QVector<SpendingSlice> slices;  // largest first
+    QString breakdownLabel;  // the ring's center: "Total in December"
+    QString breakdownTotal;  // the slices added up
+    bool hasSpending = false;
+};
+
 struct BudgetScreen {
     QString totalBudget;
     QString totalSpending;

@@ -1,0 +1,60 @@
+#pragma once
+
+// Where the money went over a period: spend and income for each step of the period, and the
+// spend split by category. Plain numbers only (Qt6::Core), so it is tested without the UI.
+
+#include "BudgetDisplay.h"
+#include "BudgetModel.h"
+#include "DecimalCents.h"
+
+#include <QDate>
+#include <QString>
+#include <QVector>
+
+#include <optional>
+
+using PeriodKind = SpendingPeriod;
+
+// One bar of the chart: a day (Week), a week inside the month (Month), or a month.
+struct SpendingStep {
+    QDate start;
+    QDate end;  // inclusive
+    DecimalCents spend;
+    // The monthly income spread evenly over the step's days, to the nearest cent. Empty
+    // without an income plan.
+    std::optional<qint64> incomeCents;
+};
+
+struct CategorySpend {
+    QString category;  // "Uncategorized" for an expense saved without one; "Bills" for bills
+    DecimalCents spend;
+    bool isBills = false;
+};
+
+struct SpendingReport {
+    PeriodKind kind = PeriodKind::Month;
+    QDate start;  // the whole period, inclusive
+    QDate end;
+    QVector<SpendingStep> steps;  // oldest first
+};
+
+// The period of this kind that contains anchor, split into its steps. Weeks run Sunday to
+// Saturday; a month's steps are the weeks that touch it, cut at the month's edges.
+SpendingReport buildSpendingReport(const BudgetModel &model, PeriodKind kind, const QDate &anchor);
+
+// Expenses dated from start to end (inclusive), added up by category, largest first; ties
+// keep the category's name order. With includeBills, the fixed bills spread over those days
+// join as one "Bills" entry.
+QVector<CategorySpend> spendByCategory(const BudgetModel &model, const QDate &start,
+                                       const QDate &end, bool includeBills);
+
+// The monthly amount spread evenly over each day from start to end, to the nearest cent.
+// Stretches that together make a whole month add up to exactly the monthly amount.
+qint64 spreadMonthly(qint64 monthlyCents, const QDate &start, const QDate &end);
+
+// Whole-number shares of the total that add up to exactly 100 (largest remainder), or all
+// zeros when the total is zero. Negative amounts count as zero.
+QVector<int> roundedPercents(const QVector<DecimalCents> &amounts);
+
+// The same kind of period one step earlier (moves < 0) or later.
+QDate shiftPeriod(PeriodKind kind, const QDate &anchor, int moves);

@@ -14,6 +14,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QToolButton>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QtMath>
 
@@ -480,4 +481,57 @@ TEST_CASE("Graph card: swiping across a ring doesn't also select a slice") {
     mouse(ring, QEvent::MouseButtonRelease, onSlice);
     CHECK(selections == 1);
     CHECK(ring->selectedSlice() == 0);
+}
+
+TEST_CASE("Graph card: fits a graph that hides a part, without leaving a gap") {
+    ChartCarousel carousel;
+    carousel.setAnimated(false);
+    carousel.resize(390, 400);
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    auto *chart = new QWidget;
+    chart->setMinimumHeight(200);
+    layout->addWidget(chart);
+    layout->addWidget(new QLabel(QStringLiteral("No spending yet.")));
+    carousel.addChart(QStringLiteral("weekly"), QStringLiteral("Weekly"), page);
+    carousel.show();
+    QApplication::processEvents();
+    auto *viewport = carousel.findChild<QWidget *>("chartCarouselViewport");
+    const int full = viewport->height();
+    CHECK(full >= 200);
+
+    chart->hide();
+    QApplication::processEvents();
+    CHECK(viewport->height() < full - 150);
+
+    chart->show();
+    QApplication::processEvents();
+    CHECK(viewport->height() == full);
+}
+
+TEST_CASE("Graph card: removing a graph keeps the one showing and renumbers the dots") {
+    Card card(3);
+    card.carousel.setCurrentIndex(2);
+    card.carousel.removeChart(QStringLiteral("income"));
+    CHECK(card.carousel.count() == 2);
+    CHECK(card.carousel.currentId() == QStringLiteral("categories"));
+    CHECK(card.title() == QStringLiteral("Graph 3"));
+    REQUIRE(card.dots().size() == 2);
+    card.dots().at(0)->click();
+    CHECK(card.carousel.currentId() == QStringLiteral("weekly"));
+    card.dots().at(1)->click();
+    CHECK(card.carousel.currentId() == QStringLiteral("categories"));
+    CHECK_FALSE(card.carousel.hasChart(QStringLiteral("income")));
+}
+
+TEST_CASE("Graph card: removing the graph showing moves to the one before, and down to one hides the chrome") {
+    Card card(2);
+    card.carousel.setCurrentIndex(1);
+    card.carousel.removeChart(QStringLiteral("income"));
+    CHECK(card.carousel.currentIndex() == 0);
+    CHECK(card.carousel.currentId() == QStringLiteral("weekly"));
+    CHECK(card.button("chartNext")->isHidden());
+    CHECK(card.button("chartDefaultStar")->isHidden());
+    card.carousel.removeChart(QStringLiteral("missing"));
+    CHECK(card.carousel.count() == 1);
 }

@@ -4,7 +4,6 @@
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
 #include "ExpenseSheet.h"
-#include "HomePage.h"
 #include "Theme.h"
 
 QWidget *BudgetView::makeExpenseForm() {

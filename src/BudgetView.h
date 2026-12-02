@@ -16,6 +16,7 @@ class CategoryGlyph;
 class ExpenseSheet;
 class IncomePlanForm;
 class ExpenseTagStrip;
+class QButtonGroup;
 class QComboBox;
 class QCheckBox;
 class QDateEdit;
@@ -31,7 +32,9 @@ class QResizeEvent;
 class QTabWidget;
 class QTableWidget;
 class QVBoxLayout;
-class WeeklySpendingPlot;
+class BarChart;
+class ChartCarousel;
+class RingChart;
 
 // Draws the screens the controller pushes and forwards raw input to it. It holds no
 // business rules and sees no Model types.
@@ -63,6 +66,9 @@ private:
     };
 
     QWidget *makeHomePage();
+    QWidget *makeSpendingPage();
+    // Fills the Spending page for its period, selected bar, and bills switch.
+    void refreshSpending();
     QWidget *makeActiveBudgetRow(const ActiveBudgetRow &budget);
     QWidget *makeBudgetOverviewPage();
     void openBudgetOverview(int row, QPushButton *source, bool fromBudgets);
@@ -159,16 +165,48 @@ private:
     QVBoxLayout *activeBudgetRows_;
     QWidget *activeBudgetsEmpty_;
     QLabel *activeBudgetsEmptyTitle_;
-    QLabel *homeMascot_;
     QPushButton *addBudgetAction_;
+    // The graph card: one graph at a time, swiped sideways. Its weekly graph opens the
+    // daily breakdown card in its place.
+    QWidget *graphCard_;
+    ChartCarousel *homeGraphs_;
+    QLabel *weeklySummary_;
+    BarChart *weeklyChart_;
+    QLabel *weeklySpendingEmpty_;
     QLabel *weekHint_;
-    QWidget *weeklyCard_;
+    RingChart *homeRing_ = nullptr;
+    QLabel *homeRingEmpty_ = nullptr;
+    BarChart *homeIncomeChart_ = nullptr;  // only while the student has an income plan
+    QLabel *homeIncomeSummary_ = nullptr;
+    bool homeGraphsShown_ = false;
+    // Opens the Spending tab on this month, with one bar selected or -1 for all of it.
+    void openSpendingMonth(int selected);
     QWidget *dailyCard_;
     QPushButton *backToWeeks_;
-    QLabel *weeklySpendingPeriod_;
-    QLabel *weeklySpendingTotal_;
-    QLabel *weeklySpendingEmpty_;
-    WeeklySpendingPlot *weeklySpendingPlot_;
+
+    // The Spending page.
+    int spendingTab_ = -1;
+    SpendingPeriod spendingPeriod_ = SpendingPeriod::Month;
+    QDate spendingAnchor_;
+    int spendingSelected_ = -1;
+    QButtonGroup *spendingPeriods_ = nullptr;
+    QLabel *spendingTitle_ = nullptr;
+    QPushButton *spendingEarlier_ = nullptr;
+    QPushButton *spendingLater_ = nullptr;
+    BarChart *spendingChart_ = nullptr;
+    QLabel *spendingHint_ = nullptr;
+    QLabel *spendingTotalsTitle_ = nullptr;
+    QLabel *spendingIncomeLabel_ = nullptr;
+    QLabel *spendingIncome_ = nullptr;
+    QLabel *spendingSpendLabel_ = nullptr;
+    QLabel *spendingSpend_ = nullptr;
+    QLabel *spendingNetLabel_ = nullptr;
+    QLabel *spendingNet_ = nullptr;
+    QPushButton *spendingAddIncome_ = nullptr;
+    QCheckBox *spendingIncludeBills_ = nullptr;
+    RingChart *spendingRing_ = nullptr;
+    QGridLayout *spendingCategories_ = nullptr;
+    QLabel *spendingEmpty_ = nullptr;
     struct DailyRowWidgets {
         QLabel *day;
         QProgressBar *bar;
