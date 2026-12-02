@@ -19,7 +19,7 @@
 
 namespace {
 const QString kDateFormat = QStringLiteral("yyyy-MM-dd");
-constexpr int kSchemaVersion = 3;
+constexpr int kSchemaVersion = 4;
 
 bool fail(QString *error, const QString &text) {
     if (error) *error = text;
@@ -55,6 +55,22 @@ std::optional<int> schemaVersion(QSqlDatabase &db, QString *error) {
     return query.value(0).toInt();
 }
 
+// Version 4's tables: category rules in the order the student set, and app settings as text
+// by key. Nothing reads them yet; they exist so the pages built on this file need no upgrade.
+bool createVersion4Tables(QSqlDatabase &db, QString *error) {
+    return run(db,
+               QStringLiteral("CREATE TABLE category_rules("
+                              "position INTEGER PRIMARY KEY,"
+                              " match_text TEXT NOT NULL CHECK(length(match_text) > 0),"
+                              " category TEXT NOT NULL CHECK(length(category) > 0))"),
+               error) &&
+           run(db,
+               QStringLiteral("CREATE TABLE app_settings("
+                              "key TEXT PRIMARY KEY,"
+                              " value TEXT NOT NULL)"),
+               error);
+}
+
 // For a new file (version 0). Plain CREATE TABLE (not IF NOT EXISTS) fails on an
 // unversioned file that already has tables, instead of guessing what it holds.
 bool createSchema(QSqlDatabase &db, QString *error) {
@@ -76,10 +92,30 @@ bool createSchema(QSqlDatabase &db, QString *error) {
                                   " CHECK(typeof(amount_dollars) = 'text'),"
                                   " date TEXT NOT NULL,"
                                   " category TEXT NOT NULL DEFAULT '',"
-                                  " tags TEXT NOT NULL DEFAULT '[]')"),
+                                  " tags TEXT NOT NULL DEFAULT '[]',"
+                                  " name TEXT NOT NULL DEFAULT '',"
+                                  " note TEXT NOT NULL DEFAULT '')"),
                    error) &&
+               createVersion4Tables(db, error) &&
                run(db, QStringLiteral("PRAGMA user_version = %1").arg(kSchemaVersion), error);
     });
+}
+
+// Upgrades a version 1, 2, or 3 file one step at a time, so every older file ends with the
+// same columns, in the same order, as a new one.
+bool upgradeSchema(QSqlDatabase &db, int fromVersion, QString *error) {
+    const auto addColumn = [&](const char *column) {
+        return run(db, QStringLiteral("ALTER TABLE expenses ADD COLUMN %1")
+                           .arg(QLatin1String(column)),
+                   error);
+    };
+    if (fromVersion < 2 && !addColumn("category TEXT NOT NULL DEFAULT ''")) return false;
+    if (fromVersion < 3 && !addColumn("tags TEXT NOT NULL DEFAULT '[]'")) return false;
+    if (fromVersion < 4 &&
+        !(addColumn("name TEXT NOT NULL DEFAULT ''") &&
+          addColumn("note TEXT NOT NULL DEFAULT ''") && createVersion4Tables(db, error)))
+        return false;
+    return run(db, QStringLiteral("PRAGMA user_version = %1").arg(kSchemaVersion), error);
 }
 
 // The setup's income and bills. Added beside the versioned tables without a version bump:
@@ -169,7 +205,8 @@ bool readBudgets(QSqlDatabase &db, BudgetModel &model, QString *error) {
 bool readExpenses(QSqlDatabase &db, BudgetModel &model, QString *error) {
     QSqlQuery query(db);
     if (!query.exec(QStringLiteral(
-            "SELECT amount_dollars, date, category, tags FROM expenses ORDER BY position")))
+            "SELECT amount_dollars, date, category, tags, name, note FROM expenses"
+            " ORDER BY position")))
         return fail(error, query.lastError().text());
     for (int row = 1; query.next(); ++row) {
         const QString rejected = QStringLiteral("Saved expense %1 was rejected. ").arg(row);
@@ -189,7 +226,8 @@ bool readExpenses(QSqlDatabase &db, BudgetModel &model, QString *error) {
         }
         QString modelError;
         if (!model.addExpense(query.value(0).toString(), parseDate(query.value(1)),
-                              query.value(2).toString(), tags, &modelError))
+                              query.value(2).toString(), tags, query.value(4).toString(),
+                              query.value(5).toString(), &modelError))
             return fail(error, rejected + modelError);
     }
     return !query.lastError().isValid() || fail(error, query.lastError().text());
@@ -274,8 +312,8 @@ bool writeBudgets(QSqlDatabase &db, const QVector<Budget> &budgets, QString *err
 bool writeExpenses(QSqlDatabase &db, const QVector<Expense> &expenses, QString *error) {
     QSqlQuery insert(db);
     if (!insert.prepare(QStringLiteral(
-            "INSERT INTO expenses(position, amount_dollars, date, category, tags)"
-            " VALUES(?, ?, ?, ?, ?)")))
+            "INSERT INTO expenses(position, amount_dollars, date, category, tags, name, note)"
+            " VALUES(?, ?, ?, ?, ?, ?, ?)")))
         return fail(error, insert.lastError().text());
     for (qsizetype i = 0; i < expenses.size(); ++i) {
         const Expense &expense = expenses.at(i);
@@ -291,6 +329,8 @@ bool writeExpenses(QSqlDatabase &db, const QVector<Expense> &expenses, QString *
         QJsonArray tags;
         for (const QString &tag : expense.tags) tags.append(tag);
         insert.bindValue(4, QString::fromUtf8(QJsonDocument(tags).toJson(QJsonDocument::Compact)));
+        insert.bindValue(5, expense.name.isNull() ? QStringLiteral("") : expense.name);
+        insert.bindValue(6, expense.note.isNull() ? QStringLiteral("") : expense.note);
         if (!insert.exec()) return fail(error, insert.lastError().text());
     }
     return true;
@@ -350,30 +390,12 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
     bool replayed = false;
     if (*version == 0) {
         replayed = createSchema(db, error) && replay();
-    } else if (*version == 1) {
-        // The upgrade commits only if every row is accepted; otherwise the file stays version 1.
-        replayed = backUpBeforeUpgrade(db, 1, error) && inTransaction(db, error, [&] {
-            return run(db,
-                       QStringLiteral("ALTER TABLE expenses"
-                                      " ADD COLUMN category TEXT NOT NULL DEFAULT ''"),
-                       error) &&
-                   run(db,
-                       QStringLiteral("ALTER TABLE expenses"
-                                      " ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'"),
-                       error) &&
-                   run(db, QStringLiteral("PRAGMA user_version = %1").arg(kSchemaVersion),
-                       error) &&
-                   replay();
-        });
-    } else if (*version == 2) {
-        replayed = backUpBeforeUpgrade(db, 2, error) && inTransaction(db, error, [&] {
-            return run(db,
-                       QStringLiteral("ALTER TABLE expenses"
-                                      " ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'"),
-                       error) &&
-                   run(db, QStringLiteral("PRAGMA user_version = %1").arg(kSchemaVersion),
-                       error) &&
-                   replay();
+    } else if (*version > 0 && *version < kSchemaVersion) {
+        // The upgrade commits only if every row is accepted; otherwise the file keeps its
+        // old version, and the backup taken first is the way back either way.
+        const int from = *version;
+        replayed = backUpBeforeUpgrade(db, from, error) && inTransaction(db, error, [&] {
+            return upgradeSchema(db, from, error) && replay();
         });
     } else if (*version == kSchemaVersion) {
         replayed = replay();

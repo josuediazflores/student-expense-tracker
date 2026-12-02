@@ -237,7 +237,7 @@ TEST_CASE("a new database is marked schema version 3") {
     TempDir tmp;
     saveFilled(tmp.path());
 
-    CHECK(rawInt(tmp.path(), "PRAGMA user_version") == 3);
+    CHECK(rawInt(tmp.path(), "PRAGMA user_version") == 4);
 }
 
 // ---- Missing file --------------------------------------------------------------------
@@ -386,7 +386,7 @@ TEST_CASE("a bad expense row also blocks saving and keeps the saved rows") {
 
 TEST_CASE("a file from a newer version fails the load with the version message") {
     TempDir tmp;
-    REQUIRE(writeRawDatabase(tmp.path(), 4, {}));
+    REQUIRE(writeRawDatabase(tmp.path(), 5, {}));
     BudgetStore store(tmp.path());
     BudgetModel model;
     QString error;
