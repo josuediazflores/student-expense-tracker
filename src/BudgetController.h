@@ -27,6 +27,7 @@ public:
     // Saves the empty budget before clearing the screen or discarding pending actions.
     bool deleteAllData(QString *error = nullptr);
     BudgetScreen screen() const;
+    DailySpendingWeek dailySpending(const QDate &ending) const;
     // Expenses matching the displayed budget's category and inclusive dates.
     std::optional<BudgetDetails> budgetDetails(int shownRow) const;
     // The displayed budget's values for the editing form, or nothing for a bad row.

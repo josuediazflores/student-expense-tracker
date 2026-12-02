@@ -52,6 +52,13 @@ QString shortPeriod(const QDate &start, const QDate &end) {
     return QStringLiteral("%1–%2").arg(startLabel, endLabel);
 }
 
+int scaledBarPercent(const DecimalCents &total, const DecimalCents &largest) {
+    if (total == 0) return 0;
+    if (total == largest) return 100;
+    const double share = total.toString().toDouble() / largest.toString().toDouble();
+    return std::isfinite(share) ? qBound(1, static_cast<int>(100.0 * share), 99) : 1;
+}
+
 WeeklySpending summarizeWeeklySpending(const QVector<Expense> &expenses, const QDate &today,
                                        const QLocale &currency) {
     constexpr int daysInWeek = 7;
@@ -276,6 +283,31 @@ bool BudgetController::deleteAllData(QString *error) {
     return true;
 }
 
+DailySpendingWeek BudgetController::dailySpending(const QDate &ending) const {
+    const QDate first = ending.addDays(-6);
+    DailySpendingWeek week;
+    week.period = shortPeriod(first, ending);
+    if (first.year() == ending.year()) week.period += ending.toString(QStringLiteral(", yyyy"));
+    std::array<DecimalCents, 7> totals;
+    DecimalCents sum;
+    for (const Expense &expense : model_.expenses()) {
+        if (expense.date < first) {
+            week.hasEarlier = true;
+        } else if (expense.date <= ending) {
+            auto &day = totals.at(first.daysTo(expense.date));
+            day = day + expense.amountCents;
+            sum = sum + expense.amountCents;
+        }
+    }
+    week.total = formatMoney(sum);
+    const auto peak = *std::max_element(totals.begin(), totals.end());
+    for (int i = 0; i < 7; ++i) {
+        week.days[i] = {first.addDays(i).toString(QStringLiteral("ddd d")),
+                        formatMoney(totals[i]), scaledBarPercent(totals[i], peak)};
+    }
+    return week;
+}
+
 BudgetScreen BudgetController::screen() const {
     BudgetScreen result;
     const qint64 totalBudget = model_.totalCents();
@@ -289,6 +321,7 @@ BudgetScreen BudgetController::screen() const {
     const QLocale usEnglish(QLocale::English, QLocale::UnitedStates);
     const QDate today = QDate::currentDate();
     result.weeklySpending = summarizeWeeklySpending(model_.expenses(), today, usEnglish);
+    result.asOf = today;
     const auto budgetOrder = shownBudgetOrder();
     const auto &budgets = model_.budgets();
     QVector<int> activeRows;
@@ -323,7 +356,7 @@ BudgetScreen BudgetController::screen() const {
             standing.nearLimit,
         });
     }
-    if (!activeRows.isEmpty()) result.dailyAllowance = perDay(totalAllowance);
+    if (!activeRows.isEmpty()) result.dailyAllowance = formatMoney(DecimalCents(totalAllowance));
 
     for (qsizetype index : shownExpenseOrder())
         result.expenses.append(formatExpense(model_.expenses().at(index)));

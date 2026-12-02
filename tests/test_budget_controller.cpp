@@ -213,6 +213,30 @@ TEST_CASE("Home spending progress handles expenses without a budget") {
     CHECK(screen.spendingPercent == 100);
 }
 
+TEST_CASE("Daily spending pages seven days across months and keeps exact totals") {
+    BudgetModel model;
+    BudgetController controller(model);
+    const QDate ending(2026, 12, 2);
+    REQUIRE(controller.addExpense("80", ending.addDays(-7)));
+    REQUIRE(controller.addExpense("50", ending.addDays(1)));
+    REQUIRE(controller.addExpense("1.005", ending.addDays(-6)));
+    REQUIRE(controller.addExpense("2", ending.addDays(-6)));
+    REQUIRE(controller.addExpense("6.01", ending));
+
+    const auto week = controller.dailySpending(ending);
+    CHECK(week.hasEarlier);
+    CHECK(week.total == "$9.015");
+    CHECK(week.days.front().amount == "$3.005");
+    CHECK(week.days.front().percentOfPeak == 50);
+    CHECK(week.days.back().amount == "$6.01");
+    CHECK(week.days.back().percentOfPeak == 100);
+    CHECK(week.days[1].amount == "$0.00");
+    const auto previous = controller.dailySpending(ending.addDays(-7));
+    CHECK_FALSE(previous.hasEarlier);
+    CHECK(previous.total == "$80.00");
+    CHECK(controller.dailySpending(ending.addDays(-14)).total == "$0.00");
+}
+
 TEST_CASE("Home weekly spending groups the trailing four weeks across all categories") {
     BudgetModel model;
     BudgetController controller(model);

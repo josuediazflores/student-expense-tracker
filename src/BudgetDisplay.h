@@ -86,6 +86,19 @@ struct ActiveBudgetRow {
     bool nearLimit = false;  // at least 80% spent but not over
 };
 
+struct DailySpendingRow {
+    QString day;
+    QString amount;
+    int percentOfPeak = 0;
+};
+
+struct DailySpendingWeek {
+    QString period;
+    QString total;
+    bool hasEarlier = false;
+    std::array<DailySpendingRow, 7> days;
+};
+
 struct WeeklySpendingBar {
     QString startLabel;
     QString period;
@@ -115,6 +128,7 @@ struct BudgetScreen {
     QVector<ActiveBudgetRow> activeBudgets;  // soonest end date first
     QString dailyAllowance;  // the active budgets' allowances added up; empty when none
     WeeklySpending weeklySpending;
+    QDate asOf;
 
     // From the income-and-bills setup, per month. Each is empty when the student left it out.
     QString monthlyIncome;

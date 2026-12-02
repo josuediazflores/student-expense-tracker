@@ -59,7 +59,7 @@ TEST_CASE("a budget that is used up or over allows nothing more per day") {
     const BudgetScreen screen = controller.screen();
     CHECK(activeRow(screen, "Dining out").dailyAllowance == "$0.00/day");
     CHECK(activeRow(screen, "Groceries").dailyAllowance == "$0.00/day");
-    CHECK(screen.dailyAllowance == "$0.00/day");
+    CHECK(screen.dailyAllowance == "$0.00");
 }
 
 TEST_CASE("Home adds up the active budgets' allowances and leaves out the rest") {
@@ -74,7 +74,7 @@ TEST_CASE("Home adds up the active budgets' allowances and leaves out the rest")
 
     const BudgetScreen screen = controller.screen();
     CHECK(screen.activeBudgets.size() == 3);
-    CHECK(screen.dailyAllowance == "$13.00/day");
+    CHECK(screen.dailyAllowance == "$13.00");
 }
 
 TEST_CASE("with no active budget there is no overall allowance") {

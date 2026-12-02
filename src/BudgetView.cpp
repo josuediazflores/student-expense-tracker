@@ -20,6 +20,7 @@
 #include <QGridLayout>
 #include <QHash>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QImage>
@@ -39,6 +40,7 @@
 #include <QRegion>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -850,16 +852,30 @@ public:
         setObjectName(QStringLiteral("weeklySpendingPlot"));
         setAccessibleName(QStringLiteral("Weekly spending chart, oldest week first"));
         setFixedHeight(142);
+        for (auto &button : weekButtons_) {
+            button = new QPushButton(this);
+            button->setObjectName(QStringLiteral("weekColumn"));
+            button->setFocusPolicy(Qt::StrongFocus);
+            button->setCursor(Qt::PointingHandCursor);
+        }
     }
 
     void setSpending(const WeeklySpending &spending) {
         spending_ = spending;
         QStringList weeks;
-        for (const auto &week : spending_.weeks)
-            weeks.append(QStringLiteral("%1, %2").arg(week.period, week.amount));
+        for (int i = 0; i < WeeklySpending::weekCount; ++i) {
+            const auto &week = spending_.weeks.at(i);
+            const QString summary = QStringLiteral("%1, %2 spent").arg(week.period, week.amount);
+            weeks.append(summary);
+            weekButtons_[i]->setAccessibleName(QStringLiteral("Daily breakdown for %1").arg(summary));
+            weekButtons_[i]->setToolTip(summary);
+        }
+        positionWeekButtons();
         setAccessibleDescription(weeks.join(QStringLiteral(". ")));
         update();
     }
+
+    QPushButton *weekButton(int i) const { return weekButtons_.at(i); }
 
     void setColors(const QColor &accent, const QColor &grid, const QColor &muted) {
         accent_ = accent;
@@ -932,24 +948,23 @@ protected:
         }
     }
 
-    bool event(QEvent *event) override {
-        if (event->type() != QEvent::ToolTip) return QWidget::event(event);
-
-        auto *help = static_cast<QHelpEvent *>(event);
-        const QRectF plot = plotBounds(QFontMetrics(labelFont(), this));
-        const int x = help->pos().x();
-        if (x < plot.left() || x >= plot.right()) {
-            QToolTip::hideText();
-            event->ignore();
-            return true;
-        }
-        const int index = int((x - plot.left()) * WeeklySpending::weekCount / plot.width());
-        const auto &week = spending_.weeks.at(index);
-        QToolTip::showText(help->globalPos(), QStringLiteral("%1\n%2 spent").arg(week.period, week.amount), this);
-        return true;
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        positionWeekButtons();
     }
 
 private:
+    void positionWeekButtons() {
+        const QRectF plot = plotBounds(QFontMetrics(labelFont(), this));
+        const qreal step = plot.width() / WeeklySpending::weekCount;
+        for (int i = 0; i < WeeklySpending::weekCount; ++i) {
+            const int left = qRound(plot.left() + i * step);
+            const int right = qRound(plot.left() + (i + 1) * step);
+            weekButtons_[i]->setGeometry(left, 0, right - left, height());
+        }
+    }
+    std::array<QPushButton *, WeeklySpending::weekCount> weekButtons_{};
+
     QFont labelFont() const {
         QFont labels = font();
         labels.setPointSize(11);
@@ -1424,6 +1439,89 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     resize(startupSize);
 }
 
+QWidget *BudgetView::makeDailySpendingCard() {
+    auto *card = new QWidget;
+    card->setObjectName(QStringLiteral("dailySpendingCard"));
+    card->setProperty("pageCard", true);
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(16, 14, 16, 16);
+    layout->setSpacing(4);
+    auto *header = new QHBoxLayout;
+    header->setSpacing(4);
+    backToWeeks_ = new QPushButton(QStringLiteral("‹  Back to weeks"));
+    backToWeeks_->setProperty("pageBack", true);
+    backToWeeks_->setFlat(true);
+    header->addWidget(backToWeeks_, 0, Qt::AlignLeft);
+    header->addStretch();
+    connect(backToWeeks_, &QPushButton::clicked, this, [this] {
+        dailyCard_->hide();
+        weeklyCard_->show();
+        const int i = qBound(0, WeeklySpending::weekCount - 1 + dailyWeekOffset_,
+                             WeeklySpending::weekCount - 1);
+        weeklySpendingPlot_->weekButton(i)->setFocus();
+    });
+    auto weekButton = [this, header](const QString &text, const QString &name, int step) {
+        auto *button = new QPushButton(text);
+        button->setProperty("weekButton", true);
+        button->setAccessibleName(name);
+        button->setToolTip(name);
+        button->setFixedSize(30, 28);
+        header->addWidget(button);
+        connect(button, &QPushButton::clicked, this, [this, step] {
+            dailyWeekOffset_ += step;
+            refreshDailyWeek();
+        });
+        return button;
+    };
+    earlierWeek_ = weekButton(QStringLiteral("‹"), QStringLiteral("Previous seven days"), -1);
+    laterWeek_ = weekButton(QStringLiteral("›"), QStringLiteral("Next seven days"), 1);
+    layout->addLayout(header);
+    layout->addWidget(makeLabel(QStringLiteral("Daily spending"), 17, true));
+    dailyTotal_ = makeLabel({}, 24, true);
+    dailyTotal_->setAccessibleName(QStringLiteral("Spending for the seven-day period"));
+    layout->addWidget(dailyTotal_);
+    dailyPeriod_ = makeLabel({}, 11, false, true);
+    layout->addWidget(dailyPeriod_);
+    layout->addSpacing(6);
+    auto *rows = new QGridLayout;
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setHorizontalSpacing(10);
+    rows->setVerticalSpacing(5);
+    rows->setColumnStretch(1, 1);
+    for (int i = 0; i < 7; ++i) {
+        auto &row = dailyRows_[i];
+        row.day = makeLabel({}, 12);
+        row.amount = makeLabel({}, 12);
+        row.bar = makeSpendingProgress({}, 6);
+        rows->addWidget(row.day, i, 0);
+        rows->addWidget(row.bar, i, 1);
+        rows->addWidget(row.amount, i, 2, Qt::AlignRight);
+    }
+    layout->addLayout(rows);
+    return card;
+}
+
+void BudgetView::refreshDailyWeek() {
+    const auto week = controller_.dailySpending(dailyAsOf_.addDays(7LL * dailyWeekOffset_));
+    dailyTotal_->setText(week.total);
+    dailyPeriod_->setText(week.period);
+    earlierWeek_->setEnabled(week.hasEarlier);
+    laterWeek_->setEnabled(dailyWeekOffset_ < 0);
+    for (int i = 0; i < 7; ++i) {
+        auto &row = dailyRows_[i];
+        const auto &day = week.days[i];
+        row.day->setText(day.day);
+        row.amount->setText(day.amount);
+        row.bar->setValue(day.percentOfPeak);
+        row.bar->setAccessibleName(QStringLiteral("%1, %2 spent").arg(day.day, day.amount));
+        for (QLabel *label : {row.day, row.amount}) {
+            label->setProperty("muted", day.percentOfPeak == 0);
+            label->style()->unpolish(label);
+            label->style()->polish(label);
+        }
+    }
+}
+
 QWidget *BudgetView::makeHomePage() {
     auto *scroll = new QScrollArea;
     scroll->setObjectName(QStringLiteral("homeScroll"));
@@ -1435,36 +1533,16 @@ QWidget *BudgetView::makeHomePage() {
 
     auto *balanceCard = new QWidget;
     balanceCard->setObjectName(QStringLiteral("balanceCard"));
-    homeSummary_ = new QHBoxLayout(balanceCard);
-    homeSummary_->setContentsMargins(20, 16, 20, 17);
-    homeSummary_->setSpacing(12);
-
-    auto *balance = new QVBoxLayout;
-    balance->setSpacing(3);
-    balance->addWidget(makeLabel(QStringLiteral("Remaining budget"), 12, true));
-    remaining_ = makeLabel(QStringLiteral("$0.00"), 42, true);
-    remaining_->setAccessibleDescription(QStringLiteral("Remaining budget"));
-    balance->addWidget(remaining_);
-    dailyAllowance_ = makeLabel(QString(), 12, false, true);
-    dailyAllowance_->setTextFormat(Qt::PlainText);
-    dailyAllowance_->setWordWrap(true);
-    balance->addWidget(dailyAllowance_);
-    homeSummary_->addLayout(balance, 1);
-
-    auto *spending = new QVBoxLayout;
-    spending->setSpacing(7);
-    spending->addStretch();
-    auto *totals = new QHBoxLayout;
-    totalSpending_ = makeLabel(QString(), 11, true);
-    totalBudget_ = makeLabel(QString(), 11, true);
-    totals->addWidget(totalSpending_);
-    totals->addStretch();
-    totals->addWidget(totalBudget_);
-    spending->addLayout(totals);
-    spendingProgress_ = makeSpendingProgress(QStringLiteral("Overall budget used"), 6);
-    spending->addWidget(spendingProgress_);
-    spending->addSpacing(2);
-    homeSummary_->addLayout(spending, 1);
+    auto *balance = new QVBoxLayout(balanceCard);
+    balance->setContentsMargins(20, 16, 20, 18);
+    balance->setSpacing(4);
+    allowanceHeading_ = makeLabel({}, 13, true);
+    heroAmount_ = makeLabel({}, 42, true);
+    heroDetail_ = makeLabel({}, 12, false, true);
+    heroDetail_->setWordWrap(true);
+    balance->addWidget(allowanceHeading_);
+    balance->addWidget(heroAmount_);
+    balance->addWidget(heroDetail_);
     layout->addWidget(balanceCard);
 
     homeColumns_ = new QHBoxLayout;
@@ -1505,10 +1583,10 @@ QWidget *BudgetView::makeHomePage() {
     budgetCards->addWidget(budgetPanel);
     homeColumns_->addWidget(budgetColumn, 6, Qt::AlignTop);
 
-    auto *weeklySpending = new QWidget;
-    weeklySpending->setObjectName(QStringLiteral("weeklySpending"));
-    weeklySpending->setProperty("pageCard", true);
-    auto *weeklyLayout = new QVBoxLayout(weeklySpending);
+    weeklyCard_ = new QWidget;
+    weeklyCard_->setObjectName(QStringLiteral("weeklySpending"));
+    weeklyCard_->setProperty("pageCard", true);
+    auto *weeklyLayout = new QVBoxLayout(weeklyCard_);
     weeklyLayout->setContentsMargins(16, 14, 16, 14);
     weeklyLayout->setSpacing(5);
 
@@ -1534,7 +1612,21 @@ QWidget *BudgetView::makeHomePage() {
                                     11, false, true);
     weeklySpendingEmpty_->setWordWrap(true);
     weeklyLayout->addWidget(weeklySpendingEmpty_);
-    budgetCards->addWidget(weeklySpending);
+    weekHint_ = makeLabel(QStringLiteral("Select a week to see daily spending"), 11, false, true);
+    weeklyLayout->addWidget(weekHint_);
+    budgetCards->addWidget(weeklyCard_);
+    dailyCard_ = makeDailySpendingCard();
+    budgetCards->addWidget(dailyCard_);
+    dailyCard_->hide();
+    for (int i = 0; i < WeeklySpending::weekCount; ++i) {
+        connect(weeklySpendingPlot_->weekButton(i), &QPushButton::clicked, this, [this, i] {
+            dailyWeekOffset_ = i - (WeeklySpending::weekCount - 1);
+            refreshDailyWeek();
+            weeklyCard_->hide();
+            dailyCard_->show();
+            backToWeeks_->setFocus();
+        });
+    }
 
     auto *activityPanel = new QWidget;
     activityPanel->setProperty("pageCard", true);
@@ -1732,15 +1824,6 @@ QWidget *BudgetView::makeActiveBudgetRow(const ActiveBudgetRow &budget) {
     if (budget.nearLimit) amount->setToolTip(QStringLiteral("Near this budget's limit."));
     heading->addWidget(amount);
     layout->addLayout(heading);
-
-    auto *details = new QHBoxLayout;
-    auto *timing = makeLabel(QStringLiteral("%1 · %2").arg(budget.endDate, budget.dailyAllowance),
-                             11, false, true);
-    timing->setToolTip(QStringLiteral("What is left, spread over the days left including today."));
-    details->addWidget(timing);
-    details->addStretch();
-    details->addWidget(makeLabel(budget.spending, 11, false, true));
-    layout->addLayout(details);
 
     auto *progress = makeSpendingProgress(QStringLiteral("%1 budget used").arg(budget.category), 4);
     progress->setProperty("negative", budget.overBudget);
@@ -2536,6 +2619,17 @@ void BudgetView::applyAppearance() {
     static_cast<NavigationTabBar *>(tabs_->tabBar())->setCapsuleColors(card, grid);
 
     QString style = QStringLiteral(R"(
+        QPushButton[weekButton="true"] {
+            min-height: 0; padding: 0; font-size: 18pt; border: 1px solid transparent;
+            background: @fill; color: palette(text); border-radius: 7px;
+        }
+        QPushButton[weekButton="true"]:disabled { color: @disabled; }
+        QPushButton[weekButton="true"]:focus { border-color: @link; }
+        QPushButton[weekButton="true"]:pressed { background: @grid; }
+        QPushButton#weekColumn {
+            background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 0;
+        }
+        QPushButton#weekColumn:focus { border-color: @accent; }
         QLabel[muted="true"] { color: @muted; }
         QLabel[negative="true"], QLabel[error="true"] { color: @negative; }
         QLabel[warning="true"] { color: @warning; }
@@ -2620,10 +2714,7 @@ void BudgetView::applyAppearance() {
         QWidget[recentExpenseRow="true"] { border-bottom: 1px solid @grid; }
         QProgressBar#homeSpendingProgress { background: @fill; border: none; border-radius: 2px; }
         QProgressBar#homeSpendingProgress::chunk { background: @accent; border-radius: 2px; }
-        QWidget#balanceCard QProgressBar { background: #465670; border-radius: 3px; }
-        QWidget#balanceCard QProgressBar::chunk { background: #8bbaff; border-radius: 3px; }
         QProgressBar#homeSpendingProgress[negative="true"]::chunk { background: @negative; }
-        QWidget#balanceCard QProgressBar[negative="true"]::chunk { background: #ffa8a3; }
         QProgressBar#homeSpendingProgress[warning="true"]::chunk { background: @warning; }
         QTabBar#mainNavigation::tab {
             height: 34px; padding: 0 14px; margin: 9px 0;
@@ -2772,9 +2863,6 @@ void BudgetView::updateResponsiveLayout(int width) {
     const bool compact = width < 660;
     const auto direction = compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
     if (homeColumns_->direction() == direction) return;
-    homeSummary_->setDirection(direction);
-    homeSummary_->setStretch(0, compact ? 0 : 1);
-    homeSummary_->setStretch(1, compact ? 0 : 1);
     homeColumns_->setDirection(direction);
     homeColumns_->setStretch(0, compact ? 0 : 6);
     homeColumns_->setStretch(1, compact ? 0 : 5);
@@ -2836,19 +2924,12 @@ void BudgetView::refreshExpenseTags() {
 }
 
 void BudgetView::showHome(const BudgetScreen &screen) {
-    totalBudget_->setText(QStringLiteral("%1 budgeted").arg(screen.totalBudget));
-    totalSpending_->setText(QStringLiteral("%1 spent").arg(screen.totalSpending));
-    remaining_->setText(screen.remaining);
-    dailyAllowance_->setText(
-        QStringLiteral("You can spend %1 across active budgets").arg(screen.dailyAllowance));
-    dailyAllowance_->setVisible(!screen.dailyAllowance.isEmpty());
-    const bool overBudget = screen.remaining.startsWith(QLatin1Char('-'));
-    for (QWidget *widget : std::array<QWidget *, 2>{remaining_, spendingProgress_}) {
-        widget->setProperty("negative", overBudget);
-        widget->style()->unpolish(widget);
-        widget->style()->polish(widget);
-    }
-    spendingProgress_->setValue(screen.spendingPercent);
+    const bool hasAllowance = !screen.dailyAllowance.isEmpty();
+    allowanceHeading_->setText(hasAllowance ? QStringLiteral("Available to spend today")
+                                           : QStringLiteral("Remaining budget"));
+    heroAmount_->setText(hasAllowance ? screen.dailyAllowance : screen.remaining);
+    heroDetail_->setText(hasAllowance ? QStringLiteral("%1 remaining across all budgets").arg(screen.remaining)
+                                      : QStringLiteral("No active budgets today"));
 
     const bool hasPlan = !screen.monthlyIncome.isEmpty() || !screen.monthlyBills.isEmpty();
     QStringList totals;
@@ -2883,12 +2964,19 @@ void BudgetView::showHome(const BudgetScreen &screen) {
                                               : QStringLiteral("No active budgets."));
     homeMascot_->setVisible(noBudgets);
 
+    dailyAsOf_ = screen.asOf;
+    if (!dailyCard_->isHidden()) refreshDailyWeek();
     const auto &weekly = screen.weeklySpending;
     weeklySpendingPeriod_->setText(weekly.period);
     weeklySpendingTotal_->setText(QStringLiteral("%1 total").arg(weekly.total));
     weeklySpendingPlot_->setSpending(weekly);
     weeklySpendingPlot_->setVisible(weekly.hasSpending);
     weeklySpendingEmpty_->setVisible(!weekly.hasSpending);
+    weekHint_->setVisible(weekly.hasSpending);
+    if (!weekly.hasSpending) {
+        dailyCard_->hide();
+        weeklyCard_->show();
+    }
 
     const bool noExpenses = screen.expenses.isEmpty();
     recentExpensesEmpty_->setVisible(noExpenses);
