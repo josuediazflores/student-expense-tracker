@@ -285,7 +285,11 @@ BudgetScreen BudgetController::screen() const {
                                usEnglish.toCurrencyString(budget.amountPerDay()),
                                formatMoney(standing.spent), standing.balance,
                                standing.overBudget, standing.nearLimit, standing.percent});
-        if (budget.startDate <= today && today <= budget.endDate) activeRows.append(row);
+        if (budget.startDate <= today && today <= budget.endDate) {
+            activeRows.append(row);
+            if (!result.activeBudgetCategories.contains(budget.category, Qt::CaseInsensitive))
+                result.activeBudgetCategories.append(budget.category);
+        }
     }
     std::stable_sort(activeRows.begin(), activeRows.end(), [&](int left, int right) {
         return budgets.at(budgetOrder.at(left)).endDate < budgets.at(budgetOrder.at(right)).endDate;

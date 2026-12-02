@@ -2,10 +2,12 @@
 
 #include "BudgetController.h"
 
+#include <QHash>
 #include <QPalette>
 #include <QPointer>
 #include <QStringList>
 #include <QWidget>
+#include <QVector>
 
 #include <array>
 
@@ -14,7 +16,9 @@ class CategoryGlyph;
 class ExpenseSheet;
 class ExpenseTagStrip;
 class QComboBox;
+class QCheckBox;
 class QDateEdit;
+class QGridLayout;
 class QHBoxLayout;
 class QLabel;
 class QLineEdit;
@@ -69,6 +73,8 @@ private:
     void closeExpenseHistory();
     void editSelectedExpense();
     void closeExpenseEditor();
+    void rebuildExpenseHistoryFilters(const QStringList &activeCategories);
+    void refreshExpenseHistoryFilters();
     void openExpenseSheet(QWidget *source);
     void showHome(const BudgetScreen &screen);
     void applyAppearance();
@@ -142,6 +148,13 @@ private:
     QLabel *expenseFeedback_;
     QLabel *historyFeedback_;
     QTableWidget *expensesTable_;
+    QLineEdit *historyTagSearch_ = nullptr;
+    QGridLayout *historyCategoryFilters_ = nullptr;
+    QHash<QString, QCheckBox *> historyCategoryChecks_;
+    QCheckBox *historyUncategorizedCheck_ = nullptr;
+    QCheckBox *historyNoActiveBudgetCheck_ = nullptr;
+    QStringList historyActiveCategories_;
+    QVector<ExpenseRow> historyExpenses_;
     QWidget *budgetsEmpty_;
     QWidget *expensesEmpty_;
     QPalette appearancePalette_;

@@ -141,6 +141,17 @@ TEST_CASE("an expense without a category is shown as Uncategorized") {
     for (const ExpenseRow &row : screen.expenses) CHECK(row.category == QStringLiteral("Uncategorized"));
 }
 
+TEST_CASE("the screen lists unique categories with budgets active today") {
+    BudgetModel model;
+    BudgetController controller(model);
+    const QDate today = QDate::currentDate();
+    REQUIRE(controller.createBudget("Active", "20", today, today));
+    REQUIRE(controller.createBudget("Past", "20", today.addDays(-2), today.addDays(-1)));
+    REQUIRE(controller.createBudget("Future", "20", today.addDays(1), today.addDays(2)));
+
+    CHECK(controller.screen().activeBudgetCategories == QStringList{"Active"});
+}
+
 TEST_CASE("a rejected categorized expense shows only the error and records nothing") {
     BudgetModel model;
     BudgetController controller(model);

@@ -89,6 +89,7 @@ struct BudgetScreen {
     QString totalSpending;
     QString remaining;
     QVector<BudgetRow> budgets;
+    QStringList activeBudgetCategories;  // unique categories with a budget active today
     QVector<ExpenseRow> expenses;  // newest first
     int spendingPercent = 0;
     QVector<ActiveBudgetRow> activeBudgets;  // soonest end date first
