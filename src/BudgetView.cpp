@@ -1900,6 +1900,7 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     historyToggleAllCategories_ = makeButton(QStringLiteral("Deselect all"));
     historyToggleAllCategories_->setObjectName(QStringLiteral("toggleAllExpenseCategories"));
     historyToggleAllCategories_->setMinimumHeight(28);
+    historyToggleAllCategories_->setFixedWidth(historyToggleAllCategories_->sizeHint().width());
     filterHeading->addWidget(historyToggleAllCategories_);
     history->addLayout(filterHeading);
     historyCategoryFilters_ = new QGridLayout;
