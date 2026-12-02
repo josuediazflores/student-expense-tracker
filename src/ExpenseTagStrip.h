@@ -2,7 +2,6 @@
 
 #include "BudgetDisplay.h"
 
-#include <QFontMetrics>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
@@ -64,11 +63,9 @@ protected:
 
 private:
     void arrange() {
-        constexpr int horizontalPadding = 12;
         constexpr int gap = 4;
         const auto pillWidth = [&](int index) {
-            return QFontMetrics(pills_[index]->font()).horizontalAdvance(tags_[index]) +
-                   horizontalPadding;
+            return pills_[index]->sizeHint().width() + 2;
         };
         const int available = qMax(0, width() - 4);
         const int overflowWidth = more_->sizeHint().width() + 4;
