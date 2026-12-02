@@ -75,8 +75,6 @@ private:
     void closeExpenseEditor();
     void rebuildExpenseHistoryFilters(const QStringList &activeCategories);
     void rebuildExpenseHistoryDates(const QVector<ExpenseRow> &expenses);
-    void updateExpenseHistoryMonthOptions(bool resetSelection);
-    void updateExpenseHistoryDayOptions(bool resetSelection);
     void refreshExpenseHistoryFilters();
     void updateExpenseHistoryFilterButton();
     void openExpenseSheet(QWidget *source);

@@ -1887,13 +1887,13 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
                                         QStringLiteral("Minimum expense amount"), QStringLiteral("No minimum"));
     historyMaxAmount_ = addAmountFilter(QStringLiteral("Max amount"), QStringLiteral("expenseMaxAmount"),
                                         QStringLiteral("Maximum expense amount"), QStringLiteral("No maximum"));
-    amountFilters->addStretch();
-    history->addLayout(amountFilters);
     historyAmountFeedback_ = makeLabel(QString(), 11);
     historyAmountFeedback_->setAccessibleDescription(QStringLiteral("Amount filter validation message"));
-    historyAmountFeedback_->setWordWrap(true);
-    historyAmountFeedback_->setFixedHeight(20);
-    history->addWidget(historyAmountFeedback_);
+    historyAmountFeedback_->setFixedHeight(18);
+    historyAmountFeedback_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    historyAmountFeedback_->setToolTip(QStringLiteral("Amount filter validation message"));
+    amountFilters->addWidget(historyAmountFeedback_, 1, Qt::AlignVCenter);
+    history->addLayout(amountFilters);
     auto *dateFilters = new QHBoxLayout;
     const auto addDateFilter = [dateFilters](const QString &labelText, const QString &name,
                                              const QString &accessibleName) {
@@ -1922,15 +1922,16 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     historyYearFilter_->addItem(QStringLiteral("Any year"), 0);
     historyMonthFilter_->addItem(QStringLiteral("Any month"), 0);
     historyDayFilter_->addItem(QStringLiteral("Any day"), 0);
-    historyMonthFilter_->setEnabled(false);
-    historyDayFilter_->setEnabled(false);
+    for (int month = 1; month <= 12; ++month)
+        historyMonthFilter_->addItem(QLocale().monthName(month, QLocale::LongFormat), month);
+    for (int day = 1; day <= 31; ++day)
+        historyDayFilter_->addItem(QString::number(day), day);
     auto *resetDates = makeButton(QStringLiteral("Reset dates"));
     resetDates->setObjectName(QStringLiteral("resetExpenseHistoryDates"));
     resetDates->setAccessibleName(QStringLiteral("Reset date filters"));
     resetDates->setFixedSize(140, 34);
     dateFilters->addWidget(resetDates, 0, Qt::AlignBottom);
     history->addLayout(dateFilters);
-    history->addSpacing(6);
     auto *filterHeading = new QHBoxLayout;
     filterHeading->addWidget(makeLabel(QStringLiteral("Filter by category"), 11, true), 1);
     historyToggleAllCategories_ = makeButton(QStringLiteral("Deselect all"));
@@ -1950,21 +1951,18 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     connect(historyMaxAmount_, &QLineEdit::textChanged, this,
             [this] { refreshExpenseHistoryFilters(); });
     connect(historyYearFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this] {
-                updateExpenseHistoryMonthOptions(true);
-                refreshExpenseHistoryFilters();
-            });
+            [this] { refreshExpenseHistoryFilters(); });
     connect(historyMonthFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this] {
-                updateExpenseHistoryDayOptions(true);
-                refreshExpenseHistoryFilters();
-            });
+            [this] { refreshExpenseHistoryFilters(); });
     connect(historyDayFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] { refreshExpenseHistoryFilters(); });
     connect(resetDates, &QPushButton::clicked, this, [this] {
-        const QSignalBlocker blocker(historyYearFilter_);
+        const QSignalBlocker yearBlocker(historyYearFilter_);
+        const QSignalBlocker monthBlocker(historyMonthFilter_);
+        const QSignalBlocker dayBlocker(historyDayFilter_);
         historyYearFilter_->setCurrentIndex(0);
-        updateExpenseHistoryMonthOptions(true);
+        historyMonthFilter_->setCurrentIndex(0);
+        historyDayFilter_->setCurrentIndex(0);
         refreshExpenseHistoryFilters();
     });
     connect(historyToggleAllCategories_, &QPushButton::clicked, this, [this] {
@@ -2084,8 +2082,6 @@ void BudgetView::rebuildExpenseHistoryFilters(const QStringList &activeCategorie
 
 void BudgetView::rebuildExpenseHistoryDates(const QVector<ExpenseRow> &expenses) {
     const int previousYear = historyYearFilter_->currentData().toInt();
-    const int previousMonth = historyMonthFilter_->currentData().toInt();
-    const int previousDay = historyDayFilter_->currentData().toInt();
     QSet<int> years;
     for (const ExpenseRow &expense : expenses)
         if (expense.dateValue.isValid()) years.insert(expense.dateValue.year());
@@ -2101,51 +2097,6 @@ void BudgetView::rebuildExpenseHistoryDates(const QVector<ExpenseRow> &expenses)
         const int index = historyYearFilter_->findData(previousYear);
         historyYearFilter_->setCurrentIndex(index >= 0 ? index : 0);
     }
-    const bool yearChanged = historyYearFilter_->currentData().toInt() != previousYear;
-    updateExpenseHistoryMonthOptions(yearChanged);
-    if (!yearChanged && previousMonth > 0) {
-        const int monthIndex = historyMonthFilter_->findData(previousMonth);
-        if (monthIndex >= 0) historyMonthFilter_->setCurrentIndex(monthIndex);
-    }
-    updateExpenseHistoryDayOptions(yearChanged || historyMonthFilter_->currentData().toInt() != previousMonth);
-    if (!yearChanged && historyMonthFilter_->currentData().toInt() == previousMonth &&
-        previousDay > 0) {
-        const int dayIndex = historyDayFilter_->findData(previousDay);
-        if (dayIndex >= 0) historyDayFilter_->setCurrentIndex(dayIndex);
-    }
-}
-
-void BudgetView::updateExpenseHistoryMonthOptions(bool resetSelection) {
-    const int year = historyYearFilter_->currentData().toInt();
-    const int previousMonth = resetSelection ? 0 : historyMonthFilter_->currentData().toInt();
-    const QSignalBlocker blocker(historyMonthFilter_);
-    historyMonthFilter_->clear();
-    historyMonthFilter_->addItem(QStringLiteral("Any month"), 0);
-    if (year > 0) {
-        for (int month = 1; month <= 12; ++month)
-            historyMonthFilter_->addItem(QLocale().monthName(month, QLocale::LongFormat), month);
-    }
-    const int index = historyMonthFilter_->findData(previousMonth);
-    historyMonthFilter_->setCurrentIndex(index >= 0 ? index : 0);
-    historyMonthFilter_->setEnabled(year > 0);
-    updateExpenseHistoryDayOptions(resetSelection || historyMonthFilter_->currentData().toInt() == 0);
-}
-
-void BudgetView::updateExpenseHistoryDayOptions(bool resetSelection) {
-    const int year = historyYearFilter_->currentData().toInt();
-    const int month = historyMonthFilter_->currentData().toInt();
-    const int previousDay = resetSelection ? 0 : historyDayFilter_->currentData().toInt();
-    const QSignalBlocker blocker(historyDayFilter_);
-    historyDayFilter_->clear();
-    historyDayFilter_->addItem(QStringLiteral("Any day"), 0);
-    if (year > 0 && month > 0) {
-        const int daysInMonth = QDate(year, month, 1).daysInMonth();
-        for (int day = 1; day <= daysInMonth; ++day)
-            historyDayFilter_->addItem(QString::number(day), day);
-    }
-    const int index = historyDayFilter_->findData(previousDay);
-    historyDayFilter_->setCurrentIndex(index >= 0 ? index : 0);
-    historyDayFilter_->setEnabled(year > 0 && month > 0);
 }
 
 void BudgetView::updateExpenseHistoryFilterButton() {
@@ -2176,11 +2127,11 @@ void BudgetView::refreshExpenseHistoryFilters() {
         amountError = QStringLiteral("Enter a valid maximum amount.");
     else if (minimum && maximum && ExpenseAmountFilter::compare(*minimum, *maximum) > 0)
         amountError = QStringLiteral("Minimum must not exceed maximum.");
-    const bool amountErrorShown = !amountError.isEmpty();
-    historyAmountFeedback_->setProperty("error", amountErrorShown);
+    historyAmountFeedback_->setProperty("error", !amountError.isEmpty());
     historyAmountFeedback_->style()->unpolish(historyAmountFeedback_);
     historyAmountFeedback_->style()->polish(historyAmountFeedback_);
     historyAmountFeedback_->setText(amountError);
+    historyAmountFeedback_->setToolTip(amountError);
 
     const int selectedYear = historyYearFilter_->currentData().toInt();
     const int selectedMonth = historyMonthFilter_->currentData().toInt();
