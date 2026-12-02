@@ -1,5 +1,5 @@
 #pragma once
 
 namespace ExpenseTagRules {
-inline constexpr int maxLength = 32;
+inline constexpr int maxLength = 16;
 }

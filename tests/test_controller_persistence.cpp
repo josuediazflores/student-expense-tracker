@@ -120,6 +120,23 @@ TEST_CASE("CSV export includes budgets and expenses with exact amounts and dates
     CHECK(rawInt(app.tmp.path(), "SELECT COUNT(*) FROM expenses") == 3);
 }
 
+TEST_CASE("CSV export escapes semicolons and backslashes inside tags") {
+    App app;
+    REQUIRE(app.controller.addExpense("3", QDate(2026, 1, 9), "Food",
+                                      {QStringLiteral("books; supplies"),
+                                       QStringLiteral("a\\b")}));
+    REQUIRE(app.controller.addExpense("4", QDate(2026, 1, 8), "Food",
+                                      {QStringLiteral("books"), QStringLiteral("supplies")}));
+
+    QString error;
+    REQUIRE(app.controller.exportCsv(app.tmp.path("budget.csv"), &error));
+    QFile file(app.tmp.path("budget.csv"));
+    REQUIRE(file.open(QIODevice::ReadOnly));
+    const auto contents = QString::fromUtf8(file.readAll());
+    CHECK(contents.contains(QStringLiteral(",\"books\\; supplies; a\\\\b\"\r\n")));
+    CHECK(contents.contains(QStringLiteral(",\"books; supplies\"\r\n")));
+}
+
 TEST_CASE("deleting all data empties the screen and persists across reopening") {
     App app;
     REQUIRE(app.controller.createBudget("Food", "100", kJan1, kJan31));
@@ -208,7 +225,8 @@ TEST_CASE("a successful action with a store still shows the screen then the succ
 
     REQUIRE(app.controller.createBudget("Groceries", "250", kJan1, kJan31));
 
-    CHECK(app.display.events == std::vector<char>{'S', 'M'});
+    // A first budget then offers the monthly plan.
+    CHECK(app.display.events == std::vector<char>{'S', 'M', 'I'});
     REQUIRE(app.display.messages.size() == 1);
     CHECK(app.display.messages.at(0).first == QStringLiteral("Budget added."));
     CHECK(app.display.messages.at(0).second == false);
@@ -388,7 +406,8 @@ TEST_CASE("without a store an action behaves as before") {
 
     CHECK(controller.createBudget("Food", "100", kJan1, kJan31));
 
-    CHECK(display.events == std::vector<char>{'S', 'S', 'M'});
+    // A first budget then offers the monthly plan.
+    CHECK(display.events == std::vector<char>{'S', 'S', 'M', 'I'});
     REQUIRE(display.messages.size() == 1);
     CHECK(display.messages.at(0).first == QStringLiteral("Budget added."));
     CHECK(display.messages.at(0).second == false);

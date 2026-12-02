@@ -107,19 +107,24 @@ TEST_CASE("a rejected categorized expense leaves the expense list and totals unc
 TEST_CASE("the controller records the category and shows it in the expense row") {
     BudgetModel model;
     BudgetController controller(model);
+    REQUIRE(controller.createBudget("Groceries", "20", kMar2, kMar2));
     FakeDisplay display;
     controller.setDisplay(&display);
     display.messages.clear();
 
-    CHECK(controller.addExpense("12.50", kMar2, "  Food "));
+    CHECK(controller.addExpense("12.50", kMar2, "  Groceries "));
 
     REQUIRE(model.expenses().size() == 1);
-    CHECK(model.expenses().at(0).category == QStringLiteral("Food"));
+    CHECK(model.expenses().at(0).category == QStringLiteral("Groceries"));
     REQUIRE(display.screens.back().expenses.size() == 1);
     const ExpenseRow &row = display.screens.back().expenses.at(0);
     CHECK(row.date == QStringLiteral("Mar 2, 2026"));
+    CHECK(row.dateValue == kMar2);
     CHECK(row.amount == QStringLiteral("$12.50"));
-    CHECK(row.category == QStringLiteral("Food"));
+    CHECK(row.amountValue == QStringLiteral("12.5"));
+    CHECK(row.category == QStringLiteral("Groceries"));
+    REQUIRE(controller.budgetDetails(0).has_value());
+    CHECK(controller.budgetDetails(0)->totalSpent == QStringLiteral("$12.50"));
     REQUIRE(display.messages.size() == 1);
     CHECK(display.messages.at(0).first == QStringLiteral("Expense saved."));
     CHECK(display.messages.at(0).second == false);
@@ -136,6 +141,17 @@ TEST_CASE("an expense without a category is shown as Uncategorized") {
     const BudgetScreen screen = controller.screen();
     REQUIRE(screen.expenses.size() == 3);
     for (const ExpenseRow &row : screen.expenses) CHECK(row.category == QStringLiteral("Uncategorized"));
+}
+
+TEST_CASE("the screen lists unique categories with budgets active today") {
+    BudgetModel model;
+    BudgetController controller(model);
+    const QDate today = QDate::currentDate();
+    REQUIRE(controller.createBudget("Active", "20", today, today));
+    REQUIRE(controller.createBudget("Past", "20", today.addDays(-2), today.addDays(-1)));
+    REQUIRE(controller.createBudget("Future", "20", today.addDays(1), today.addDays(2)));
+
+    CHECK(controller.screen().activeBudgetCategories == QStringList{"Active"});
 }
 
 TEST_CASE("a rejected categorized expense shows only the error and records nothing") {

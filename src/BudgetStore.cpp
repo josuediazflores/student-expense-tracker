@@ -82,13 +82,32 @@ bool createSchema(QSqlDatabase &db, QString *error) {
     });
 }
 
+// The setup's income and bills. Added beside the versioned tables without a version bump:
+// older builds never read or delete these tables, so they can still open and save the file
+// and leave the plan in place. IF NOT EXISTS because every load runs this.
+bool ensureIncomeTables(QSqlDatabase &db, QString *error) {
+    return run(db,
+               QStringLiteral("CREATE TABLE IF NOT EXISTS income_plan("
+                              "id INTEGER PRIMARY KEY CHECK(id = 1),"
+                              " monthly_income_cents INTEGER"
+                              " CHECK(monthly_income_cents IS NULL OR monthly_income_cents >= 0))"),
+               error) &&
+           run(db,
+               QStringLiteral("CREATE TABLE IF NOT EXISTS fixed_bills("
+                              "position INTEGER PRIMARY KEY,"
+                              " name TEXT NOT NULL CHECK(length(name) > 0),"
+                              " amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0))"),
+               error);
+}
+
 // The first free backup name: the plain one, else one stamped with the time, else that
 // with a counter, so an existing file (even an empty one from a crash) is never replaced.
-QString freeBackupName(const QString &databasePath) {
-    const QString plain = databasePath + QStringLiteral(".v1-backup.sqlite");
+QString freeBackupName(const QString &databasePath, int version) {
+    const QString prefix = databasePath + QStringLiteral(".v%1-backup").arg(version);
+    const QString plain = prefix + QStringLiteral(".sqlite");
     if (!QFile::exists(plain)) return plain;
     const QString stamped =
-        databasePath + QStringLiteral(".v1-backup-") +
+        prefix + QStringLiteral("-") +
         QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
     QString candidate = stamped + QStringLiteral(".sqlite");
     for (int counter = 2; QFile::exists(candidate); ++counter)
@@ -96,11 +115,11 @@ QString freeBackupName(const QString &databasePath) {
     return candidate;
 }
 
-// The upgrade is one-way and older builds refuse a newer file, so a version 1 copy is kept
-// as the way back. The copy is written to a .tmp file and renamed, so a crash can never
+// The upgrade is one-way and older builds refuse a newer file, so a copy at the old version
+// is kept as the way back. The copy is written to a .tmp file and renamed, so a crash can never
 // leave a half-written file at a real backup name.
-bool backUpVersion1(QSqlDatabase &db, QString *error) {
-    const QString backup = freeBackupName(db.databaseName());
+bool backUpBeforeUpgrade(QSqlDatabase &db, int version, QString *error) {
+    const QString backup = freeBackupName(db.databaseName(), version);
     const QString temp = backup + QStringLiteral(".tmp");
     // A leftover from an earlier crash; VACUUM INTO refuses to write over an existing file.
     QFile::remove(temp);
@@ -174,6 +193,61 @@ bool readExpenses(QSqlDatabase &db, BudgetModel &model, QString *error) {
             return fail(error, rejected + modelError);
     }
     return !query.lastError().isValid() || fail(error, query.lastError().text());
+}
+
+// No income_plan row means the setup was never answered; its bills are then not read.
+bool readIncomePlan(QSqlDatabase &db, BudgetModel &model, QString *error) {
+    const QString rejected = QStringLiteral("The saved income and bills were rejected. ");
+    QSqlQuery planQuery(db);
+    if (!planQuery.exec(QStringLiteral("SELECT monthly_income_cents FROM income_plan")))
+        return fail(error, planQuery.lastError().text());
+    if (!planQuery.next())
+        return !planQuery.lastError().isValid() || fail(error, planQuery.lastError().text());
+    IncomePlan plan;
+    const QVariant income = planQuery.value(0);
+    if (!income.isNull()) {
+        if (income.typeId() != QMetaType::LongLong)
+            return fail(error, rejected + QStringLiteral("The income is not whole cents."));
+        plan.monthlyIncomeCents = income.toLongLong();
+    }
+    QSqlQuery bills(db);
+    if (!bills.exec(QStringLiteral("SELECT name, amount_cents FROM fixed_bills ORDER BY position")))
+        return fail(error, bills.lastError().text());
+    while (bills.next()) {
+        const QVariant cents = bills.value(1);
+        if (cents.typeId() != QMetaType::LongLong)
+            return fail(error, rejected + QStringLiteral("A bill is not whole cents."));
+        plan.bills.append({bills.value(0).toString(), cents.toLongLong()});
+    }
+    if (bills.lastError().isValid()) return fail(error, bills.lastError().text());
+    QString modelError;
+    return model.setIncomePlan(plan, &modelError) || fail(error, rejected + modelError);
+}
+
+bool writeIncomePlan(QSqlDatabase &db, const std::optional<IncomePlan> &plan, QString *error) {
+    if (!run(db, QStringLiteral("DELETE FROM income_plan"), error) ||
+        !run(db, QStringLiteral("DELETE FROM fixed_bills"), error))
+        return false;
+    if (!plan) return true;
+    QSqlQuery insertPlan(db);
+    if (!insertPlan.prepare(
+            QStringLiteral("INSERT INTO income_plan(id, monthly_income_cents) VALUES(1, ?)")))
+        return fail(error, insertPlan.lastError().text());
+    // A null QVariant binds as SQL NULL: no regular income.
+    insertPlan.bindValue(0, plan->monthlyIncomeCents ? QVariant(*plan->monthlyIncomeCents)
+                                                     : QVariant(QMetaType(QMetaType::LongLong)));
+    if (!insertPlan.exec()) return fail(error, insertPlan.lastError().text());
+    QSqlQuery insertBill(db);
+    if (!insertBill.prepare(QStringLiteral(
+            "INSERT INTO fixed_bills(position, name, amount_cents) VALUES(?, ?, ?)")))
+        return fail(error, insertBill.lastError().text());
+    for (qsizetype i = 0; i < plan->bills.size(); ++i) {
+        insertBill.bindValue(0, static_cast<qint64>(i));
+        insertBill.bindValue(1, plan->bills.at(i).name);
+        insertBill.bindValue(2, plan->bills.at(i).amountCents);
+        if (!insertBill.exec()) return fail(error, insertBill.lastError().text());
+    }
+    return true;
 }
 
 bool writeBudgets(QSqlDatabase &db, const QVector<Budget> &budgets, QString *error) {
@@ -270,14 +344,15 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
     // Replay into a fresh model so a rejected row leaves the caller's model untouched.
     BudgetModel saved;
     const auto replay = [&] {
-        return readBudgets(db, saved, error) && readExpenses(db, saved, error);
+        return ensureIncomeTables(db, error) && readBudgets(db, saved, error) &&
+               readExpenses(db, saved, error) && readIncomePlan(db, saved, error);
     };
     bool replayed = false;
     if (*version == 0) {
         replayed = createSchema(db, error) && replay();
     } else if (*version == 1) {
         // The upgrade commits only if every row is accepted; otherwise the file stays version 1.
-        replayed = backUpVersion1(db, error) && inTransaction(db, error, [&] {
+        replayed = backUpBeforeUpgrade(db, 1, error) && inTransaction(db, error, [&] {
             return run(db,
                        QStringLiteral("ALTER TABLE expenses"
                                       " ADD COLUMN category TEXT NOT NULL DEFAULT ''"),
@@ -291,7 +366,7 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
                    replay();
         });
     } else if (*version == 2) {
-        replayed = inTransaction(db, error, [&] {
+        replayed = backUpBeforeUpgrade(db, 2, error) && inTransaction(db, error, [&] {
             return run(db,
                        QStringLiteral("ALTER TABLE expenses"
                                       " ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'"),
@@ -323,7 +398,8 @@ bool BudgetStore::save(const BudgetModel &model, QString *error) {
         return run(db, QStringLiteral("DELETE FROM budgets"), error) &&
                run(db, QStringLiteral("DELETE FROM expenses"), error) &&
                writeBudgets(db, model.budgets(), error) &&
-               writeExpenses(db, model.expenses(), error);
+               writeExpenses(db, model.expenses(), error) &&
+               writeIncomePlan(db, model.incomePlan(), error);
     });
     if (saved && error) error->clear();
     return saved;

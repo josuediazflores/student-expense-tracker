@@ -2,47 +2,56 @@
 
 #include "BudgetDisplay.h"
 
+#include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QResizeEvent>
-#include <array>
+#include <QVector>
 
-// One line of expense tags. Reserve room for the disclosure before placing labels.
 class ExpenseTagStrip final : public QWidget {
 public:
     explicit ExpenseTagStrip(QWidget *parent = nullptr) : QWidget(parent) {
         setMinimumHeight(24);
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        for (auto &pill : pills_) {
-            pill = new QPushButton(this);
-            pill->setObjectName(QStringLiteral("expenseTagPill"));
-            pill->setCursor(Qt::PointingHandCursor);
-            pill->setFocusPolicy(Qt::StrongFocus);
-            pill->setAutoDefault(false);
-            QFont type = pill->font();
-            type.setPointSize(11);
-            type.setWeight(QFont::Medium);
-            pill->setFont(type);
-            pill->hide();
-            connect(pill, &QPushButton::clicked, this, [this] {
-                QMessageBox box(this);
-                box.setWindowTitle(tr("Expense tags"));
-                box.setTextFormat(Qt::PlainText);
-                box.setText(tags_.join(QLatin1Char('\n')));
-                box.setStandardButtons(QMessageBox::Close);
-                box.exec();
-            });
-        }
+        more_ = new QPushButton(QStringLiteral("Show tags"), this);
+        more_->setObjectName(QStringLiteral("expenseTagOverflow"));
+        more_->setFocusPolicy(Qt::StrongFocus);
+        more_->setAutoDefault(false);
+        QFont type = more_->font();
+        type.setPointSize(11);
+        type.setWeight(QFont::Medium);
+        more_->setFont(type);
+        more_->hide();
+        connect(more_, &QPushButton::clicked, this, [this] {
+            QMessageBox box(this);
+            box.setWindowTitle(tr("Expense tags"));
+            box.setTextFormat(Qt::PlainText);
+            box.setText(tags_.join(QLatin1Char('\n')));
+            box.setStandardButtons(QMessageBox::Close);
+            box.exec();
+        });
     }
 
     void setExpense(const ExpenseRow &expense) {
         tags_ = expense.tags;
-        const QString all = tags_.join(QStringLiteral(", "));
-        for (auto *pill : pills_) {
-            pill->setToolTip(all);
-            pill->setAccessibleDescription(tr("Show all tags for %1 on %2: %3")
-                                              .arg(expense.category, expense.date, all));
+        for (auto *pill : pills_) delete pill;
+        pills_.clear();
+        for (const QString &tag : tags_) {
+            auto *pill = new QLabel(this);
+            pill->setObjectName(QStringLiteral("expenseTagPill"));
+            pill->setTextFormat(Qt::PlainText);
+            pill->setText(tag);
+            pill->setAccessibleName(tr("Tag: %1").arg(tag));
+            pill->setToolTip(tag);
+            pill->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            QFont type = pill->font();
+            type.setPointSize(11);
+            type.setWeight(QFont::Medium);
+            pill->setFont(type);
+            pills_.append(pill);
         }
+        more_->setAccessibleName(tr("Show all %1 tags").arg(tags_.size()));
+        more_->setToolTip(tr("Show all %1 tags").arg(tags_.size()));
         arrange();
     }
 
@@ -54,43 +63,45 @@ protected:
 
 private:
     void arrange() {
-        constexpr int pad = 14;
         constexpr int gap = 4;
-        const QFontMetrics fm(pills_[0]->font());
-        const auto pillWidth = [&](const QString &s) { return fm.horizontalAdvance(s) + pad; };
+        const auto pillWidth = [&](int index) {
+            return pills_[index]->sizeHint().width() + 2;
+        };
         const int available = qMax(0, width() - 4);
+        const int overflowWidth = more_->sizeHint().width() + 4;
+        const int y = (height() - 22) / 2;
         int x = 2;
         int shown = 0;
-        const int total = static_cast<int>(tags_.size());
-        auto place = [&](int slot, const QString &label, int w, const QString &accessible) {
-            auto *pill = pills_[slot];
-            // QPushButton interprets a single ampersand as a keyboard mnemonic.
-            pill->setText(QString(label).replace('&', QStringLiteral("&&")));
-            pill->setAccessibleName(accessible);
-            pill->setGeometry(x, (height() - 22) / 2, w, 22);
-            pill->show();
-            x += w + gap;
-        };
-        while (shown < qMin(2, total)) {
-            const int remaining = total - shown - 1;
-            const int reserve = remaining ? gap + pillWidth(QStringLiteral("+%1").arg(remaining)) : 0;
-            const int room = available - (x - 2) - reserve;
-            const QString &tag = tags_[shown];
-            const int natural = pillWidth(tag);
-            // Keep the first tag recognizable. Fold a second tag that does not fit into +N.
-            if (natural > room && (shown > 0 || room < pad + fm.horizontalAdvance(QStringLiteral("M…")))) break;
-            place(shown, fm.elidedText(tag, Qt::ElideRight, room - pad), qMin(room, natural), tag);
+        int allTagsWidth = 0;
+        for (int i = 0; i < tags_.size(); ++i)
+            allTagsWidth += pillWidth(i) + (i > 0 ? gap : 0);
+
+        const bool needsOverflow = !tags_.isEmpty() && allTagsWidth > available;
+        const int tagsRoom = needsOverflow ? qMax(0, available - overflowWidth - gap) : available;
+        while (shown < pills_.size()) {
+            const int itemWidth = pillWidth(shown);
+            const int usedWidth = x - 2;
+            const int requiredWidth = itemWidth + (shown > 0 ? gap : 0);
+            if (usedWidth + requiredWidth > tagsRoom) break;
+            if (shown > 0) x += gap;
+            pills_[shown]->setGeometry(x, y, itemWidth, 22);
+            pills_[shown]->show();
+            x += itemWidth;
             ++shown;
         }
-        for (int slot = shown; slot < 2; ++slot) pills_[slot]->hide();
-        const int hidden = total - shown;
-        pills_[2]->setVisible(hidden > 0);
-        if (hidden) {
-            const QString count = QStringLiteral("+%1").arg(hidden);
-            place(2, count, qMin(available, pillWidth(count)), tr("Show all %1 tags").arg(total));
+        for (int i = shown; i < pills_.size(); ++i) pills_[i]->hide();
+
+        const bool showOverflow = shown < tags_.size();
+        more_->setVisible(showOverflow);
+        if (showOverflow) {
+            const int offset = x - 2 + (shown > 0 ? gap : 0);
+            const int remaining = qMax(0, available - offset);
+            const int buttonWidth = qMin(overflowWidth, remaining);
+            more_->setGeometry(x + (shown > 0 ? gap : 0), y, buttonWidth, 22);
         }
     }
 
     QStringList tags_;
-    std::array<QPushButton *, 3> pills_{};
+    QVector<QLabel *> pills_;
+    QPushButton *more_ = nullptr;
 };

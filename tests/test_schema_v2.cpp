@@ -148,6 +148,22 @@ TEST_CASE("a version 2 file upgrades tags without changing its expense data") {
     CHECK_FALSE(QFile::exists(backupPath(tmp.path())));
 }
 
+TEST_CASE("upgrading a version 2 file keeps a version 2 backup with the original rows") {
+    TempDir tmp;
+    REQUIRE(writeV2(tmp.path()));
+    const QString backup = tmp.path() + QStringLiteral(".v2-backup.sqlite");
+    const auto expensesBefore = rawRows(tmp.path(), "SELECT * FROM expenses ORDER BY position");
+    BudgetStore store(tmp.path());
+    BudgetModel model;
+
+    REQUIRE(store.load(model));
+
+    CHECK(userVersion(tmp.path()) == 3);
+    REQUIRE(QFile::exists(backup));
+    CHECK(userVersion(backup) == 2);
+    CHECK(rawRows(backup, "SELECT * FROM expenses ORDER BY position") == expensesBefore);
+}
+
 TEST_CASE("categories survive saving twice and reloading, uncategorized ones stay empty") {
     TempDir tmp;
     {

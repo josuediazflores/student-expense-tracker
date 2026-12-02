@@ -126,12 +126,17 @@ bool BudgetModel::removeBudget(qsizetype index, QString *error) {
 }
 
 std::optional<qint64> BudgetModel::parseBudgetAmount(const QString &amountDollars, QString *error) {
+    return parseWholeCents(amountDollars, QStringLiteral("Budget amount"), error);
+}
+
+std::optional<qint64> BudgetModel::parseWholeCents(const QString &amountDollars,
+                                                   const QString &label, QString *error) {
     auto reject = [error](const QString &message) -> std::optional<qint64> {
         if (error) *error = message;
         return std::nullopt;
     };
     const QString text = amountDollars.trimmed();
-    if (text.isEmpty()) return reject(QStringLiteral("Budget amount is required."));
+    if (text.isEmpty()) return reject(QStringLiteral("%1 is required.").arg(label));
     if (!isDecimalDollars(text))
         return reject(QStringLiteral("Enter a decimal dollar amount such as 12.99."));
 
@@ -139,16 +144,46 @@ std::optional<qint64> BudgetModel::parseBudgetAmount(const QString &amountDollar
     const QString cents = DecimalCents::fromDollars(text).value().toString();
     // Judged on the normalized value, so "12.340" is whole cents and "12.345" is not.
     if (cents.contains(QLatin1Char('.')))
-        return reject(QStringLiteral("Budget amount must be in whole cents."));
+        return reject(QStringLiteral("%1 must be in whole cents.").arg(label));
     bool ok = false;
     const qint64 parsed = cents.toLongLong(&ok);
     if (!ok) {
         return reject(cents.startsWith(QLatin1Char('-'))
-                          ? QStringLiteral("Budget amount cannot be negative.")
-                          : QStringLiteral("Budget amount is too large."));
+                          ? QStringLiteral("%1 cannot be negative.").arg(label)
+                          : QStringLiteral("%1 is too large.").arg(label));
     }
     if (error) error->clear();
     return parsed;
+}
+
+qint64 IncomePlan::billsCents() const {
+    qint64 total = 0;
+    for (const FixedBill &bill : bills) total += bill.amountCents;
+    return total;
+}
+
+bool BudgetModel::setIncomePlan(const IncomePlan &plan, QString *error) {
+    auto reject = [error](const QString &message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (plan.monthlyIncomeCents && *plan.monthlyIncomeCents < 0)
+        return reject(QStringLiteral("Monthly income cannot be negative."));
+    IncomePlan cleaned{plan.monthlyIncomeCents, {}};
+    qint64 total = 0;
+    for (const FixedBill &bill : plan.bills) {
+        const QString name = bill.name.trimmed();
+        if (name.isEmpty()) return reject(QStringLiteral("Give each bill a name."));
+        if (bill.amountCents < 0)
+            return reject(QStringLiteral("%1 cannot be negative.").arg(name));
+        if (bill.amountCents > std::numeric_limits<qint64>::max() - total)
+            return reject(QStringLiteral("Fixed bills add up to too much."));
+        total += bill.amountCents;
+        cleaned.bills.append({name, bill.amountCents});
+    }
+    incomePlan_ = cleaned;
+    if (error) error->clear();
+    return true;
 }
 
 bool BudgetModel::addExpense(const QString &amountDollars, QString *error) {
@@ -183,7 +218,16 @@ bool BudgetModel::replaceExpense(qsizetype index, const QString &amountDollars, 
         if (error) *error = QStringLiteral("Choose an expense to edit.");
         return false;
     }
-    return writeExpense(index, amountDollars, date, category, expenses_.at(index).tags, error);
+    return replaceExpense(index, amountDollars, date, category, expenses_.at(index).tags, error);
+}
+
+bool BudgetModel::replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
+                                 const QString &category, const QStringList &tags, QString *error) {
+    if (index < 0 || index >= expenses_.size()) {
+        if (error) *error = QStringLiteral("Choose an expense to edit.");
+        return false;
+    }
+    return writeExpense(index, amountDollars, date, category, tags, error);
 }
 
 bool BudgetModel::addExpense(const char *amountDollars, const QDate &date, QString *error) {
@@ -235,7 +279,7 @@ bool BudgetModel::writeExpense(qsizetype index, const QString &amountDollars, co
         const QString normalized = tag.trimmed();
         if (normalized.isEmpty()) continue;
         if (normalized.size() > ExpenseTagRules::maxLength) {
-            if (error) *error = QStringLiteral("A tag cannot be longer than 32 characters.");
+            if (error) *error = QStringLiteral("A tag cannot be longer than 16 characters.");
             return false;
         }
         if (!normalizedTags.contains(normalized, Qt::CaseInsensitive))

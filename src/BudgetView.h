@@ -2,19 +2,24 @@
 
 #include "BudgetController.h"
 
+#include <QHash>
 #include <QPalette>
 #include <QPointer>
 #include <QStringList>
 #include <QWidget>
+#include <QVector>
 
 #include <array>
 
 class BudgetPageStack;
 class CategoryGlyph;
 class ExpenseSheet;
+class IncomePlanForm;
 class ExpenseTagStrip;
 class QComboBox;
+class QCheckBox;
 class QDateEdit;
+class QGridLayout;
 class QHBoxLayout;
 class QLabel;
 class QLineEdit;
@@ -38,6 +43,8 @@ public:
     // Opens the question after the controller call that raised it has returned.
     void askBudgetConflict(const QString &message) override;
     void askDeleteConfirmation(const QString &message) override;
+    // Opens the first-run income sheet after the event loop starts, so the window is shown.
+    void askIncomeSetup() override;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -69,6 +76,10 @@ private:
     void closeExpenseHistory();
     void editSelectedExpense();
     void closeExpenseEditor();
+    void rebuildExpenseHistoryFilters(const QStringList &activeCategories);
+    void rebuildExpenseHistoryDates(const QVector<ExpenseRow> &expenses);
+    void refreshExpenseHistoryFilters();
+    void updateExpenseHistoryFilterButton();
     void openExpenseSheet(QWidget *source);
     void showHome(const BudgetScreen &screen);
     void applyAppearance();
@@ -78,6 +89,15 @@ private:
     void addExpenseTag();
     void refreshExpenseTags();
     void showBudgetConflict(const QString &message);
+    QWidget *makeMonthlyMoneyCard();
+    QWidget *makeIncomeSetupForm();
+    void openIncomeSetup();
+    void saveIncomeSetup();
+    void skipIncomeSetup();
+    QWidget *makeRecurringPage();
+    void openRecurringPage();
+    void closeRecurringPage();
+    void saveRecurring();
     void showDeleteConfirmation(const QString &message);
 
     BudgetController &controller_;
@@ -99,6 +119,17 @@ private:
     QWidget *expenseEditorPage_ = nullptr;
     QLabel *expenseEditFeedback_ = nullptr;
     ExpenseSheet *expenseSheet_ = nullptr;
+    ExpenseSheet *incomeSetupSheet_ = nullptr;
+    IncomePlanForm *incomeSetupForm_;
+    QLabel *incomeSetupFeedback_;
+    QWidget *recurringPage_;
+    IncomePlanForm *recurringForm_;
+    QLabel *recurringFeedback_;
+    QLabel *monthlyTotals_;
+    QLabel *leftAfterBills_;
+    QLabel *leftThisMonth_;
+    QLabel *monthlyMoneyHint_;
+    QPushButton *monthlyMoneyAction_;
     QPushButton *budgetOverviewBack_;
     QPointer<QPushButton> budgetOverviewSource_;
     QLabel *budgetOverviewTitle_;
@@ -157,6 +188,20 @@ private:
     QLabel *expenseFeedback_;
     QLabel *historyFeedback_;
     QTableWidget *expensesTable_;
+    QLineEdit *historyTagSearch_ = nullptr;
+    QLineEdit *historyMinAmount_ = nullptr;
+    QLineEdit *historyMaxAmount_ = nullptr;
+    QLabel *historyAmountFeedback_ = nullptr;
+    QComboBox *historyYearFilter_ = nullptr;
+    QComboBox *historyMonthFilter_ = nullptr;
+    QComboBox *historyDayFilter_ = nullptr;
+    QGridLayout *historyCategoryFilters_ = nullptr;
+    QPushButton *historyToggleAllCategories_ = nullptr;
+    QHash<QString, QCheckBox *> historyCategoryChecks_;
+    QCheckBox *historyUncategorizedCheck_ = nullptr;
+    QCheckBox *historyNoActiveBudgetCheck_ = nullptr;
+    QStringList historyActiveCategories_;
+    QVector<ExpenseRow> historyExpenses_;
     QWidget *budgetsEmpty_;
     QWidget *expensesEmpty_;
     QPalette appearancePalette_;
