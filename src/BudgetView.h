@@ -18,6 +18,7 @@ class ExpenseTagStrip;
 class QComboBox;
 class QCheckBox;
 class QDateEdit;
+class QDialog;
 class QGridLayout;
 class QHBoxLayout;
 class QLabel;
@@ -70,6 +71,7 @@ private:
     void cancelBudgetEditor();
     QWidget *makeExpenseForm();
     QWidget *makeExpenseHistoryPage();
+    QDialog *makeHistoryFiltersDialog(QWidget *parent);
     void closeExpenseHistory();
     void editSelectedExpense();
     void closeExpenseEditor();
@@ -149,6 +151,8 @@ private:
     QLabel *feedback_;
     QLabel *expenseFeedback_;
     QLabel *historyFeedback_;
+    QPushButton *historyFiltersButton_;
+    QPushButton *showHistoryResults_;
     QTableWidget *expensesTable_;
     QLineEdit *historyTagSearch_ = nullptr;
     QLineEdit *historyMinAmount_ = nullptr;
