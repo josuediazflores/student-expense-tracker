@@ -1,0 +1,152 @@
+// The expense sheet's form and what happens when it is saved.
+#include "BudgetView.h"
+
+#include "BudgetPageStack.h"
+#include "BudgetsPage.h"
+#include "ExpenseSheet.h"
+#include "HomePage.h"
+#include "Theme.h"
+
+QWidget *BudgetView::makeExpenseForm() {
+    auto *expenseBox = new QWidget;
+    expenseBox->setObjectName(QStringLiteral("expenseSheetForm"));
+    auto *expenseLayout = new QVBoxLayout(expenseBox);
+    expenseLayout->setContentsMargins(18, 14, 18, 18);
+    expenseLayout->setSpacing(12);
+    auto *heading = new QHBoxLayout;
+    heading->addWidget(makeLabel(QStringLiteral("Log an expense"), 20, true), 1);
+    auto *cancel = makeButton(QStringLiteral("Cancel"));
+    cancel->setObjectName(QStringLiteral("cancelExpense"));
+    cancel->setFlat(true);
+    heading->addWidget(cancel);
+    expenseLayout->addLayout(heading);
+    connect(cancel, &QPushButton::clicked, this, [this] { expenseSheet_->dismiss(); });
+
+    auto *amountCard = new QWidget;
+    amountCard->setObjectName(QStringLiteral("quickExpenseAmountCard"));
+    auto *amountLayout = new QVBoxLayout(amountCard);
+    amountLayout->setContentsMargins(14, 12, 14, 12);
+    amountLayout->setSpacing(3);
+    auto *amountLabel = makeLabel(QStringLiteral("Amount"), 11, false, true);
+    amountLayout->addWidget(amountLabel);
+    auto *amountRow = new QHBoxLayout;
+    amountRow->setSpacing(4);
+    amountRow->addWidget(makeLabel(QStringLiteral("$"), 29, true, true));
+    expenseAmount_ = new QLineEdit;
+    expenseAmount_->setObjectName(QStringLiteral("quickExpenseAmount"));
+    expenseAmount_->setAccessibleName(QStringLiteral("Amount ($)"));
+    expenseAmount_->setPlaceholderText(QStringLiteral("0.00"));
+    expenseAmount_->setFixedHeight(44);
+    QFont amountFont = expenseAmount_->font();
+    amountFont.setPointSize(29);
+    amountFont.setBold(true);
+    expenseAmount_->setFont(amountFont);
+    amountLabel->setBuddy(expenseAmount_);
+    amountRow->addWidget(expenseAmount_, 1);
+    amountLayout->addLayout(amountRow);
+    expenseLayout->addWidget(amountCard);
+
+    expenseCategory_ = makeExpenseCategoryPicker();
+    expenseDate_ = makeDateEdit(QDate::currentDate());
+    auto *fields = makeForm();
+    addField(fields, QStringLiteral("Category"), expenseCategory_);
+    addField(fields, QStringLiteral("Date"), expenseDate_);
+    expenseLayout->addLayout(fields);
+    auto *tagsHeading = new QHBoxLayout;
+    tagsHeading->addWidget(makeLabel(QStringLiteral("Tags"), 12, true), 1);
+    auto *addTag = makeButton(QStringLiteral("Add tag"));
+    addTag->setObjectName(QStringLiteral("addExpenseTag"));
+    connect(addTag, &QPushButton::clicked, this, &BudgetView::addExpenseTag);
+    tagsHeading->addWidget(addTag);
+    expenseLayout->addLayout(tagsHeading);
+    auto *tagScroll = new QScrollArea;
+    tagScroll->setObjectName(QStringLiteral("expenseTagsScroll"));
+    tagScroll->setFrameShape(QFrame::NoFrame);
+    tagScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    tagScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    tagScroll->setWidgetResizable(true);
+    tagScroll->setFixedHeight(44);
+    expenseTags_ = new QWidget;
+    expenseTags_->setObjectName(QStringLiteral("expenseTags"));
+    expenseTags_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    expenseTagsLayout_ = new QHBoxLayout(expenseTags_);
+    expenseTagsLayout_->setContentsMargins(2, 3, 2, 3);
+    expenseTagsLayout_->setSpacing(6);
+    tagScroll->setWidget(expenseTags_);
+    expenseLayout->addWidget(tagScroll);
+    refreshExpenseTags();
+    expenseFeedback_ = makeLabel(QString(), 11);
+    expenseFeedback_->setObjectName(QStringLiteral("expenseFeedback"));
+    expenseFeedback_->setAccessibleDescription(QStringLiteral("Expense status"));
+    expenseFeedback_->setWordWrap(true);
+    expenseFeedback_->hide();
+    expenseLayout->addWidget(expenseFeedback_);
+
+    auto *saveExpenseButton = makeButton(QStringLiteral("Save expense"), true);
+    saveExpenseButton->setObjectName(QStringLiteral("saveExpense"));
+    saveExpenseButton->setMinimumHeight(44);
+    connect(saveExpenseButton, &QPushButton::clicked, this, &BudgetView::saveExpense);
+    connect(expenseAmount_, &QLineEdit::returnPressed, this, &BudgetView::saveExpense);
+    expenseLayout->addWidget(saveExpenseButton);
+    QWidget::setTabOrder(expenseAmount_, expenseCategory_);
+    QWidget::setTabOrder(expenseCategory_, expenseDate_);
+    QWidget::setTabOrder(expenseDate_, addTag);
+    QWidget::setTabOrder(addTag, saveExpenseButton);
+    return expenseBox;
+}
+
+void BudgetView::openExpenseSheet(QWidget *source) {
+    setInlineMessage(expenseFeedback_, {}, false);
+    const int uncategorized = expenseCategory_->findData(QString(), Qt::UserRole);
+    if (uncategorized >= 0) expenseCategory_->setCurrentIndex(uncategorized);
+    QRect bounds = rect();
+    bounds.setTop(pages_->y());
+    expenseSheet_->setGeometry(bounds);
+    expenseSheet_->open(source, expenseAmount_);
+}
+
+void BudgetView::saveExpense() {
+    if (!expenseSheet_->acceptsInput()) return;
+    if (controller_.addExpense(expenseAmount_->text(), expenseDate_->date(),
+                               expenseCategory_->currentData().toString(), pendingExpenseTags_)) {
+        pendingExpenseTags_.clear();
+        refreshExpenseTags();
+        expenseAmount_->clear();
+        setInlineMessage(feedback_, expenseFeedback_->text(), expenseFeedback_->property("error").toBool());
+        expenseSheet_->dismiss();
+    } else {
+        expenseAmount_->setFocus();
+    }
+}
+
+void BudgetView::addExpenseTag() {
+    const auto tag = promptForExpenseTag(this, pendingExpenseTags_);
+    if (!tag) return;
+    pendingExpenseTags_.append(*tag);
+    setInlineMessage(expenseFeedback_, {}, false);
+    refreshExpenseTags();
+}
+
+void BudgetView::refreshExpenseTags() {
+    while (QLayoutItem *item = expenseTagsLayout_->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    if (pendingExpenseTags_.isEmpty()) {
+        auto *empty = makeLabel(QStringLiteral("No tags added"), 11, false, true);
+        expenseTagsLayout_->addWidget(empty);
+    } else {
+        for (const QString &tag : pendingExpenseTags_) {
+            auto *bubble = makeLabel(tag, 11);
+            bubble->setTextFormat(Qt::PlainText);
+            bubble->setFixedHeight(22);
+            bubble->setObjectName(QStringLiteral("expenseTagBubble"));
+            bubble->setAccessibleName(QStringLiteral("Tag: %1").arg(tag));
+            bubble->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            expenseTagsLayout_->addWidget(bubble);
+        }
+    }
+    expenseTagsLayout_->addStretch();
+    expenseTags_->adjustSize();
+    expenseTags_->setFixedHeight(44);
+}
