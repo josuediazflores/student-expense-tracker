@@ -220,15 +220,30 @@ TEST_CASE("RingChart: clicking a slice selects it; clicking it again clears it")
     QObject::connect(&ring, &RingChart::sliceSelected, [&](int index) { last = index; });
     const QPointF point = onRing(ring, 200);
 
+    const auto click = [&](const QPointF &down, const QPointF &up) {
+        QMouseEvent press(QEvent::MouseButtonPress, down, ring.mapToGlobal(down),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&ring, &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, up, ring.mapToGlobal(up),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&ring, &release);
+    };
+    // Pressing alone selects nothing yet; the tap counts when it is released.
     QMouseEvent press(QEvent::MouseButtonPress, point, ring.mapToGlobal(point), Qt::LeftButton,
                       Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(&ring, &press);
+    CHECK(ring.selectedSlice() == -1);
+    QMouseEvent release(QEvent::MouseButtonRelease, point, ring.mapToGlobal(point),
+                        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&ring, &release);
     CHECK(ring.selectedSlice() == 1);
     CHECK(last == 1);
 
-    QMouseEvent again(QEvent::MouseButtonPress, point, ring.mapToGlobal(point), Qt::LeftButton,
-                      Qt::LeftButton, Qt::NoModifier);
-    QApplication::sendEvent(&ring, &again);
+    click(point, point);
+    CHECK(ring.selectedSlice() == -1);
+
+    // Letting go somewhere else (the middle of the ring) cancels the tap.
+    click(point, QPointF(100, 100));
     CHECK(ring.selectedSlice() == -1);
 }
 

@@ -81,7 +81,7 @@ bool showsAllAmounts(const BarChartData &data) {
 
 class BarLegend : public QWidget {
 public:
-    explicit BarLegend(BarChart *chart) : QWidget(chart), chart_(chart) {
+    explicit BarLegend(BarChart *chart) : QWidget(chart) {
         setObjectName(QStringLiteral("chartLegend"));
         setFixedHeight(QFontMetrics(chartFont(this), this).height() + 6);
     }
@@ -113,7 +113,6 @@ protected:
     }
 
 private:
-    BarChart *chart_;
     QStringList names_;
     QVector<QColor> colors_;
 };
@@ -518,10 +517,18 @@ void RingChart::paintEvent(QPaintEvent *) {
 }
 
 void RingChart::mousePressEvent(QMouseEvent *event) {
+    // The tap counts on release, so a swipe that starts on a slice doesn't select it.
+    pressedSlice_ = sliceAt(event->position());
+    event->accept();
+}
+
+void RingChart::mouseReleaseEvent(QMouseEvent *event) {
     const int index = sliceAt(event->position());
+    // Sliding off the slice before letting go cancels the tap.
+    if (index != pressedSlice_) return;
+    pressedSlice_ = -1;
     setSelectedSlice(index == selected_ ? -1 : index);
     if (selected_ >= 0) emit sliceSelected(selected_);
-    QWidget::mousePressEvent(event);
 }
 
 void RingChart::keyPressEvent(QKeyEvent *event) {

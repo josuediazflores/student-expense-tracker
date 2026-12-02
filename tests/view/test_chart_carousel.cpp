@@ -15,6 +15,7 @@
 #include <QScrollBar>
 #include <QToolButton>
 #include <QWheelEvent>
+#include <QtMath>
 
 namespace {
 struct Card {
@@ -61,6 +62,7 @@ void mouse(QWidget *target, QEvent::Type type, const QPoint &local, QPoint globa
 // A drag of dx pixels in four even steps that takes ms milliseconds from press to release.
 void timedDrag(QWidget *target, int dx, quint64 ms) {
     const QPoint start(target->width() / 2, target->height() / 2);
+    // The graph slides under the pointer, so the screen position is fixed at the press.
     const QPoint origin = target->mapToGlobal(start);
     const quint64 t0 = 1000;
     mouse(target, QEvent::MouseButtonPress, start, origin, t0);
@@ -78,18 +80,9 @@ void waitMs(int ms) {
     while (timer.elapsed() < ms) QApplication::processEvents(QEventLoop::AllEvents, 5);
 }
 
-// Drags across target by dx pixels in a few steps, the way a finger or mouse would.
-void drag(QWidget *target, int dx) {
-    const QPoint start(target->width() / 2, target->height() / 2);
-    // The graph slides under the pointer, so the screen position is fixed at the press.
-    const QPoint origin = target->mapToGlobal(start);
-    mouse(target, QEvent::MouseButtonPress, start, origin);
-    for (int step = 1; step <= 4; ++step) {
-        const QPoint moved(dx * step / 4, 0);
-        mouse(target, QEvent::MouseMove, start + moved, origin + moved);
-    }
-    mouse(target, QEvent::MouseButtonRelease, start + QPoint(dx, 0), origin + QPoint(dx, 0));
-}
+// Drags across target by dx pixels in a few steps, with no speed, so only the distance
+// decides.
+void drag(QWidget *target, int dx) { timedDrag(target, dx, 0); }
 
 void swipe(QWidget *target, int dx, int dy = 0, Qt::ScrollPhase phase = Qt::ScrollUpdate,
            quint64 time = 0) {
@@ -295,33 +288,18 @@ TEST_CASE("Graph card: a sideways trackpad swipe moves one graph; an up-down one
 }
 
 TEST_CASE("Graph card: a bar chart that can still scroll takes the trackpad swipe first") {
-    ChartCarousel carousel;
-    carousel.setAnimated(false);
-    carousel.resize(300, 300);
-    auto *bars = new BarChart;
-    BarChartData data;
-    data.seriesNames = {"Income", "Spent"};
-    data.topTick = "$10";
-    data.middleTick = "$5";
-    for (int i = 0; i < 12; ++i) data.groups.append({QString::number(i), {{0.5, "$5"}, {0.4, "$4"}}});
-    bars->setData(data);
-    carousel.addChart("first", "First", new QWidget);
-    carousel.addChart("months", "Months", bars);
-    carousel.addChart("last", "Last", new QWidget);
-    carousel.next();
-    carousel.show();
-    QApplication::processEvents();
-    auto *scroll = bars->findChild<QScrollArea *>("barChartScroll");
-    REQUIRE(scroll != nullptr);
-    REQUIRE(scroll->horizontalScrollBar()->value() == scroll->horizontalScrollBar()->maximum());
+    MonthsCard card;
+    QWidget *viewport = card.bars->findChild<QScrollArea *>("barChartScroll")->viewport();
+    REQUIRE(card.scroll->value() == card.scroll->maximum());
 
     // At the newest month, swiping toward older months scrolls the bars, not the card.
-    swipe(scroll->viewport(), 80);
-    CHECK(carousel.currentIndex() == 1);
+    swipe(viewport, 80);
+    CHECK(card.carousel.currentIndex() == 1);
+    CHECK(card.scroll->value() < card.scroll->maximum());
     // Back at the newest month, swiping the other way moves to the next graph.
-    scroll->horizontalScrollBar()->setValue(scroll->horizontalScrollBar()->maximum());
-    swipe(scroll->viewport(), -80);
-    CHECK(carousel.currentIndex() == 2);
+    card.scroll->setValue(card.scroll->maximum());
+    swipe(viewport, -80);
+    CHECK(card.carousel.currentIndex() == 2);
 }
 
 TEST_CASE("Graph card: a quick short flick turns the page; the same slow drag doesn't") {
@@ -462,4 +440,44 @@ TEST_CASE("Graph card: a long title is shortened instead of widening the card") 
     auto *title = carousel.findChild<QLabel *>("chartCarouselTitle");
     CHECK(title->text().endsWith(QChar(0x2026)));
     CHECK(title->accessibleName() == "Spending by category this semester so far, week by week");
+}
+
+TEST_CASE("Graph card: swiping across a ring doesn't also select a slice") {
+    ChartCarousel carousel;
+    carousel.setAnimated(false);
+    carousel.resize(390, 300);
+    auto *ring = new RingChart;
+    ring->setSlices({{3, "Food", "$30.00"}, {1, "Fun", "$10.00"}});
+    carousel.addChart("ring", "Ring", ring);
+    carousel.addChart("other", "Other", new QWidget);
+    carousel.show();
+    QApplication::processEvents();
+    int selections = 0;
+    QObject::connect(ring, &RingChart::sliceSelected, [&] { ++selections; });
+
+    // Start the drag on the ring itself, over the first slice.
+    const auto [from, to] = ring->sliceSpan(0);
+    const double angle = qDegreesToRadians((from + to) / 2);
+    const QRect box = ring->rect();
+    const double radius = qMin(box.width(), box.height()) / 2.0 - 12;
+    const QPoint onSlice(box.center().x() + int(radius * std::sin(angle)),
+                         box.center().y() - int(radius * std::cos(angle)));
+    REQUIRE(ring->sliceAt(onSlice) == 0);
+    const QPoint origin = ring->mapToGlobal(onSlice);
+    mouse(ring, QEvent::MouseButtonPress, onSlice, origin);
+    for (int step = 1; step <= 4; ++step) {
+        const QPoint moved(-50 * step, 0);
+        mouse(ring, QEvent::MouseMove, onSlice + moved, origin + moved);
+    }
+    mouse(ring, QEvent::MouseButtonRelease, onSlice + QPoint(-200, 0), origin + QPoint(-200, 0));
+    CHECK(carousel.currentIndex() == 1);
+    CHECK(selections == 0);
+    CHECK(ring->selectedSlice() == -1);
+
+    // A plain tap on the slice still selects it.
+    carousel.previous();
+    mouse(ring, QEvent::MouseButtonPress, onSlice);
+    mouse(ring, QEvent::MouseButtonRelease, onSlice);
+    CHECK(selections == 1);
+    CHECK(ring->selectedSlice() == 0);
 }

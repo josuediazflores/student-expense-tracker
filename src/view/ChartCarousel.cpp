@@ -3,7 +3,6 @@
 #include <QAbstractButton>
 #include <QAbstractScrollArea>
 #include <QtMath>
-#include <QEasingCurve>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
@@ -188,20 +187,16 @@ QString ChartCarousel::currentId() const {
     return current_ >= 0 ? pages_.at(current_).id : QString();
 }
 
-QWidget *ChartCarousel::chart(int index) const {
-    return index >= 0 && index < pages_.size() ? pages_.at(index).chart : nullptr;
-}
-
 void ChartCarousel::setCurrentIndex(int index) { changeTo(index, stripVelocity()); }
 
 void ChartCarousel::changeTo(int index, double velocity) {
     if (index < 0 || index >= pages_.size() || index == current_) {
         // A drag that didn't go far enough springs back.
-        moveStripTo(current_, animated_ && isVisible(), velocity);
+        moveStripTo(current_, slides(), velocity);
         return;
     }
     current_ = index;
-    moveStripTo(current_, animated_ && isVisible(), velocity);
+    moveStripTo(current_, slides(), velocity);
     updateChrome();
     emit currentChanged(current_);
 }
@@ -212,10 +207,13 @@ void ChartCarousel::setDefaultId(const QString &id) {
 }
 
 void ChartCarousel::showDefault() {
+    if (pages_.isEmpty()) return;
     int index = 0;
     for (int i = 0; i < pages_.size(); ++i)
-        if (!defaultId_.isEmpty() && pages_.at(i).id == defaultId_) index = i;
-    if (pages_.isEmpty()) return;
+        if (!defaultId_.isEmpty() && pages_.at(i).id == defaultId_) {
+            index = i;
+            break;
+        }
     const bool changed = index != current_;
     current_ = index;
     moveStripTo(current_, false);
@@ -381,7 +379,10 @@ bool ChartCarousel::handleWheel(QObject *target, QWheelEvent *event) {
     if (std::abs(wheelTotal_) >= kWheelStep) {
         wheelSpent_ = true;
         // Fingers moving left (a negative delta) bring in the next graph, like a page.
-        wheelTotal_ < 0 ? next() : previous();
+        if (wheelTotal_ < 0)
+            next();
+        else
+            previous();
         wheelTotal_ = 0;
     }
     event->accept();
@@ -409,87 +410,94 @@ bool ChartCarousel::eventFilter(QObject *watched, QEvent *event) {
         break;
     case QEvent::Wheel:
         return handleWheel(watched, static_cast<QWheelEvent *>(event));
-    case QEvent::MouseButtonPress: {
-        auto *mouse = static_cast<QMouseEvent *>(event);
-        if (mouse->button() != Qt::LeftButton || pages_.size() < 2) break;
-        pressed_ = true;
-        dragging_ = false;
-        pressPos_ = mouse->globalPosition().toPoint();
-        samples_.clear();
-        trackDrag(pressPos_.x(), mouse->timestamp());
-        // A finger on a sliding graph catches it where it is.
-        caught_ = slide_->state() == QAbstractAnimation::Running;
-        slide_->stop();
+    case QEvent::MouseButtonPress:
+        onPress(static_cast<QMouseEvent *>(event));
         break;
-    }
-    case QEvent::MouseMove: {
-        if (!pressed_) break;
-        auto *mouse = static_cast<QMouseEvent *>(event);
-        const QPoint moved = mouse->globalPosition().toPoint() - pressPos_;
-        if (!dragging_) {
-            if (std::abs(moved.x()) < kDragStart || std::abs(moved.x()) <= std::abs(moved.y()))
-                break;
-            dragging_ = true;
-            // The press landed on a graph part, such as a bar; it must not count as a tap.
-            if (auto *button = qobject_cast<QAbstractButton *>(watched)) button->setDown(false);
-            // A graph that can still scroll this way (older months) scrolls first; the card
-            // turns once it reaches its end, on the next swipe.
-            dragScroll_ = sidewaysScroller(watched, moved.x());
-            dragScrollStart_ = dragScroll_ ? dragScroll_->value() : 0;
-            // Follow the finger from where the strip is, even if it was caught mid-slide.
-            // The first few pixels only decided that this is a swipe, so they don't move it.
-            dragStartX_ = strip_->x() - (moved.x() > 0 ? kDragStart : -kDragStart);
-        }
-        if (dragScroll_) {
-            const int slop = moved.x() > 0 ? kDragStart : -kDragStart;
-            dragScroll_->setValue(dragScrollStart_ - (moved.x() - slop));
-            return true;
-        }
-        trackDrag(mouse->globalPosition().toPoint().x(), mouse->timestamp());
-        const int width = viewport_->width();
-        const int first = 0;
-        const int last = -(int(pages_.size()) - 1) * width;
-        double x = dragStartX_ + moved.x();
-        if (x > first) x = first + rubberBand(x - first, width);
-        if (x < last) x = last - rubberBand(last - x, width);
-        strip_->move(qRound(x), 0);
-        return true;
-    }
-    case QEvent::MouseButtonRelease: {
-        if (!pressed_) break;
-        pressed_ = false;
-        if (!dragging_) {
-            // A tap on a caught graph lets it finish its slide.
-            if (caught_) moveStripTo(current_, animated_ && isVisible());
-            caught_ = false;
-            break;
-        }
-        caught_ = false;
-        dragging_ = false;
-        if (dragScroll_) {
-            dragScroll_ = nullptr;
-            if (auto *button = qobject_cast<QAbstractButton *>(watched)) button->setDown(false);
-            return true;
-        }
-        auto *mouse = static_cast<QMouseEvent *>(event);
-        trackDrag(mouse->globalPosition().toPoint().x(), mouse->timestamp());
-        const double velocity = releaseVelocity();
-        // Decide by where the graph would coast to, not where the finger let go, so a quick
-        // short flick turns the page and a slow drag back cancels it.
-        const double offset = strip_->x() + current_ * viewport_->width();
-        const double landing = offset + velocity * kCoast;
-        const double needed = viewport_->width() * swipeThreshold;
-        if (landing <= -needed && current_ < pages_.size() - 1)
-            changeTo(current_ + 1, velocity);
-        else if (landing >= needed && current_ > 0)
-            changeTo(current_ - 1, velocity);
-        else
-            moveStripTo(current_, animated_ && isVisible(), velocity);
-        if (auto *button = qobject_cast<QAbstractButton *>(watched)) button->setDown(false);
-        return true;
-    }
+    case QEvent::MouseMove:
+        if (onMove(watched, static_cast<QMouseEvent *>(event))) return true;
+        break;
+    case QEvent::MouseButtonRelease:
+        if (onRelease(watched, static_cast<QMouseEvent *>(event))) return true;
+        break;
     default:
         break;
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void ChartCarousel::onPress(QMouseEvent *mouse) {
+    if (mouse->button() != Qt::LeftButton || pages_.size() < 2) return;
+    pressed_ = true;
+    dragging_ = false;
+    pressPos_ = mouse->globalPosition().toPoint();
+    samples_.clear();
+    trackDrag(pressPos_.x(), mouse->timestamp());
+    // A finger on a sliding graph catches it where it is.
+    caught_ = slide_->state() == QAbstractAnimation::Running;
+    slide_->stop();
+}
+
+bool ChartCarousel::onMove(QObject *watched, QMouseEvent *mouse) {
+    if (!pressed_) return false;
+    const QPoint moved = mouse->globalPosition().toPoint() - pressPos_;
+    if (!dragging_) {
+        if (std::abs(moved.x()) < kDragStart || std::abs(moved.x()) <= std::abs(moved.y()))
+            return false;
+        dragging_ = true;
+        // The press landed on a graph part, such as a bar; it must not count as a tap.
+        if (auto *button = qobject_cast<QAbstractButton *>(watched)) button->setDown(false);
+        // A graph that can still scroll this way (older months) scrolls first; the card
+        // turns once it reaches its end, on the next swipe.
+        dragScroll_ = sidewaysScroller(watched, moved.x());
+        dragScrollStart_ = dragScroll_ ? dragScroll_->value() : 0;
+        // Follow the finger from where the strip is, even if it was caught mid-slide.
+        // The first few pixels only decided that this is a swipe, so they don't move it.
+        dragStartX_ = strip_->x() - (moved.x() > 0 ? kDragStart : -kDragStart);
+    }
+    if (dragScroll_) {
+        const int slop = moved.x() > 0 ? kDragStart : -kDragStart;
+        dragScroll_->setValue(dragScrollStart_ - (moved.x() - slop));
+        return true;
+    }
+    trackDrag(mouse->globalPosition().toPoint().x(), mouse->timestamp());
+    const int width = viewport_->width();
+    const int first = 0;
+    const int last = -(int(pages_.size()) - 1) * width;
+    double x = dragStartX_ + moved.x();
+    if (x > first) x = first + rubberBand(x - first, width);
+    if (x < last) x = last - rubberBand(last - x, width);
+    strip_->move(qRound(x), 0);
+    return true;
+}
+
+bool ChartCarousel::onRelease(QObject *watched, QMouseEvent *mouse) {
+    if (!pressed_) return false;
+    pressed_ = false;
+    const bool wasCaught = caught_;
+    caught_ = false;
+    if (!dragging_) {
+        // A tap on a caught graph lets it finish its slide.
+        if (wasCaught) moveStripTo(current_, slides());
+        return false;
+    }
+    dragging_ = false;
+    if (auto *button = qobject_cast<QAbstractButton *>(watched)) button->setDown(false);
+    if (dragScroll_) {
+        dragScroll_ = nullptr;
+        return true;
+    }
+    trackDrag(mouse->globalPosition().toPoint().x(), mouse->timestamp());
+    const double velocity = releaseVelocity();
+    // Decide by where the graph would coast to, not where the finger let go, so a quick
+    // short flick turns the page and a slow drag back cancels it.
+    const double offset = strip_->x() + current_ * viewport_->width();
+    const double landing = offset + velocity * kCoast;
+    const double needed = viewport_->width() * swipeThreshold;
+    if (landing <= -needed && current_ < pages_.size() - 1)
+        changeTo(current_ + 1, velocity);
+    else if (landing >= needed && current_ > 0)
+        changeTo(current_ - 1, velocity);
+    else
+        moveStripTo(current_, slides(), velocity);
+    return true;
 }

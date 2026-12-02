@@ -10,6 +10,7 @@
 #include <QWidget>
 
 class QLabel;
+class QMouseEvent;
 class QVariantAnimation;
 class QToolButton;
 class QHBoxLayout;
@@ -27,7 +28,6 @@ public:
     int count() const { return int(pages_.size()); }
     int currentIndex() const { return current_; }
     QString currentId() const;
-    QWidget *chart(int index) const;
 
     // Moves to a graph. Out-of-range indexes are ignored.
     void setCurrentIndex(int index);
@@ -68,6 +68,13 @@ private:
         QWidget *chart;
     };
     void toggleDefault();
+    // Whether moves between graphs slide (animations on and the card on screen) or jump.
+    bool slides() const { return animated_ && isVisible(); }
+    // The drag on a graph: press, move, release. Move and release return true when they
+    // used the event, so the graph under the finger doesn't also see it.
+    void onPress(QMouseEvent *mouse);
+    bool onMove(QObject *watched, QMouseEvent *mouse);
+    bool onRelease(QObject *watched, QMouseEvent *mouse);
     // Makes index current and slides there, starting at velocity.
     void changeTo(int index, double velocity);
     void layoutStrip();

@@ -87,7 +87,8 @@ struct RingSlice {
 
 // A ring of slices starting at 12 o'clock and going clockwise. With a total larger than
 // the slices add up to, the rest shows as an empty track (a budget's "left to spend").
-// Arrow keys move between slices; Escape clears the selection.
+// A tap selects a slice (on release, so swiping across it doesn't); arrow keys move between
+// slices; Escape clears the selection.
 class RingChart : public QWidget {
     Q_OBJECT
 public:
@@ -117,6 +118,7 @@ signals:
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
@@ -133,4 +135,5 @@ private:
     QColor track_;
     QColor muted_;
     int selected_ = -1;
+    int pressedSlice_ = -1;  // where a tap started, until it is released
 };
