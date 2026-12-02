@@ -99,8 +99,9 @@ public:
     void setColors(const QVector<QColor> &sliceColors, const QColor &track, const QColor &muted);
     void setSelectedSlice(int index);
     int selectedSlice() const { return selected_; }
-    // The slice under a point in widget coordinates, or -1 (outside the ring, a gap, or
-    // the empty track).
+    // The slice under a point in widget coordinates, or -1 (outside the ring, the middle,
+    // or the empty track). A point in the thin gap between two slices counts as the slice
+    // whose span it falls in.
     int sliceAt(const QPointF &point) const;
     // The angles, in degrees clockwise from 12 o'clock, that slice index covers.
     std::pair<double, double> sliceSpan(int index) const;

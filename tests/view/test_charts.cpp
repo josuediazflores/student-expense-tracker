@@ -267,3 +267,81 @@ TEST_CASE("RingChart: a slice is painted in its color at 12 o'clock") {
     const QPointF point = onRing(ring, 20);
     CHECK(image.pixelColor(point.toPoint()) == QColor("#257de0"));
 }
+
+TEST_CASE("Charts: each has a default accessible name a page can replace") {
+    BarChart bars;
+    RingChart ring;
+    CHECK(bars.accessibleName() == "Bar chart");
+    CHECK(ring.accessibleName() == "Ring chart");
+    ring.setAccessibleName("Spending by category");
+    ring.setSlices({{1, "Food", "$1.00"}});
+    CHECK(ring.accessibleName() == "Spending by category");
+}
+
+TEST_CASE("RingChart: arrow keys skip slices with nothing to show") {
+    RingChart ring;
+    ring.setSlices({{0, "Empty", "$0.00"}, {1, "Food", "$1.00"}, {0, "None", "$0.00"},
+                    {1, "Fun", "$1.00"}});
+    const auto press = [&](int key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(&ring, &event);
+    };
+    press(Qt::Key_Right);
+    CHECK(ring.selectedSlice() == 1);
+    press(Qt::Key_Right);
+    CHECK(ring.selectedSlice() == 3);
+    press(Qt::Key_Right);
+    CHECK(ring.selectedSlice() == 1);
+    press(Qt::Key_Left);
+    CHECK(ring.selectedSlice() == 3);
+
+    ring.setSlices({{0, "Empty", "$0.00"}});
+    ring.setSelectedSlice(-1);
+    press(Qt::Key_Right);
+    CHECK(ring.selectedSlice() == -1);
+}
+
+TEST_CASE("RingChart: neighboring slices have a gap that shows the track") {
+    RingChart ring;
+    ring.resize(200, 200);
+    ring.setColors({QColor("#ff0000"), QColor("#0000ff")}, QColor("#00ff00"), QColor("#60606b"));
+    ring.setSlices({{1, "A", "$1.00"}, {1, "B", "$1.00"}});
+    const QImage image = ring.grab().toImage();
+    // The boundaries at 12 and 6 o'clock show the track; the middles show each slice.
+    CHECK(image.pixelColor(onRing(ring, 0).toPoint()) == QColor("#00ff00"));
+    CHECK(image.pixelColor(onRing(ring, 180).toPoint()) == QColor("#00ff00"));
+    CHECK(image.pixelColor(onRing(ring, 90).toPoint()) == QColor("#ff0000"));
+    CHECK(image.pixelColor(onRing(ring, 270).toPoint()) == QColor("#0000ff"));
+}
+
+TEST_CASE("BarChart: bar tops are rounded and bottoms sit flat on the baseline") {
+    BarChart chart;
+    chart.resize(390, 180);
+    chart.setColors({QColor("#ff0000")}, QColor("#dcdce3"), QColor("#60606b"));
+    BarChartData data;
+    data.seriesNames = {"Spent"};
+    data.topTick = "$10";
+    data.middleTick = "$5";
+    data.groups = {{"A", {{1, ""}}}};  // one full-height bar, no amount label
+    chart.setData(data);
+    chart.show();
+    process();
+    const QImage image = chart.grab().toImage();
+    // Find the bar's columns and rows of solid red.
+    int left = image.width(), right = -1, top = image.height(), bottom = -1;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (image.pixelColor(x, y) == QColor("#ff0000")) {
+                left = qMin(left, x);
+                right = qMax(right, x);
+                top = qMin(top, y);
+                bottom = qMax(bottom, y);
+            }
+    REQUIRE(right > left);
+    // The top corners are cut by the rounding, the middle of the top edge is not.
+    CHECK(image.pixelColor(left, top) != QColor("#ff0000"));
+    CHECK(image.pixelColor(right, top) != QColor("#ff0000"));
+    CHECK(image.pixelColor((left + right) / 2, top) == QColor("#ff0000"));
+    // A bottom corner, a few pixels in, is solid: the base is nearly square.
+    CHECK(image.pixelColor(left + 2, bottom - 2) == QColor("#ff0000"));
+}

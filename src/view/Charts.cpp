@@ -256,6 +256,8 @@ private:
 
 BarChart::BarChart(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("barChart"));
+    // Pages give it a specific name, such as "Income vs. spend by month".
+    setAccessibleName(QStringLiteral("Bar chart"));
     setMinimumHeight(150);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -380,6 +382,8 @@ bool BarChart::eventFilter(QObject *watched, QEvent *event) {
 
 RingChart::RingChart(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("ringChart"));
+    // Pages give it a specific name, such as "Spending by category".
+    setAccessibleName(QStringLiteral("Ring chart"));
     setFocusPolicy(Qt::StrongFocus);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     track_ = palette().color(QPalette::Mid);
@@ -525,16 +529,25 @@ void RingChart::mousePressEvent(QMouseEvent *event) {
 
 void RingChart::keyPressEvent(QKeyEvent *event) {
     const int count = int(slices_.size());
-    if (count == 0) return QWidget::keyPressEvent(event);
+    // Arrows step over slices with nothing to show, since they take no room on the ring.
+    const auto step = [&](int direction) {
+        int index = selected_;
+        for (int tries = 0; tries < count; ++tries) {
+            index = index < 0 ? (direction > 0 ? 0 : count - 1) : (index + direction + count) % count;
+            if (slices_.at(index).value > 0) return index;
+        }
+        return -1;
+    };
     switch (event->key()) {
     case Qt::Key_Right:
     case Qt::Key_Down:
-        setSelectedSlice((selected_ + 1) % count);
-        break;
     case Qt::Key_Left:
-    case Qt::Key_Up:
-        setSelectedSlice(selected_ <= 0 ? count - 1 : selected_ - 1);
+    case Qt::Key_Up: {
+        const int next = step(event->key() == Qt::Key_Right || event->key() == Qt::Key_Down ? 1 : -1);
+        if (next < 0) return QWidget::keyPressEvent(event);
+        setSelectedSlice(next);
         break;
+    }
     case Qt::Key_Escape:
         if (selected_ < 0) return QWidget::keyPressEvent(event);
         setSelectedSlice(-1);
