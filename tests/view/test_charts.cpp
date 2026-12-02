@@ -1,0 +1,269 @@
+// The bar and ring chart widgets: selection, scrolling, hit testing, and what screen
+// readers hear. Rendering is checked by grabbing the widget offscreen.
+#include "doctest.h"
+
+#include "Charts.h"
+
+#include <QApplication>
+#include <QImage>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QtMath>
+
+#include <set>
+
+namespace {
+BarChartData incomeVsSpend(int months) {
+    BarChartData data;
+    data.seriesNames = {"Income", "Spent"};
+    data.topTick = "$1,500";
+    data.middleTick = "$750";
+    for (int i = 0; i < months; ++i)
+        data.groups.append({QStringLiteral("M%1").arg(i + 1),
+                            {{0.8, "$1,200.00"}, {0.5, "$750.00"}}});
+    return data;
+}
+
+BarChartData weekly() {
+    BarChartData data;
+    data.seriesNames = {"Spent"};
+    data.topTick = "$50";
+    data.middleTick = "$25";
+    data.groups = {{"Nov 5", {{0, "$0.00"}}}, {"Nov 12", {{1, "$42.50"}}}};
+    return data;
+}
+
+void process() { QApplication::processEvents(); }
+
+QPointF onRing(const RingChart &ring, double degrees) {
+    // The ring's centerline sits half a thickness plus 3px inside the widget's edge.
+    const qreal side = qMin(ring.width(), ring.height());
+    const qreal thickness = qMax(10.0, side * 0.11);
+    const qreal radius = side / 2 - thickness / 2 - 3;
+    const double radians = qDegreesToRadians(degrees);
+    return {ring.width() / 2.0 + radius * std::sin(radians),
+            ring.height() / 2.0 - radius * std::cos(radians)};
+}
+}  // namespace
+
+TEST_CASE("Chart colors: eight different colors, stepped separately for dark mode") {
+    const auto light = chartCategoryColors(false);
+    const auto dark = chartCategoryColors(true);
+    REQUIRE(light.size() == 8);
+    REQUIRE(dark.size() == 8);
+    std::set<QRgb> unique;
+    for (const QColor &color : light) unique.insert(color.rgb());
+    CHECK(unique.size() == 8);
+    CHECK(light.first() != dark.first());
+}
+
+TEST_CASE("BarChart: one button per group, named for screen readers") {
+    BarChart chart;
+    chart.resize(390, 180);
+    chart.setData(incomeVsSpend(3));
+    REQUIRE(chart.groupCount() == 3);
+    REQUIRE(chart.groupButton(0) != nullptr);
+    CHECK(chart.groupButton(0)->accessibleName() == "M1: Income $1,200.00, Spent $750.00");
+    CHECK(chart.groupButton(3) == nullptr);
+    CHECK(chart.accessibleDescription().startsWith("M1: Income $1,200.00, Spent $750.00. M2:"));
+
+    chart.setData(weekly());
+    CHECK(chart.groupCount() == 2);
+    // A single series reads as just the amount.
+    CHECK(chart.groupButton(1)->accessibleName() == "Nov 12: $42.50");
+}
+
+TEST_CASE("BarChart: clicking a group selects it and says which") {
+    BarChart chart;
+    chart.resize(390, 180);
+    chart.setData(incomeVsSpend(4));
+    int selected = -1;
+    int emitted = 0;
+    QObject::connect(&chart, &BarChart::groupSelected, [&](int index) {
+        selected = index;
+        ++emitted;
+    });
+
+    chart.groupButton(2)->click();
+
+    CHECK(emitted == 1);
+    CHECK(selected == 2);
+    CHECK(chart.selectedGroup() == 2);
+}
+
+TEST_CASE("BarChart: an out-of-range selection clears it, and so does losing that group") {
+    BarChart chart;
+    chart.setData(incomeVsSpend(4));
+    chart.setSelectedGroup(3);
+    CHECK(chart.selectedGroup() == 3);
+    chart.setSelectedGroup(9);
+    CHECK(chart.selectedGroup() == -1);
+
+    chart.setSelectedGroup(3);
+    chart.setData(incomeVsSpend(2));
+    CHECK(chart.selectedGroup() == -1);
+}
+
+TEST_CASE("BarChart: the legend shows only for two series") {
+    BarChart chart;
+    chart.resize(390, 180);
+    chart.show();
+    chart.setData(incomeVsSpend(2));
+    process();
+    auto *legend = chart.findChild<QWidget *>("chartLegend");
+    REQUIRE(legend != nullptr);
+    const auto legendVisible = [&] { return legend->isVisible(); };
+    CHECK(legendVisible());
+    chart.setData(weekly());
+    process();
+    CHECK_FALSE(legendVisible());
+}
+
+TEST_CASE("BarChart: twelve months scroll sideways and start at the newest") {
+    BarChart chart;
+    chart.resize(300, 180);
+    chart.show();
+    chart.setData(incomeVsSpend(12));
+    process();
+    auto *scroll = chart.findChild<QScrollArea *>("barChartScroll");
+    REQUIRE(scroll != nullptr);
+    CHECK(scroll->widget()->width() >= 12 * BarChart::minimumGroupWidth);
+    CHECK(scroll->horizontalScrollBar()->maximum() > 0);
+    CHECK(scroll->horizontalScrollBar()->value() == scroll->horizontalScrollBar()->maximum());
+
+    // Selecting the oldest month scrolls it into view.
+    chart.setSelectedGroup(0);
+    process();
+    CHECK(scroll->horizontalScrollBar()->value() == 0);
+}
+
+TEST_CASE("BarChart: four weeks fit without scrolling") {
+    BarChart chart;
+    chart.resize(390, 180);
+    chart.show();
+    chart.setData(weekly());
+    process();
+    auto *scroll = chart.findChild<QScrollArea *>("barChartScroll");
+    REQUIRE(scroll != nullptr);
+    CHECK(scroll->horizontalScrollBar()->maximum() == 0);
+}
+
+TEST_CASE("BarChart: a bar is painted in its series color, and an empty chart paints") {
+    BarChart chart;
+    chart.resize(390, 180);
+    chart.setColors({QColor("#257de0"), QColor("#f47230")}, QColor("#dcdce3"), QColor("#60606b"));
+    chart.show();
+    BarChartData data = weekly();
+    chart.setData(data);
+    process();
+    const QImage image = chart.grab().toImage();
+    // Somewhere in the right half (Nov 12, a full-height bar) is the series color.
+    bool found = false;
+    for (int x = image.width() / 2; x < image.width() && !found; ++x)
+        for (int y = image.height() / 3; y < image.height() * 2 / 3 && !found; ++y)
+            found = image.pixelColor(x, y) == QColor("#257de0");
+    CHECK(found);
+
+    chart.setData({});
+    CHECK(chart.groupCount() == 0);
+    CHECK_FALSE(chart.grab().isNull());
+}
+
+TEST_CASE("RingChart: slices start at 12 o'clock and go clockwise in proportion") {
+    RingChart ring;
+    ring.setSlices({{1, "Food", "$1.00"}, {1, "Fun", "$1.00"}, {2, "Rent", "$2.00"}});
+    CHECK(ring.sliceSpan(0) == std::pair<double, double>{0, 90});
+    CHECK(ring.sliceSpan(1) == std::pair<double, double>{90, 180});
+    CHECK(ring.sliceSpan(2) == std::pair<double, double>{180, 360});
+    CHECK(ring.sliceSpan(3) == std::pair<double, double>{0, 0});
+}
+
+TEST_CASE("RingChart: a total larger than the slices leaves an empty track") {
+    RingChart ring;
+    ring.setSlices({{25, "Spent", "$25.00"}}, 100);
+    CHECK(ring.sliceSpan(0) == std::pair<double, double>{0, 90});
+    // Spending past the total fills the ring instead of wrapping around.
+    ring.setSlices({{150, "Spent", "$150.00"}}, 100);
+    CHECK(ring.sliceSpan(0) == std::pair<double, double>{0, 360});
+}
+
+TEST_CASE("RingChart: negative and zero values take no room, and an all-zero ring is empty") {
+    RingChart ring;
+    ring.setSlices({{-5, "Refund", "-$5.00"}, {3, "Food", "$3.00"}});
+    CHECK(ring.sliceSpan(0) == std::pair<double, double>{0, 0});
+    CHECK(ring.sliceSpan(1) == std::pair<double, double>{0, 360});
+    ring.setSlices({{0, "Food", "$0.00"}});
+    CHECK(ring.sliceSpan(0) == std::pair<double, double>{0, 0});
+    ring.resize(200, 200);
+    CHECK_FALSE(ring.grab().isNull());
+}
+
+TEST_CASE("RingChart: a point finds its slice, and the middle and the track find none") {
+    RingChart ring;
+    ring.resize(200, 200);
+    ring.setSlices({{1, "Food", "$1.00"}, {1, "Fun", "$1.00"}}, 4);
+    CHECK(ring.sliceAt(onRing(ring, 45)) == 0);
+    CHECK(ring.sliceAt(onRing(ring, 135)) == 1);
+    CHECK(ring.sliceAt(onRing(ring, 270)) == -1);  // the empty track
+    CHECK(ring.sliceAt(QPointF(100, 100)) == -1);  // the center
+    CHECK(ring.sliceAt(QPointF(2, 2)) == -1);      // the corner, outside the ring
+}
+
+TEST_CASE("RingChart: clicking a slice selects it; clicking it again clears it") {
+    RingChart ring;
+    ring.resize(200, 200);
+    ring.setSlices({{1, "Food", "$1.00"}, {1, "Fun", "$1.00"}});
+    int last = -2;
+    QObject::connect(&ring, &RingChart::sliceSelected, [&](int index) { last = index; });
+    const QPointF point = onRing(ring, 200);
+
+    QMouseEvent press(QEvent::MouseButtonPress, point, ring.mapToGlobal(point), Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&ring, &press);
+    CHECK(ring.selectedSlice() == 1);
+    CHECK(last == 1);
+
+    QMouseEvent again(QEvent::MouseButtonPress, point, ring.mapToGlobal(point), Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&ring, &again);
+    CHECK(ring.selectedSlice() == -1);
+}
+
+TEST_CASE("RingChart: arrow keys move between slices and wrap; Escape clears") {
+    RingChart ring;
+    ring.setSlices({{1, "Food", "$1.00"}, {1, "Fun", "$1.00"}, {1, "Rent", "$1.00"}});
+    const auto press = [&](int key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(&ring, &event);
+    };
+    press(Qt::Key_Right);
+    CHECK(ring.selectedSlice() == 0);
+    press(Qt::Key_Left);
+    CHECK(ring.selectedSlice() == 2);
+    press(Qt::Key_Right);
+    CHECK(ring.selectedSlice() == 0);
+    press(Qt::Key_Escape);
+    CHECK(ring.selectedSlice() == -1);
+}
+
+TEST_CASE("RingChart: screen readers hear the center, every slice, and the selection") {
+    RingChart ring;
+    ring.setCenter("Left to spend", "$667.50");
+    ring.setSlices({{32.5, "Spent", "$32.50"}}, 700);
+    CHECK(ring.accessibleDescription() == "Left to spend $667.50. Spent $32.50");
+    ring.setSelectedSlice(0);
+    CHECK(ring.accessibleDescription().endsWith("Selected: Spent"));
+}
+
+TEST_CASE("RingChart: a slice is painted in its color at 12 o'clock") {
+    RingChart ring;
+    ring.resize(200, 200);
+    ring.setColors({QColor("#257de0")}, QColor("#ededf2"), QColor("#60606b"));
+    ring.setSlices({{1, "Food", "$1.00"}, {1, "Fun", "$1.00"}});
+    const QImage image = ring.grab().toImage();
+    const QPointF point = onRing(ring, 20);
+    CHECK(image.pixelColor(point.toPoint()) == QColor("#257de0"));
+}
