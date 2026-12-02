@@ -75,6 +75,7 @@ private:
     void closeExpenseEditor();
     void rebuildExpenseHistoryFilters(const QStringList &activeCategories);
     void refreshExpenseHistoryFilters();
+    void updateExpenseHistoryFilterButton();
     void openExpenseSheet(QWidget *source);
     void showHome(const BudgetScreen &screen);
     void applyAppearance();
@@ -150,6 +151,7 @@ private:
     QTableWidget *expensesTable_;
     QLineEdit *historyTagSearch_ = nullptr;
     QGridLayout *historyCategoryFilters_ = nullptr;
+    QPushButton *historyToggleAllCategories_ = nullptr;
     QHash<QString, QCheckBox *> historyCategoryChecks_;
     QCheckBox *historyUncategorizedCheck_ = nullptr;
     QCheckBox *historyNoActiveBudgetCheck_ = nullptr;

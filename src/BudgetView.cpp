@@ -39,6 +39,7 @@
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -1862,7 +1863,13 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     historyTagSearch_->setPlaceholderText(QStringLiteral("Search tags"));
     historyTagSearch_->setClearButtonEnabled(true);
     history->addWidget(historyTagSearch_);
-    history->addWidget(makeLabel(QStringLiteral("Filter by category"), 11, true));
+    auto *filterHeading = new QHBoxLayout;
+    filterHeading->addWidget(makeLabel(QStringLiteral("Filter by category"), 11, true), 1);
+    historyToggleAllCategories_ = makeButton(QStringLiteral("Deselect all"));
+    historyToggleAllCategories_->setObjectName(QStringLiteral("toggleAllExpenseCategories"));
+    historyToggleAllCategories_->setMinimumHeight(28);
+    filterHeading->addWidget(historyToggleAllCategories_);
+    history->addLayout(filterHeading);
     historyCategoryFilters_ = new QGridLayout;
     historyCategoryFilters_->setContentsMargins(0, 0, 0, 0);
     historyCategoryFilters_->setHorizontalSpacing(12);
@@ -1870,6 +1877,17 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     history->addLayout(historyCategoryFilters_);
     connect(historyTagSearch_, &QLineEdit::textChanged, this,
             [this] { refreshExpenseHistoryFilters(); });
+    connect(historyToggleAllCategories_, &QPushButton::clicked, this, [this] {
+        const bool anyUnchecked = std::any_of(
+            historyCategoryChecks_.cbegin(), historyCategoryChecks_.cend(),
+            [](QCheckBox *check) { return !check->isChecked(); });
+        for (QCheckBox *check : historyCategoryChecks_) {
+            const QSignalBlocker blocker(check);
+            check->setChecked(anyUnchecked);
+        }
+        updateExpenseHistoryFilterButton();
+        refreshExpenseHistoryFilters();
+    });
     auto *editExpense = makeButton(QStringLiteral("Edit expense"));
     editExpense->setObjectName(QStringLiteral("editExpenseAction"));
     editExpense->setEnabled(false);
@@ -1951,7 +1969,10 @@ void BudgetView::rebuildExpenseHistoryFilters(const QStringList &activeCategorie
         check->setChecked(checked);
         historyCategoryFilters_->addWidget(check, index / 3, index % 3);
         connect(check, &QCheckBox::toggled, this,
-                [this] { refreshExpenseHistoryFilters(); });
+                [this] {
+                    updateExpenseHistoryFilterButton();
+                    refreshExpenseHistoryFilters();
+                });
         historyCategoryChecks_.insert(key, check);
     };
 
@@ -1967,7 +1988,18 @@ void BudgetView::rebuildExpenseHistoryFilters(const QStringList &activeCategorie
               showNoActiveBudget);
     historyNoActiveBudgetCheck_ =
         historyCategoryChecks_.value(QStringLiteral("special:no-active-budget"));
+    updateExpenseHistoryFilterButton();
     refreshExpenseHistoryFilters();
+}
+
+void BudgetView::updateExpenseHistoryFilterButton() {
+    if (!historyToggleAllCategories_) return;
+    const bool allChecked = std::all_of(
+        historyCategoryChecks_.cbegin(), historyCategoryChecks_.cend(),
+        [](QCheckBox *check) { return check->isChecked(); });
+    historyToggleAllCategories_->setText(
+        allChecked ? QStringLiteral("Deselect all") : QStringLiteral("Select all"));
+    historyToggleAllCategories_->setAccessibleName(historyToggleAllCategories_->text());
 }
 
 void BudgetView::refreshExpenseHistoryFilters() {
