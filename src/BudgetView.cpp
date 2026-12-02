@@ -1894,13 +1894,18 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     historyDayFilter_->addItem(QStringLiteral("Any day"), 0);
     historyMonthFilter_->setEnabled(false);
     historyDayFilter_->setEnabled(false);
+    auto *resetDates = makeButton(QStringLiteral("Reset dates"));
+    resetDates->setObjectName(QStringLiteral("resetExpenseHistoryDates"));
+    resetDates->setAccessibleName(QStringLiteral("Reset date filters"));
+    resetDates->setMinimumHeight(34);
+    dateFilters->addWidget(resetDates, 0, Qt::AlignBottom);
     history->addLayout(dateFilters);
     auto *filterHeading = new QHBoxLayout;
     filterHeading->addWidget(makeLabel(QStringLiteral("Filter by category"), 11, true), 1);
     historyToggleAllCategories_ = makeButton(QStringLiteral("Deselect all"));
     historyToggleAllCategories_->setObjectName(QStringLiteral("toggleAllExpenseCategories"));
     historyToggleAllCategories_->setMinimumHeight(28);
-    historyToggleAllCategories_->setFixedWidth(historyToggleAllCategories_->sizeHint().width());
+    historyToggleAllCategories_->setFixedWidth(140);
     filterHeading->addWidget(historyToggleAllCategories_);
     history->addLayout(filterHeading);
     historyCategoryFilters_ = new QGridLayout;
@@ -1922,6 +1927,12 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
             });
     connect(historyDayFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] { refreshExpenseHistoryFilters(); });
+    connect(resetDates, &QPushButton::clicked, this, [this] {
+        const QSignalBlocker blocker(historyYearFilter_);
+        historyYearFilter_->setCurrentIndex(0);
+        updateExpenseHistoryMonthOptions(true);
+        refreshExpenseHistoryFilters();
+    });
     connect(historyToggleAllCategories_, &QPushButton::clicked, this, [this] {
         const bool anyUnchecked = std::any_of(
             historyCategoryChecks_.cbegin(), historyCategoryChecks_.cend(),
