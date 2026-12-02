@@ -27,7 +27,7 @@ target_link_libraries(budget_controller PUBLIC budget_model budget_store Qt6::Co
 
 # The GUI application.
 # Painted chart widgets, shared by the pages and tested on their own.
-add_library(budget_charts STATIC src/view/Charts.cpp)
+add_library(budget_charts STATIC src/view/Charts.cpp src/view/ChartCarousel.cpp)
 target_include_directories(budget_charts PUBLIC src/view)
 target_link_libraries(budget_charts PUBLIC Qt6::Widgets)
 
