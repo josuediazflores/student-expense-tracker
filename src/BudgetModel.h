@@ -40,7 +40,12 @@ struct Expense {
     QDate date;
     QString category;  // trimmed; empty means uncategorized (saved before categories existed)
     QStringList tags;  // trimmed, non-empty, and unique without regard to case
+    QString name;  // trimmed, at most maxExpenseNameLength; empty for unnamed expenses
+    QString note;  // trimmed, at most maxExpenseNoteLength
 };
+
+constexpr qsizetype maxExpenseNameLength = 60;
+constexpr qsizetype maxExpenseNoteLength = 500;
 
 class BudgetModel {
 public:
@@ -85,6 +90,9 @@ public:
                     QString *error = nullptr);
     bool addExpense(const QString &amountDollars, const QDate &date, const QString &category,
                     const QStringList &tags, QString *error = nullptr);
+    bool addExpense(const QString &amountDollars, const QDate &date, const QString &category,
+                    const QStringList &tags, const QString &name, const QString &note,
+                    QString *error = nullptr);
 
 private:
     template <typename Amount>
@@ -113,9 +121,13 @@ public:
 
     bool replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
                         const QString &category, QString *error = nullptr);
+    // The overloads without a name and note keep the expense's current ones.
     bool replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
                         const QString &category, const QStringList &tags,
                         QString *error = nullptr);
+    bool replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
+                        const QString &category, const QStringList &tags, const QString &name,
+                        const QString &note, QString *error = nullptr);
     const QVector<Expense> &expenses() const { return expenses_; }  // entry order
     // Removes one expense and its exact amount from total spending; the rest keep their order.
     bool removeExpense(qsizetype index, QString *error = nullptr);
@@ -127,7 +139,8 @@ private:
     static bool checkBudget(const Budget &budget, qint64 otherBudgetsCents, QString *error);
     // index == expenses_.size() appends. Replacements keep their original entry order.
     bool writeExpense(qsizetype index, const QString &amountDollars, const QDate &date,
-                      const QString &category, const QStringList &tags, QString *error);
+                      const QString &category, const QStringList &tags, const QString &name,
+                      const QString &note, QString *error);
     QVector<Budget> budgets_;
     QVector<Expense> expenses_;
     std::optional<IncomePlan> incomePlan_;

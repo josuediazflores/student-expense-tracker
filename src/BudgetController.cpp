@@ -110,7 +110,7 @@ QString formatPeriod(const Budget &budget) {
 ExpenseRow formatExpense(const Expense &expense) {
     return {formatDate(expense.date), formatMoney(expense.amountCents),
             expense.category.isEmpty() ? QStringLiteral("Uncategorized") : expense.category,
-            expense.tags, expense.date, expense.amountCents.toDollarsString()};
+            expense.tags, expense.date, expense.amountCents.toDollarsString(), expense.name};
 }
 
 bool matchesBudget(const Expense &expense, const Budget &budget) {
@@ -477,9 +477,10 @@ bool BudgetController::updateBudget(int shownRow, const QString &category,
 }
 
 bool BudgetController::addExpense(const QString &amountText, const QDate &date,
-                                  const QString &category, const QStringList &tags) {
+                                  const QString &category, const QStringList &tags,
+                                  const QString &name) {
     QString error;
-    if (!model_.addExpense(amountText, date, category, tags, &error))
+    if (!model_.addExpense(amountText, date, category, tags, name, QString(), &error))
         return commitAndShow(false, error, {});
     return showSavedExpense(model_.expenses().size() - 1, QStringLiteral("Expense saved."));
 }
@@ -489,7 +490,7 @@ std::optional<ExpenseForm> BudgetController::expenseForm(int shownRow) const {
     if (shownRow < 0 || shownRow >= order.size()) return std::nullopt;
     const Expense &expense = model_.expenses().at(order.at(shownRow));
     return ExpenseForm{expense.amountCents.toDollarsString(), expense.date, expense.category,
-                       expense.tags};
+                       expense.tags, expense.name, expense.note};
 }
 
 bool BudgetController::updateExpense(int shownRow, const QString &amountText, const QDate &date,
@@ -504,6 +505,18 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
     QString error;
     if (!model_.replaceExpense(index, amountText, date, category, tags, &error))
+        return commitAndShow(false, error, {});
+    return showSavedExpense(index, QStringLiteral("Expense updated."));
+}
+
+bool BudgetController::updateExpense(int shownRow, const QString &amountText, const QDate &date,
+                                     const QString &category, const QStringList &tags,
+                                     const QString &name) {
+    const auto order = shownExpenseOrder();
+    const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
+    const QString note = index >= 0 ? model_.expenses().at(index).note : QString();
+    QString error;
+    if (!model_.replaceExpense(index, amountText, date, category, tags, name, note, &error))
         return commitAndShow(false, error, {});
     return showSavedExpense(index, QStringLiteral("Expense updated."));
 }
