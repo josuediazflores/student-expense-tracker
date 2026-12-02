@@ -46,9 +46,10 @@ public:
     bool updateBudget(int shownRow, const QString &category, const QString &amountText,
                       const QDate &startDate, const QDate &endDate);
     bool addExpense(const QString &amountText, const QDate &date,
-                    const QString &category = QString(), const QStringList &tags = {});
+                    const QString &category = QString(), const QStringList &tags = {},
+                    const QString &name = QString());
 
-    // True for a new student: no budgets, no expenses, and the setup never answered.
+    // True until the student saves or skips the income setup.
     bool needsIncomeSetup() const;
     // The saved income and bills for editing; empty fields when there are none.
     IncomeForm incomeForm() const;
@@ -60,8 +61,12 @@ public:
     std::optional<ExpenseForm> expenseForm(int shownRow) const;
     bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
                        const QString &category);
+    // Keeps the expense's current name and note.
     bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
                        const QString &category, const QStringList &tags);
+    // Sets the name too; the note is kept.
+    bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
+                       const QString &category, const QStringList &tags, const QString &name);
     // shownRow counts rows as the screen shows them. A valid row asks the display to confirm
     // and returns true; a bad row is an error. While a delete is waiting for its answer,
     // another request is refused: it shows nothing and returns false.

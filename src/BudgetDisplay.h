@@ -51,6 +51,8 @@ struct ExpenseForm {
     QDate date;
     QString category;  // empty for an uncategorized expense
     QStringList tags;
+    QString name;  // empty when the expense has no name
+    QString note;
 };
 
 struct ExpenseRow {
@@ -60,6 +62,7 @@ struct ExpenseRow {
     QStringList tags;
     QDate dateValue;
     QString amountValue;  // exact plain dollar text for filtering
+    QString name;  // empty when the expense has no name; pages show the category instead
 };
 
 struct BudgetDetails {
