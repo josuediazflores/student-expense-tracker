@@ -607,7 +607,7 @@ std::optional<QString> promptForExpenseTag(QWidget *parent, const QStringList &e
     input->setObjectName(QStringLiteral("expenseTagInput"));
     input->setMaxLength(ExpenseTagRules::maxLength);
     input->setPlaceholderText(QStringLiteral("e.g. textbook"));
-    input->setAccessibleDescription(QStringLiteral("Tag name, up to 32 characters."));
+    input->setAccessibleDescription(QStringLiteral("Tag name, up to 16 characters."));
     input->setText(currentTag);
     layout->addWidget(input);
     auto *tagFeedback = makeLabel(QString(), 11);

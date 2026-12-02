@@ -58,7 +58,7 @@ TEST_CASE("invalid expense edits leave the original record and exact total intac
     CHECK_FALSE(controller.updateExpense(0, "-1", feb1, "Transport"));
     CHECK_FALSE(controller.updateExpense(0, "0", QDate(), "Transport"));
     CHECK_FALSE(controller.updateExpense(0, "7", feb1, "Transport",
-                                         QStringList{QString(33, QLatin1Char('x'))}));
+                                         QStringList{QString(17, QLatin1Char('x'))}));
     REQUIRE(model.expenses().size() == 1);
     CHECK(model.totalSpendingCents().toDollarsString() == "7.00001");
     const auto expense = controller.expenseForm(0);

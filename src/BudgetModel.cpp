@@ -244,7 +244,7 @@ bool BudgetModel::writeExpense(qsizetype index, const QString &amountDollars, co
         const QString normalized = tag.trimmed();
         if (normalized.isEmpty()) continue;
         if (normalized.size() > ExpenseTagRules::maxLength) {
-            if (error) *error = QStringLiteral("A tag cannot be longer than 32 characters.");
+            if (error) *error = QStringLiteral("A tag cannot be longer than 16 characters.");
             return false;
         }
         if (!normalizedTags.contains(normalized, Qt::CaseInsensitive))
