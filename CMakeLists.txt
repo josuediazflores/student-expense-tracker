@@ -32,7 +32,8 @@ target_include_directories(budget_charts PUBLIC src/view)
 target_link_libraries(budget_charts PUBLIC Qt6::Widgets)
 
 add_executable(app src/main.cpp src/BudgetView.cpp src/view/Theme.cpp src/view/HomePage.cpp
-    src/view/BudgetsPage.cpp src/view/TransactionsPage.cpp src/view/ExpenseSheet.cpp src/ui.qrc)
+    src/view/BudgetsPage.cpp src/view/TransactionsPage.cpp src/view/ExpenseSheet.cpp
+    src/view/SpendingPage.cpp src/ui.qrc)
 target_link_libraries(app PRIVATE budget_controller budget_charts Qt6::Widgets)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

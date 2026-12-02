@@ -4,6 +4,8 @@
 #include "BudgetsPage.h"
 #include "ExpenseSheet.h"
 #include "HomePage.h"
+#include "SpendingPage.h"
+#include "TransactionsPage.h"
 #include "Theme.h"
 
 BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
@@ -41,7 +43,9 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     tabs_->setIconSize(QSize(16, 16));
     const int homeTab = tabs_->addTab(makeHomePage(), QIcon::fromTheme(QStringLiteral("house")),
                                       QStringLiteral("Home"));
-    // Reserve the middle slot for the action so Home and Budgets still sit around the +.
+    tabs_->addTab(makeSpendingPage(), QIcon::fromTheme(QStringLiteral("chart.pie")),
+                  QStringLiteral("Spending"));
+    // Reserve the middle slot for the action so two tabs sit on each side of the +.
     const int expenseSlot = tabs_->addTab(new QWidget, QString());
     tabs_->setTabEnabled(expenseSlot, false);
     connect(recentExpensesAction_, &QPushButton::clicked, this, [this] {
@@ -55,6 +59,8 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     });
     const int budgetsTab = tabs_->addTab(makeBudgetsPage(), QIcon::fromTheme(QStringLiteral("wallet.bifold")),
                                          QStringLiteral("Budgets"));
+    tabs_->addTab(makeTransactionsPage(), QIcon::fromTheme(QStringLiteral("list.bullet.rectangle")),
+                  QStringLiteral("Transactions"));
     auto *expenseButton = navigation->addExpenseButton(expenseSlot);
     connect(expenseButton, &QToolButton::clicked, this, [this, expenseButton] {
         openExpenseSheet(expenseButton);

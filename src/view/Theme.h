@@ -239,6 +239,8 @@ public:
             update();
         });
         connect(this, &QTabBar::currentChanged, this, &NavigationTabBar::fadeSelection);
+        setExpanding(false);
+        setMouseTracking(true);
     }
 
     void setSelectionFadeEnabled(bool enabled) {
@@ -249,6 +251,23 @@ public:
         capsuleSurface_ = surface;
         capsuleBorder_ = border;
         update();
+    }
+
+    // selectedFill and selectedInk mark the open tab; ink and hoverFill the others.
+    void setTabColors(const QColor &selectedFill, const QColor &selectedInk, const QColor &ink,
+                      const QColor &hoverFill) {
+        selectedFill_ = selectedFill;
+        selectedInk_ = selectedInk;
+        ink_ = ink;
+        hoverFill_ = hoverFill;
+        update();
+    }
+
+    // On a phone the bar spans the window, and the tabs share its width (tabSizeHint).
+    QSize sizeHint() const override {
+        QSize hint = QTabBar::sizeHint();
+        if (parentWidget()) hint.setWidth(qMax(hint.width(), parentWidget()->width()));
+        return hint;
     }
 
     QToolButton *addExpenseButton(int slot) {
@@ -267,6 +286,16 @@ public:
     }
 
 protected:
+    // The tabs split the bar's width evenly around the + slot, like a phone's tab bar. Qt
+    // lays the tabs out again whenever the bar is resized, so this follows the window.
+    QSize tabSizeHint(int index) const override {
+        if (index == expenseSlot_) return {kExpenseSlotWidth, kBarHeight};
+        const int tabs = count() - (expenseSlot_ >= 0 ? 1 : 0);
+        const int shared = width() - (expenseSlot_ >= 0 ? kExpenseSlotWidth : 0);
+        return {qMax(kMinimumTabWidth, shared / qMax(1, tabs)), kBarHeight};
+    }
+    QSize minimumTabSizeHint(int index) const override { return tabSizeHint(index); }
+
     void tabLayoutChange() override {
         QTabBar::tabLayoutChange();
         if (!expenseButton_) return;
@@ -280,6 +309,8 @@ protected:
         case QEvent::HoverEnter:
         case QEvent::HoverMove:
         case QEvent::HoverLeave:
+        case QEvent::MouseMove:
+        case QEvent::Leave:
             update();
             break;
         case QEvent::Hide:
@@ -304,7 +335,7 @@ protected:
         frame.fill(Qt::transparent);
         {
             QPainter painter(&frame);
-            const QRectF capsule = QRectF(tabRect(0).united(tabRect(2))).adjusted(0.5, 0.5, -0.5, -0.5);
+            const QRectF capsule = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
             painter.setRenderHint(QPainter::Antialiasing);
             painter.setPen(capsuleBorder_);
             painter.setBrush(capsuleSurface_);
@@ -361,13 +392,64 @@ private:
         displayedFrame_ = QImage();
     }
 
+    // Each tab: its icon above a short label, in a pill when it is the open one.
     void paintTabs(QPainter &painter) {
-        for (int index : {0, 2}) {
-            QStyleOptionTab tab;
-            initStyleOption(&tab, index);
-            style()->drawControl(QStyle::CE_TabBarTab, &tab, &painter, this);
+        const int hovered = underMouse() ? tabAt(mapFromGlobal(QCursor::pos())) : -1;
+        QFont labelFont = font();
+        labelFont.setPixelSize(11);
+        labelFont.setWeight(QFont::DemiBold);
+        const QFontMetrics metrics(labelFont);
+        for (int index = 0; index < count(); ++index) {
+            if (index == expenseSlot_) continue;
+            const QRectF pill = QRectF(tabRect(index)).adjusted(2, 4, -2, -4);
+            const bool selected = index == currentIndex();
+            painter.setPen(Qt::NoPen);
+            if (selected || index == hovered) {
+                painter.setBrush(selected ? selectedFill_ : hoverFill_);
+                painter.drawRoundedRect(pill, 14, 14);
+            }
+            if (selected && hasFocus()) {
+                painter.setPen(QPen(selectedInk_, 1.5));
+                painter.setBrush(Qt::NoBrush);
+                painter.drawRoundedRect(pill, 14, 14);
+            }
+            const QColor ink = selected ? selectedInk_ : ink_;
+            const QIcon icon = tabIcon(index);
+            // The label may use the whole tab, a little wider than the pill.
+            QRectF textBox = QRectF(tabRect(index)).adjusted(1, 4, -1, -4);
+            const QString text = metrics.elidedText(tabText(index), Qt::ElideRight,
+                                                    int(textBox.width()));
+            if (!icon.isNull()) {
+                constexpr int kIcon = 18;
+                const QPixmap glyph = icon.pixmap(QSize(kIcon, kIcon), devicePixelRatioF());
+                // Tint the symbol with the label's color, as a phone's tab bar does.
+                QPixmap tinted(glyph.size());
+                tinted.setDevicePixelRatio(glyph.devicePixelRatio());
+                tinted.fill(Qt::transparent);
+                {
+                    QPainter tint(&tinted);
+                    tint.drawPixmap(0, 0, glyph);
+                    tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                    tint.fillRect(tinted.rect(), ink);
+                }
+                const qreal top = pill.top() + 6;
+                painter.drawPixmap(QPointF(pill.center().x() - kIcon / 2.0, top), tinted);
+                textBox.setTop(top + kIcon + 2);
+                textBox.setBottom(textBox.top() + metrics.height());
+            }
+            painter.setFont(labelFont);
+            painter.setPen(ink);
+            painter.drawText(textBox, Qt::AlignCenter, text);
         }
     }
+
+    static constexpr int kBarHeight = 52;
+    static constexpr int kExpenseSlotWidth = 56;
+    static constexpr int kMinimumTabWidth = 56;
+    QColor selectedFill_;
+    QColor selectedInk_;
+    QColor ink_;
+    QColor hoverFill_;
 
     QVariantAnimation selectionFade_;
     QImage outgoingFrame_;

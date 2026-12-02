@@ -26,7 +26,10 @@ void BudgetView::applyAppearance() {
     windowPalette.setColor(QPalette::Window, canvas);
     setPalette(windowPalette);
     weeklySpendingPlot_->setColors(accent, grid, muted);
-    static_cast<NavigationTabBar *>(tabs_->tabBar())->setCapsuleColors(card, grid);
+    auto *navigation = static_cast<NavigationTabBar *>(tabs_->tabBar());
+    navigation->setCapsuleColors(card, grid);
+    navigation->setTabColors(QColor(dark ? "#293a55" : "#e8f0fc"), QColor(dark ? "#95c1ff" : "#1158b3"),
+                             muted, QColor(dark ? "#323237" : "#ededf2"));
 
     QString style = QStringLiteral(R"(
         QPushButton[weekButton="true"] {
@@ -126,17 +129,7 @@ void BudgetView::applyAppearance() {
         QProgressBar#homeSpendingProgress::chunk { background: @accent; border-radius: 2px; }
         QProgressBar#homeSpendingProgress[negative="true"]::chunk { background: @negative; }
         QProgressBar#homeSpendingProgress[warning="true"]::chunk { background: @warning; }
-        QTabBar#mainNavigation::tab {
-            height: 34px; padding: 0 14px; margin: 9px 0;
-            color: @muted; background: transparent; font-weight: 600;
-            border: 1px solid transparent; border-radius: 18px;
-        }
-        QTabBar#mainNavigation::tab:first { margin-left: 8px; margin-right: 6px; }
-        QTabBar#mainNavigation::tab:last { margin-left: 6px; margin-right: 8px; }
-        QTabBar#mainNavigation::tab:middle { width: 44px; height: 44px; padding: 0; margin: 4px 0; }
-        QTabBar#mainNavigation::tab:hover:!selected { background: @fill; }
-        QTabBar#mainNavigation::tab:selected { background: @tint; color: @link; }
-        QTabBar#mainNavigation::tab:selected:focus { border-color: @link; }
+        QTabBar#mainNavigation::tab { border: none; background: transparent; }
         QToolButton#settingsGear {
             background: @card; color: palette(text); padding: 0; font-size: 23px;
             border: 1px solid @grid; border-radius: 22px;

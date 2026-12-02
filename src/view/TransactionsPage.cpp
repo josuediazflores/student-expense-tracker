@@ -1,5 +1,6 @@
 // Expense history: the list, its filters, and the expense editor.
 #include "BudgetView.h"
+#include "TransactionsPage.h"
 
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
@@ -541,4 +542,16 @@ void BudgetView::closeExpenseEditor() {
     expenseEditorPage_ = nullptr;
     expenseEditFeedback_ = nullptr;
     expensesTable_->setFocus();
+}
+
+QWidget *makeTransactionsPage() {
+    auto *page = new QWidget;
+    page->setObjectName(QStringLiteral("transactionsPage"));
+    auto *layout = makePageLayout(page);
+    auto *note = makeLabel(QStringLiteral("Every expense, with search and filters, will show here."),
+                           15, false, true);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    layout->addStretch();
+    return page;
 }
