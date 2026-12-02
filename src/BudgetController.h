@@ -23,6 +23,7 @@ public:
     // Replaces the model with the saved data and shows it, or shows why it could not.
     bool loadSaved();
     bool exportCsv(const QString &path, QString *error = nullptr) const;
+    // Also removes the income plan, so the next launch asks the setup question again.
     // Saves the empty budget before clearing the screen or discarding pending actions.
     bool deleteAllData(QString *error = nullptr);
     BudgetScreen screen() const;
@@ -45,6 +46,16 @@ public:
                       const QDate &startDate, const QDate &endDate);
     bool addExpense(const QString &amountText, const QDate &date,
                     const QString &category = QString(), const QStringList &tags = {});
+
+    // True for a new student: no budgets, no expenses, and the setup never answered.
+    bool needsIncomeSetup() const;
+    // The saved income and bills for editing; empty fields when there are none.
+    IncomeForm incomeForm() const;
+    // Empty income text means no regular income. A bill line with no amount is left out, so
+    // a suggested name the student did not use costs nothing; an amount needs a name.
+    bool saveIncomePlan(const QString &incomeText, const QVector<BillEntry> &bills);
+    // Records that the setup was answered without income or bills, so it is not asked again.
+    bool skipIncomeSetup();
     std::optional<ExpenseForm> expenseForm(int shownRow) const;
     bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
                        const QString &category);

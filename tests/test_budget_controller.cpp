@@ -312,7 +312,8 @@ TEST_CASE("a successful create shows the screen first, then a success message") 
     REQUIRE(w.display.messages.size() == 1);
     CHECK(w.display.messages.at(0).first == QStringLiteral("Budget added."));
     CHECK(w.display.messages.at(0).second == false);
-    CHECK(w.display.events == std::vector<char>{'S', 'S', 'M'});
+    // A first budget then offers the monthly plan.
+    CHECK(w.display.events == std::vector<char>{'S', 'S', 'M', 'I'});
 }
 
 TEST_CASE("the screen after a create matches screen()") {

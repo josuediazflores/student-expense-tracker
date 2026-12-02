@@ -208,7 +208,8 @@ TEST_CASE("a successful action with a store still shows the screen then the succ
 
     REQUIRE(app.controller.createBudget("Groceries", "250", kJan1, kJan31));
 
-    CHECK(app.display.events == std::vector<char>{'S', 'M'});
+    // A first budget then offers the monthly plan.
+    CHECK(app.display.events == std::vector<char>{'S', 'M', 'I'});
     REQUIRE(app.display.messages.size() == 1);
     CHECK(app.display.messages.at(0).first == QStringLiteral("Budget added."));
     CHECK(app.display.messages.at(0).second == false);
@@ -388,7 +389,8 @@ TEST_CASE("without a store an action behaves as before") {
 
     CHECK(controller.createBudget("Food", "100", kJan1, kJan31));
 
-    CHECK(display.events == std::vector<char>{'S', 'S', 'M'});
+    // A first budget then offers the monthly plan.
+    CHECK(display.events == std::vector<char>{'S', 'S', 'M', 'I'});
     REQUIRE(display.messages.size() == 1);
     CHECK(display.messages.at(0).first == QStringLiteral("Budget added."));
     CHECK(display.messages.at(0).second == false);

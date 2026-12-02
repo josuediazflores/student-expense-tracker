@@ -119,13 +119,18 @@ public:
         deletions.push_back(message);
         events.push_back('D');
     }
+    void askIncomeSetup() override {
+        ++incomeSetupQuestions;
+        events.push_back('I');
+    }
 
     std::vector<BudgetScreen> screens;
     std::vector<std::pair<QString, bool>> messages;
     std::vector<QString> conflicts;  // the text of each duplicate-budget question
     std::vector<QString> deletions;  // the text of each delete confirmation question
+    int incomeSetupQuestions = 0;
     // 'S' for a screen, 'M' for a message, 'Q' for a duplicate-budget question, 'D' for a
-    // delete confirmation question, in call order
+    // delete confirmation question, 'I' for the income setup question, in call order
     std::vector<char> events;
 };
 
