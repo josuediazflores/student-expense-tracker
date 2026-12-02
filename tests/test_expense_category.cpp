@@ -121,6 +121,7 @@ TEST_CASE("the controller records the category and shows it in the expense row")
     CHECK(row.date == QStringLiteral("Mar 2, 2026"));
     CHECK(row.dateValue == kMar2);
     CHECK(row.amount == QStringLiteral("$12.50"));
+    CHECK(row.amountValue == QStringLiteral("12.5"));
     CHECK(row.category == QStringLiteral("Groceries"));
     REQUIRE(controller.budgetDetails(0).has_value());
     CHECK(controller.budgetDetails(0)->totalSpent == QStringLiteral("$12.50"));

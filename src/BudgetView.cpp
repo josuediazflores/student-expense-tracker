@@ -1,5 +1,6 @@
 #include "BudgetView.h"
 
+#include "ExpenseAmountFilter.h"
 #include "ExpenseTagRules.h"
 #include "ExpenseTagStrip.h"
 
@@ -1864,6 +1865,35 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     historyTagSearch_->setPlaceholderText(QStringLiteral("Search tags"));
     historyTagSearch_->setClearButtonEnabled(true);
     history->addWidget(historyTagSearch_);
+    auto *amountFilters = new QHBoxLayout;
+    const auto addAmountFilter = [amountFilters](const QString &labelText, const QString &name,
+                                                 const QString &accessibleName,
+                                                 const QString &placeholder) {
+        auto *field = new QWidget;
+        auto *fieldLayout = new QVBoxLayout(field);
+        fieldLayout->setContentsMargins(0, 0, 0, 0);
+        fieldLayout->setSpacing(2);
+        fieldLayout->addWidget(makeLabel(labelText, 10, false, true));
+        auto *input = new QLineEdit;
+        input->setObjectName(name);
+        input->setAccessibleName(accessibleName);
+        input->setPlaceholderText(placeholder);
+        input->setMaximumWidth(150);
+        fieldLayout->addWidget(input);
+        amountFilters->addWidget(field);
+        return input;
+    };
+    historyMinAmount_ = addAmountFilter(QStringLiteral("Min amount"), QStringLiteral("expenseMinAmount"),
+                                        QStringLiteral("Minimum expense amount"), QStringLiteral("No minimum"));
+    historyMaxAmount_ = addAmountFilter(QStringLiteral("Max amount"), QStringLiteral("expenseMaxAmount"),
+                                        QStringLiteral("Maximum expense amount"), QStringLiteral("No maximum"));
+    amountFilters->addStretch();
+    history->addLayout(amountFilters);
+    historyAmountFeedback_ = makeLabel(QString(), 11);
+    historyAmountFeedback_->setAccessibleDescription(QStringLiteral("Amount filter validation message"));
+    historyAmountFeedback_->setWordWrap(true);
+    historyAmountFeedback_->hide();
+    history->addWidget(historyAmountFeedback_);
     auto *dateFilters = new QHBoxLayout;
     const auto addDateFilter = [dateFilters](const QString &labelText, const QString &name,
                                              const QString &accessibleName) {
@@ -1914,6 +1944,10 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     historyCategoryFilters_->setVerticalSpacing(4);
     history->addLayout(historyCategoryFilters_);
     connect(historyTagSearch_, &QLineEdit::textChanged, this,
+            [this] { refreshExpenseHistoryFilters(); });
+    connect(historyMinAmount_, &QLineEdit::textChanged, this,
+            [this] { refreshExpenseHistoryFilters(); });
+    connect(historyMaxAmount_, &QLineEdit::textChanged, this,
             [this] { refreshExpenseHistoryFilters(); });
     connect(historyYearFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] {
@@ -2129,6 +2163,21 @@ void BudgetView::refreshExpenseHistoryFilters() {
     expensesTable_->clearSelection();
     int visibleRows = 0;
     const QString query = historyTagSearch_->text().trimmed();
+    const QString minimumText = historyMinAmount_->text().trimmed();
+    const QString maximumText = historyMaxAmount_->text().trimmed();
+    const auto minimum = minimumText.isEmpty()
+        ? std::optional<QString>{} : ExpenseAmountFilter::normalize(minimumText);
+    const auto maximum = maximumText.isEmpty()
+        ? std::optional<QString>{} : ExpenseAmountFilter::normalize(maximumText);
+    QString amountError;
+    if (!minimumText.isEmpty() && !minimum)
+        amountError = QStringLiteral("Enter a non-negative decimal minimum, such as 12.99.");
+    else if (!maximumText.isEmpty() && !maximum)
+        amountError = QStringLiteral("Enter a non-negative decimal maximum, such as 12.99.");
+    else if (minimum && maximum && ExpenseAmountFilter::compare(*minimum, *maximum) > 0)
+        amountError = QStringLiteral("Minimum amount cannot exceed maximum amount.");
+    setInlineMessage(historyAmountFeedback_, amountError, !amountError.isEmpty());
+
     const int selectedYear = historyYearFilter_->currentData().toInt();
     const int selectedMonth = historyMonthFilter_->currentData().toInt();
     const int selectedDay = historyDayFilter_->currentData().toInt();
@@ -2150,7 +2199,10 @@ void BudgetView::refreshExpenseHistoryFilters() {
         const bool dateMatches = (selectedYear == 0 || expense.dateValue.year() == selectedYear) &&
                                  (selectedMonth == 0 || expense.dateValue.month() == selectedMonth) &&
                                  (selectedDay == 0 || expense.dateValue.day() == selectedDay);
-        const bool visible = categorySelected && tagMatches && dateMatches;
+        const bool amountMatches = amountError.isEmpty() &&
+            (!minimum || ExpenseAmountFilter::compare(expense.amountValue, *minimum) >= 0) &&
+            (!maximum || ExpenseAmountFilter::compare(expense.amountValue, *maximum) <= 0);
+        const bool visible = categorySelected && tagMatches && dateMatches && amountMatches;
         expensesTable_->setRowHidden(row, !visible);
         if (visible) ++visibleRows;
     }
@@ -2164,11 +2216,13 @@ void BudgetView::refreshExpenseHistoryFilters() {
         expensesEmpty_->findChild<QLabel *>(QStringLiteral("emptyStateTitle"))
             ->setText(QStringLiteral("No matching expenses"));
         expensesEmpty_->findChild<QLabel *>(QStringLiteral("emptyStateHint"))
-            ->setText(QStringLiteral("Try changing the search, date, or category filters."));
+            ->setText(QStringLiteral("Try changing the search or filters."));
     }
     expensesEmpty_->setVisible(visibleRows == 0);
     expensesTable_->setAccessibleDescription(visibleRows == 0
-        ? QStringLiteral("No expenses match the current search and filters.")
+        ? (amountError.isEmpty()
+               ? QStringLiteral("No expenses match the current search and filters.")
+               : amountError)
         : QStringLiteral("%1 matching expenses. Newest first. Select an expense to edit or delete it.")
               .arg(visibleRows));
 }

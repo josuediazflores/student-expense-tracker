@@ -153,6 +153,9 @@ private:
     QLabel *historyFeedback_;
     QTableWidget *expensesTable_;
     QLineEdit *historyTagSearch_ = nullptr;
+    QLineEdit *historyMinAmount_ = nullptr;
+    QLineEdit *historyMaxAmount_ = nullptr;
+    QLabel *historyAmountFeedback_ = nullptr;
     QComboBox *historyYearFilter_ = nullptr;
     QComboBox *historyMonthFilter_ = nullptr;
     QComboBox *historyDayFilter_ = nullptr;
