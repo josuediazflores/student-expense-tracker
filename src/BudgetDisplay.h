@@ -40,6 +40,8 @@ struct ExpenseRow {
     QString amount;
     QString category;  // "Uncategorized" when none was recorded
     QStringList tags;
+    QDate dateValue;
+    QString amountValue;  // exact plain dollar text for filtering
 };
 
 struct BudgetDetails {
@@ -89,6 +91,7 @@ struct BudgetScreen {
     QString totalSpending;
     QString remaining;
     QVector<BudgetRow> budgets;
+    QStringList activeBudgetCategories;  // unique categories with a budget active today
     QVector<ExpenseRow> expenses;  // newest first
     int spendingPercent = 0;
     QVector<ActiveBudgetRow> activeBudgets;  // soonest end date first

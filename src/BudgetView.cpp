@@ -1,5 +1,6 @@
 #include "BudgetView.h"
 
+#include "ExpenseAmountFilter.h"
 #include "ExpenseTagRules.h"
 #include "ExpenseTagStrip.h"
 
@@ -16,6 +17,7 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QGraphicsOpacityEffect>
+#include <QGridLayout>
 #include <QHash>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -37,7 +39,9 @@
 #include <QRegion>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QSet>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -55,6 +59,7 @@
 #include <QVBoxLayout>
 #include <QWindow>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -739,6 +744,8 @@ QWidget *makeEmptyState(QTableWidget *table, const QString &title, const QString
     content->setAlignment(Qt::AlignCenter);
     auto *titleLabel = makeLabel(title, 12, true);
     auto *hintLabel = makeLabel(hint, 11, false, true);
+    titleLabel->setObjectName(QStringLiteral("emptyStateTitle"));
+    hintLabel->setObjectName(QStringLiteral("emptyStateHint"));
     titleLabel->setAlignment(Qt::AlignCenter);
     hintLabel->setWordWrap(true);
     hintLabel->setAlignment(Qt::AlignCenter);
@@ -1192,6 +1199,7 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
             openExpenseSheet(recentExpensesAction_);
             return;
         }
+        setInlineMessage(historyFeedback_, {}, false);
         pages_->showPage(expenseHistoryPage_);
         expensesTable_->setFocus();
     });
@@ -1849,6 +1857,125 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     auto *hint = makeLabel(QStringLiteral("Select an expense to edit or delete it."), 11, false, true);
     hint->setWordWrap(true);
     history->addWidget(hint);
+    historyTagSearch_ = new QLineEdit;
+    historyTagSearch_->setObjectName(QStringLiteral("expenseHistoryTagSearch"));
+    historyTagSearch_->setAccessibleName(QStringLiteral("Search expense tags"));
+    historyTagSearch_->setAccessibleDescription(
+        QStringLiteral("Search expenses by tag. Matching is case-insensitive."));
+    historyTagSearch_->setPlaceholderText(QStringLiteral("Search tags"));
+    historyTagSearch_->setClearButtonEnabled(true);
+    history->addWidget(historyTagSearch_);
+    auto *amountFilters = new QHBoxLayout;
+    const auto addAmountFilter = [amountFilters](const QString &labelText, const QString &name,
+                                                 const QString &accessibleName,
+                                                 const QString &placeholder) {
+        auto *field = new QWidget;
+        auto *fieldLayout = new QVBoxLayout(field);
+        fieldLayout->setContentsMargins(0, 0, 0, 0);
+        fieldLayout->setSpacing(2);
+        fieldLayout->addWidget(makeLabel(labelText, 10, false, true));
+        auto *input = new QLineEdit;
+        input->setObjectName(name);
+        input->setAccessibleName(accessibleName);
+        input->setPlaceholderText(placeholder);
+        input->setMaximumWidth(150);
+        fieldLayout->addWidget(input);
+        amountFilters->addWidget(field);
+        return input;
+    };
+    historyMinAmount_ = addAmountFilter(QStringLiteral("Min amount"), QStringLiteral("expenseMinAmount"),
+                                        QStringLiteral("Minimum expense amount"), QStringLiteral("No minimum"));
+    historyMaxAmount_ = addAmountFilter(QStringLiteral("Max amount"), QStringLiteral("expenseMaxAmount"),
+                                        QStringLiteral("Maximum expense amount"), QStringLiteral("No maximum"));
+    historyAmountFeedback_ = makeLabel(QString(), 11);
+    historyAmountFeedback_->setAccessibleDescription(QStringLiteral("Amount filter validation message"));
+    historyAmountFeedback_->setFixedHeight(18);
+    historyAmountFeedback_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    historyAmountFeedback_->setToolTip(QStringLiteral("Amount filter validation message"));
+    amountFilters->addWidget(historyAmountFeedback_, 1, Qt::AlignVCenter);
+    history->addLayout(amountFilters);
+    auto *dateFilters = new QHBoxLayout;
+    const auto addDateFilter = [dateFilters](const QString &labelText, const QString &name,
+                                             const QString &accessibleName) {
+        auto *field = new QWidget;
+        auto *fieldLayout = new QVBoxLayout(field);
+        fieldLayout->setContentsMargins(0, 0, 0, 0);
+        fieldLayout->setSpacing(2);
+        fieldLayout->addWidget(makeLabel(labelText, 10, false, true));
+        auto *combo = new QComboBox;
+        combo->setObjectName(name);
+        combo->setAccessibleName(accessibleName);
+        combo->setMinimumHeight(34);
+        fieldLayout->addWidget(combo);
+        dateFilters->addWidget(field);
+        return combo;
+    };
+    historyYearFilter_ =
+        addDateFilter(QStringLiteral("Year"), QStringLiteral("expenseHistoryYear"),
+                      QStringLiteral("Filter by year"));
+    historyMonthFilter_ =
+        addDateFilter(QStringLiteral("Month"), QStringLiteral("expenseHistoryMonth"),
+                      QStringLiteral("Filter by month"));
+    historyDayFilter_ =
+        addDateFilter(QStringLiteral("Day"), QStringLiteral("expenseHistoryDay"),
+                      QStringLiteral("Filter by day"));
+    historyYearFilter_->addItem(QStringLiteral("Any year"), 0);
+    historyMonthFilter_->addItem(QStringLiteral("Any month"), 0);
+    historyDayFilter_->addItem(QStringLiteral("Any day"), 0);
+    for (int month = 1; month <= 12; ++month)
+        historyMonthFilter_->addItem(QLocale().monthName(month, QLocale::LongFormat), month);
+    for (int day = 1; day <= 31; ++day)
+        historyDayFilter_->addItem(QString::number(day), day);
+    auto *resetDates = makeButton(QStringLiteral("Reset dates"));
+    resetDates->setObjectName(QStringLiteral("resetExpenseHistoryDates"));
+    resetDates->setAccessibleName(QStringLiteral("Reset date filters"));
+    resetDates->setFixedSize(140, 34);
+    dateFilters->addWidget(resetDates, 0, Qt::AlignBottom);
+    history->addLayout(dateFilters);
+    auto *filterHeading = new QHBoxLayout;
+    filterHeading->addWidget(makeLabel(QStringLiteral("Filter by category"), 11, true), 1);
+    historyToggleAllCategories_ = makeButton(QStringLiteral("Deselect all"));
+    historyToggleAllCategories_->setObjectName(QStringLiteral("toggleAllExpenseCategories"));
+    historyToggleAllCategories_->setFixedSize(140, 34);
+    filterHeading->addWidget(historyToggleAllCategories_);
+    history->addLayout(filterHeading);
+    historyCategoryFilters_ = new QGridLayout;
+    historyCategoryFilters_->setContentsMargins(0, 0, 0, 0);
+    historyCategoryFilters_->setHorizontalSpacing(12);
+    historyCategoryFilters_->setVerticalSpacing(4);
+    history->addLayout(historyCategoryFilters_);
+    connect(historyTagSearch_, &QLineEdit::textChanged, this,
+            [this] { refreshExpenseHistoryFilters(); });
+    connect(historyMinAmount_, &QLineEdit::textChanged, this,
+            [this] { refreshExpenseHistoryFilters(); });
+    connect(historyMaxAmount_, &QLineEdit::textChanged, this,
+            [this] { refreshExpenseHistoryFilters(); });
+    connect(historyYearFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this] { refreshExpenseHistoryFilters(); });
+    connect(historyMonthFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this] { refreshExpenseHistoryFilters(); });
+    connect(historyDayFilter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this] { refreshExpenseHistoryFilters(); });
+    connect(resetDates, &QPushButton::clicked, this, [this] {
+        const QSignalBlocker yearBlocker(historyYearFilter_);
+        const QSignalBlocker monthBlocker(historyMonthFilter_);
+        const QSignalBlocker dayBlocker(historyDayFilter_);
+        historyYearFilter_->setCurrentIndex(0);
+        historyMonthFilter_->setCurrentIndex(0);
+        historyDayFilter_->setCurrentIndex(0);
+        refreshExpenseHistoryFilters();
+    });
+    connect(historyToggleAllCategories_, &QPushButton::clicked, this, [this] {
+        const bool anyUnchecked = std::any_of(
+            historyCategoryChecks_.cbegin(), historyCategoryChecks_.cend(),
+            [](QCheckBox *check) { return !check->isChecked(); });
+        for (QCheckBox *check : historyCategoryChecks_) {
+            const QSignalBlocker blocker(check);
+            check->setChecked(anyUnchecked);
+        }
+        updateExpenseHistoryFilterButton();
+        refreshExpenseHistoryFilters();
+    });
     auto *editExpense = makeButton(QStringLiteral("Edit expense"));
     editExpense->setObjectName(QStringLiteral("editExpenseAction"));
     editExpense->setEnabled(false);
@@ -1902,6 +2029,157 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
 void BudgetView::closeExpenseHistory() {
     pages_->showPage(mainPage_);
     recentExpensesAction_->setFocus();
+}
+
+void BudgetView::rebuildExpenseHistoryFilters(const QStringList &activeCategories) {
+    QHash<QString, bool> selectedCategories;
+    for (auto it = historyCategoryChecks_.cbegin(); it != historyCategoryChecks_.cend(); ++it)
+        selectedCategories.insert(it.key(), it.value()->isChecked());
+    const bool showUncategorized = !historyUncategorizedCheck_ ||
+                                   historyUncategorizedCheck_->isChecked();
+    const bool showNoActiveBudget = !historyNoActiveBudgetCheck_ ||
+                                    historyNoActiveBudgetCheck_->isChecked();
+
+    while (QLayoutItem *item = historyCategoryFilters_->takeAt(0)) {
+        if (QWidget *widget = item->widget()) delete widget;
+        delete item;
+    }
+    historyCategoryChecks_.clear();
+    historyActiveCategories_.clear();
+    for (const QString &category : activeCategories)
+        if (!historyActiveCategories_.contains(category, Qt::CaseInsensitive))
+            historyActiveCategories_.append(category);
+
+    auto addFilter = [this](const QString &label, const QString &key, int index, bool checked) {
+        auto *check = new QCheckBox(QString(label).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        check->setObjectName(QStringLiteral("expenseCategoryFilter"));
+        check->setAccessibleName(label);
+        check->setChecked(checked);
+        historyCategoryFilters_->addWidget(check, index / 3, index % 3);
+        connect(check, &QCheckBox::toggled, this,
+                [this] {
+                    updateExpenseHistoryFilterButton();
+                    refreshExpenseHistoryFilters();
+                });
+        historyCategoryChecks_.insert(key, check);
+    };
+
+    int index = 0;
+    for (const QString &category : historyActiveCategories_) {
+        const QString key = QStringLiteral("category:") + category.toCaseFolded();
+        addFilter(category, key, index++, selectedCategories.value(key, true));
+    }
+    addFilter(QStringLiteral("Uncategorized"), QStringLiteral("special:uncategorized"), index++,
+              showUncategorized);
+    historyUncategorizedCheck_ = historyCategoryChecks_.value(QStringLiteral("special:uncategorized"));
+    addFilter(QStringLiteral("No active budget"), QStringLiteral("special:no-active-budget"), index,
+              showNoActiveBudget);
+    historyNoActiveBudgetCheck_ =
+        historyCategoryChecks_.value(QStringLiteral("special:no-active-budget"));
+    updateExpenseHistoryFilterButton();
+    refreshExpenseHistoryFilters();
+}
+
+void BudgetView::rebuildExpenseHistoryDates(const QVector<ExpenseRow> &expenses) {
+    const int previousYear = historyYearFilter_->currentData().toInt();
+    QSet<int> years;
+    for (const ExpenseRow &expense : expenses)
+        if (expense.dateValue.isValid()) years.insert(expense.dateValue.year());
+    QList<int> sortedYears = years.values();
+    std::sort(sortedYears.begin(), sortedYears.end(), std::greater<int>());
+
+    {
+        const QSignalBlocker blocker(historyYearFilter_);
+        historyYearFilter_->clear();
+        historyYearFilter_->addItem(QStringLiteral("Any year"), 0);
+        for (int year : sortedYears)
+            historyYearFilter_->addItem(QString::number(year), year);
+        const int index = historyYearFilter_->findData(previousYear);
+        historyYearFilter_->setCurrentIndex(index >= 0 ? index : 0);
+    }
+}
+
+void BudgetView::updateExpenseHistoryFilterButton() {
+    if (!historyToggleAllCategories_) return;
+    const bool allChecked = std::all_of(
+        historyCategoryChecks_.cbegin(), historyCategoryChecks_.cend(),
+        [](QCheckBox *check) { return check->isChecked(); });
+    historyToggleAllCategories_->setText(
+        allChecked ? QStringLiteral("Deselect all") : QStringLiteral("Select all"));
+    historyToggleAllCategories_->setAccessibleName(historyToggleAllCategories_->text());
+}
+
+void BudgetView::refreshExpenseHistoryFilters() {
+    if (!expensesTable_ || !historyUncategorizedCheck_ || !historyNoActiveBudgetCheck_) return;
+    expensesTable_->clearSelection();
+    int visibleRows = 0;
+    const QString query = historyTagSearch_->text().trimmed();
+    const QString minimumText = historyMinAmount_->text().trimmed();
+    const QString maximumText = historyMaxAmount_->text().trimmed();
+    const auto minimum = minimumText.isEmpty()
+        ? std::optional<QString>{} : ExpenseAmountFilter::normalize(minimumText);
+    const auto maximum = maximumText.isEmpty()
+        ? std::optional<QString>{} : ExpenseAmountFilter::normalize(maximumText);
+    QString amountError;
+    if (!minimumText.isEmpty() && !minimum)
+        amountError = QStringLiteral("Enter a valid minimum amount.");
+    else if (!maximumText.isEmpty() && !maximum)
+        amountError = QStringLiteral("Enter a valid maximum amount.");
+    else if (minimum && maximum && ExpenseAmountFilter::compare(*minimum, *maximum) > 0)
+        amountError = QStringLiteral("Minimum must not exceed maximum.");
+    historyAmountFeedback_->setProperty("error", !amountError.isEmpty());
+    historyAmountFeedback_->style()->unpolish(historyAmountFeedback_);
+    historyAmountFeedback_->style()->polish(historyAmountFeedback_);
+    historyAmountFeedback_->setText(amountError);
+    historyAmountFeedback_->setToolTip(amountError);
+
+    const int selectedYear = historyYearFilter_->currentData().toInt();
+    const int selectedMonth = historyMonthFilter_->currentData().toInt();
+    const int selectedDay = historyDayFilter_->currentData().toInt();
+    for (int row = 0; row < historyExpenses_.size(); ++row) {
+        const ExpenseRow &expense = historyExpenses_.at(row);
+        const bool uncategorized =
+            expense.category.compare(QStringLiteral("Uncategorized"), Qt::CaseInsensitive) == 0;
+        const QCheckBox *activeBudgetCheck = historyCategoryChecks_.value(
+            QStringLiteral("category:") + expense.category.toCaseFolded(), nullptr);
+        const bool activeBudget = !uncategorized && activeBudgetCheck;
+        const bool categorySelected = uncategorized
+            ? historyUncategorizedCheck_->isChecked()
+            : activeBudget
+                ? activeBudgetCheck->isChecked()
+                : historyNoActiveBudgetCheck_->isChecked();
+        const bool tagMatches = query.isEmpty() ||
+            std::any_of(expense.tags.cbegin(), expense.tags.cend(),
+                        [&query](const QString &tag) { return tag.contains(query, Qt::CaseInsensitive); });
+        const bool dateMatches = (selectedYear == 0 || expense.dateValue.year() == selectedYear) &&
+                                 (selectedMonth == 0 || expense.dateValue.month() == selectedMonth) &&
+                                 (selectedDay == 0 || expense.dateValue.day() == selectedDay);
+        const bool amountMatches = amountError.isEmpty() &&
+            (!minimum || ExpenseAmountFilter::compare(expense.amountValue, *minimum) >= 0) &&
+            (!maximum || ExpenseAmountFilter::compare(expense.amountValue, *maximum) <= 0);
+        const bool visible = categorySelected && tagMatches && dateMatches && amountMatches;
+        expensesTable_->setRowHidden(row, !visible);
+        if (visible) ++visibleRows;
+    }
+
+    if (historyExpenses_.isEmpty()) {
+        expensesEmpty_->findChild<QLabel *>(QStringLiteral("emptyStateTitle"))
+            ->setText(QStringLiteral("No expenses yet"));
+        expensesEmpty_->findChild<QLabel *>(QStringLiteral("emptyStateHint"))
+            ->setText(QStringLiteral("Save an expense to see it here."));
+    } else {
+        expensesEmpty_->findChild<QLabel *>(QStringLiteral("emptyStateTitle"))
+            ->setText(QStringLiteral("No matching expenses"));
+        expensesEmpty_->findChild<QLabel *>(QStringLiteral("emptyStateHint"))
+            ->setText(QStringLiteral("Try changing the search or filters."));
+    }
+    expensesEmpty_->setVisible(visibleRows == 0);
+    expensesTable_->setAccessibleDescription(visibleRows == 0
+        ? (amountError.isEmpty()
+               ? QStringLiteral("No expenses match the current search and filters.")
+               : amountError)
+        : QStringLiteral("%1 matching expenses. Newest first. Select an expense to edit or delete it.")
+              .arg(visibleRows));
 }
 
 void BudgetView::editSelectedExpense() {
@@ -2466,16 +2744,15 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
         amount->setToolTip(expense.amount);
         setExpenseTags(expensesTable_, row, expense);
     }
+    historyExpenses_ = screen.expenses;
+    rebuildExpenseHistoryDates(screen.expenses);
+    rebuildExpenseHistoryFilters(screen.activeBudgetCategories);
 
     // Rows may have moved or gone, so a delete must not act on a stale highlight. This runs after
     // the refill because shrinking a table makes Qt re-select a row near the current one; clear()
     // drops that current index too, and the selection signals reset the delete actions.
     expensesTable_->selectionModel()->clear();
     budgetsEmpty_->setVisible(screen.budgets.isEmpty());
-    expensesEmpty_->setVisible(screen.expenses.isEmpty());
-    expensesTable_->setAccessibleDescription(screen.expenses.isEmpty()
-        ? QStringLiteral("No expenses yet. Use the entry form to log one.")
-        : QStringLiteral("Newest first. Select an expense to edit or delete it."));
 }
 
 void BudgetView::showMessage(const QString &text, bool isError) {
