@@ -1892,7 +1892,7 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     historyAmountFeedback_ = makeLabel(QString(), 11);
     historyAmountFeedback_->setAccessibleDescription(QStringLiteral("Amount filter validation message"));
     historyAmountFeedback_->setWordWrap(true);
-    historyAmountFeedback_->setFixedHeight(32);
+    historyAmountFeedback_->setFixedHeight(20);
     history->addWidget(historyAmountFeedback_);
     auto *dateFilters = new QHBoxLayout;
     const auto addDateFilter = [dateFilters](const QString &labelText, const QString &name,
@@ -1927,15 +1927,15 @@ QWidget *BudgetView::makeExpenseHistoryPage() {
     auto *resetDates = makeButton(QStringLiteral("Reset dates"));
     resetDates->setObjectName(QStringLiteral("resetExpenseHistoryDates"));
     resetDates->setAccessibleName(QStringLiteral("Reset date filters"));
-    resetDates->setMinimumHeight(34);
+    resetDates->setFixedSize(140, 34);
     dateFilters->addWidget(resetDates, 0, Qt::AlignBottom);
     history->addLayout(dateFilters);
+    history->addSpacing(6);
     auto *filterHeading = new QHBoxLayout;
     filterHeading->addWidget(makeLabel(QStringLiteral("Filter by category"), 11, true), 1);
     historyToggleAllCategories_ = makeButton(QStringLiteral("Deselect all"));
     historyToggleAllCategories_->setObjectName(QStringLiteral("toggleAllExpenseCategories"));
-    historyToggleAllCategories_->setMinimumHeight(28);
-    historyToggleAllCategories_->setFixedWidth(140);
+    historyToggleAllCategories_->setFixedSize(140, 34);
     filterHeading->addWidget(historyToggleAllCategories_);
     history->addLayout(filterHeading);
     historyCategoryFilters_ = new QGridLayout;
@@ -2171,11 +2171,11 @@ void BudgetView::refreshExpenseHistoryFilters() {
         ? std::optional<QString>{} : ExpenseAmountFilter::normalize(maximumText);
     QString amountError;
     if (!minimumText.isEmpty() && !minimum)
-        amountError = QStringLiteral("Enter a non-negative decimal minimum, such as 12.99.");
+        amountError = QStringLiteral("Enter a valid minimum amount.");
     else if (!maximumText.isEmpty() && !maximum)
-        amountError = QStringLiteral("Enter a non-negative decimal maximum, such as 12.99.");
+        amountError = QStringLiteral("Enter a valid maximum amount.");
     else if (minimum && maximum && ExpenseAmountFilter::compare(*minimum, *maximum) > 0)
-        amountError = QStringLiteral("Minimum amount cannot exceed maximum amount.");
+        amountError = QStringLiteral("Minimum must not exceed maximum.");
     const bool amountErrorShown = !amountError.isEmpty();
     historyAmountFeedback_->setProperty("error", amountErrorShown);
     historyAmountFeedback_->style()->unpolish(historyAmountFeedback_);
