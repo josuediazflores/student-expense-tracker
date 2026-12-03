@@ -15,16 +15,55 @@
 
 #include <QColor>
 #include <QLabel>
+#include <QPalette>
 #include <QString>
 #include <QStringList>
 
 #include <array>
+#include <cmath>
 
 namespace Theme {
+
+// Whether a palette is a dark appearance: the one test every view uses.
+inline bool isDark(const QPalette &palette) { return palette.color(QPalette::Window).lightness() < 128; }
 
 // The page background and the cards on it. Theme.cpp's applyAppearance uses these too.
 inline QColor canvasColor(bool dark) { return QColor(dark ? "#151518" : "#f2f2f7"); }
 inline QColor cardColor(bool dark) { return QColor(dark ? "#222226" : "#ffffff"); }
+
+// Text on a card, quieter text, the gray of buttons and fields, and hairlines.
+inline QColor textColor(bool dark) { return QColor(dark ? "#f5f5f7" : "#1d1d1f"); }
+inline QColor mutedColor(bool dark) { return QColor(dark ? "#b5b5bf" : "#60606b"); }
+inline QColor fillColor(bool dark) { return QColor(dark ? "#323237" : "#ededf2"); }
+inline QColor gridColor(bool dark) { return QColor(dark ? "#414148" : "#dcdce3"); }
+inline QColor scrollThumbColor(bool dark) { return QColor(dark ? "#67676f" : "#aaaab3"); }
+// Errors and destructive actions, such as a Delete button's text.
+inline QColor negativeColor(bool dark) { return QColor(dark ? "#ff8a80" : "#b3261e"); }
+
+// The corner radius of every sheet that slides up over the window.
+constexpr int kSheetRadius = 20;
+
+// The system accent the student picked; Qt before 6.6 reports it as the highlight.
+inline QColor accentColor(const QPalette &palette) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    return palette.color(QPalette::Active, QPalette::Accent);
+#else
+    return palette.color(QPalette::Active, QPalette::Highlight);
+#endif
+}
+
+// Black or white, whichever reads better on the accent.
+inline QString textOnAccent(const QColor &accent) {
+    const auto linear = [](qreal channel) {
+        return channel <= 0.04045 ? channel / 12.92
+                                  : std::pow((channel + 0.055) / 1.055, 2.4);
+    };
+    const qreal luminance = 0.2126 * linear(accent.redF()) +
+                            0.7152 * linear(accent.greenF()) +
+                            0.0722 * linear(accent.blueF());
+    // Choose the stronger contrast for the user's accent, including pale colors.
+    return luminance > 0.179 ? QStringLiteral("#000000") : QStringLiteral("#ffffff");
+}
 
 // Whether a budget is fine, close to its limit, or over it. Each state has an icon and a
 // word, so the status never depends on color alone.

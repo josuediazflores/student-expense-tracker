@@ -5,8 +5,11 @@
 
 #include "BudgetView.h"
 
+#include "AskSheet.h"
 #include "ExpenseTagRules.h"
 #include "ExpenseTagStrip.h"
+#include "Motion.h"
+#include "RoundedPopups.h"
 #include "ThemeTokens.h"
 
 #include <QApplication>
@@ -32,7 +35,6 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -72,30 +74,13 @@
 #include <optional>
 #include <utility>
 
-#ifdef Q_OS_MACOS
-
-bool macOSPrefersReducedMotion();
-#endif
-
 
 const QString kDateFormat = QStringLiteral("MMM d, yyyy");
-const QString kAnimateTabChanges = QStringLiteral("navigation/animateTabChanges");
 const QString kAppearance = QStringLiteral("appearance/colorScheme");
 constexpr int kNavigationFadeDuration = 140;
 constexpr int kBudgetEntranceDuration = 280;
-constexpr int kSheetRadius = 20;
+constexpr int kSheetRadius = Theme::kSheetRadius;
 
-inline QSettings navigationSettings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope,
-                     QStringLiteral("SCU"), QStringLiteral("Student Budget"));
-}
-
-inline bool allowsNavigationAnimation(const QWidget &widget) {
-#ifdef Q_OS_MACOS
-    if (macOSPrefersReducedMotion()) return false;
-#endif
-    return widget.style()->styleHint(QStyle::SH_Widget_Animation_Duration, nullptr, &widget) > 0;
-}
 
 inline void applyColorScheme(const QString &mode) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0) && (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
@@ -140,16 +125,12 @@ inline void setInlineMessage(QLabel *label, const QString &text, bool isError) {
 
 inline bool confirmDeletion(QWidget *parent, const QString &title, const QString &message,
                      const QString &buttonText) {
-    QMessageBox box(parent);
-    box.setIcon(QMessageBox::Question);
-    box.setWindowTitle(title);
-    box.setText(message);
-    auto *remove = box.addButton(buttonText, QMessageBox::DestructiveRole);
-    auto *cancel = box.addButton(QStringLiteral("Cancel"), QMessageBox::RejectRole);
-    box.setDefaultButton(cancel);
-    box.setEscapeButton(cancel);
-    box.exec();
-    return box.clickedButton() == remove;
+    AskSheet sheet(parent, title, message);
+    sheet.setAnimated(sheetsAnimate(*parent));
+    // Added in the order they are drawn, so Tab moves from Cancel to the button on its right.
+    sheet.setDefaultChoice(sheet.addChoice(QStringLiteral("Cancel"), AskSheet::Role::Cancel));
+    auto *remove = sheet.addChoice(buttonText, AskSheet::Role::Destructive);
+    return sheet.ask() == remove;
 }
 
 class CircularToolButton : public QToolButton {
@@ -582,17 +563,7 @@ private:
     QSettings settings_ = navigationSettings();
 };
 
-inline QString textOnAccent(const QColor &accent) {
-    const auto linear = [](qreal channel) {
-        return channel <= 0.04045 ? channel / 12.92
-                                  : std::pow((channel + 0.055) / 1.055, 2.4);
-    };
-    const qreal luminance = 0.2126 * linear(accent.redF()) +
-                            0.7152 * linear(accent.greenF()) +
-                            0.0722 * linear(accent.blueF());
-    // Choose the stronger contrast for the user's accent, including pale colors.
-    return luminance > 0.179 ? QStringLiteral("#000000") : QStringLiteral("#ffffff");
-}
+using Theme::textOnAccent;
 
 inline QLabel *makeLabel(const QString &text, int size, bool bold = false, bool muted = false) {
     auto *label = new QLabel(text);
@@ -659,55 +630,50 @@ inline QPushButton *makeButton(const QString &text, bool primary = false) {
 inline std::optional<QString> promptForExpenseTag(QWidget *parent, const QStringList &existingTags,
                                            const QString &currentTag = {}) {
     const bool editing = !currentTag.isNull();
-    QDialog dialog(parent);
-    dialog.setWindowTitle(editing ? QStringLiteral("Edit tag") : QStringLiteral("Add tag"));
-    auto *layout = new QVBoxLayout(&dialog);
-    layout->addWidget(new QLabel(QStringLiteral("Tag name"), &dialog));
-    auto *input = new QLineEdit(&dialog);
+    AskSheet sheet(parent, editing ? QStringLiteral("Edit tag") : QStringLiteral("Add tag"));
+    sheet.setAnimated(sheetsAnimate(*parent));
+    auto *input = new QLineEdit;
     input->setObjectName(QStringLiteral("expenseTagInput"));
     input->setMaxLength(ExpenseTagRules::maxLength);
-    input->setPlaceholderText(QStringLiteral("e.g. textbook"));
+    input->setPlaceholderText(QStringLiteral("Tag name, like textbook"));
+    input->setAccessibleName(QStringLiteral("Tag name"));
     input->setAccessibleDescription(QStringLiteral("Tag name, up to 16 characters."));
     input->setText(currentTag);
-    layout->addWidget(input);
+    input->selectAll();
+    auto *nameLabel = new QLabel(QStringLiteral("Tag name"));
+    nameLabel->setBuddy(input);
+    sheet.addContent(nameLabel);
+    sheet.addContent(input);
     auto *tagFeedback = makeLabel(QString(), 11);
     tagFeedback->setObjectName(QStringLiteral("expenseTagFeedback"));
     tagFeedback->setAccessibleDescription(QStringLiteral("Tag validation message"));
-    layout->addWidget(tagFeedback);
-    auto *buttons = new QHBoxLayout;
-    buttons->addStretch();
-    auto *cancel = makeButton(QStringLiteral("Cancel"));
-    auto *add = makeButton(editing ? QStringLiteral("Save") : QStringLiteral("Add"), true);
-    buttons->addWidget(cancel);
-    buttons->addWidget(add);
-    layout->addLayout(buttons);
-    QObject::connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
-    QObject::connect(add, &QPushButton::clicked, &dialog,
-                     [&dialog, input, tagFeedback, &existingTags, currentTag] {
+    tagFeedback->setWordWrap(true);
+    tagFeedback->hide();
+    sheet.addContent(tagFeedback);
+    sheet.addChoice(QStringLiteral("Cancel"), AskSheet::Role::Cancel);
+    auto *add = sheet.addChoice(editing ? QStringLiteral("Save") : QStringLiteral("Add"),
+                                AskSheet::Role::Primary);
+    sheet.setDefaultChoice(add);
+    // A missing or repeated name keeps the sheet open with a message.
+    sheet.setAcceptCheck([input, tagFeedback, &existingTags, currentTag](QPushButton *) {
         const QString tag = input->text().trimmed();
-        if (tag.isEmpty()) {
-            setInlineMessage(tagFeedback, QStringLiteral("Enter a tag name."), true);
-            input->setFocus();
-            return;
-        }
+        QString problem;
+        if (tag.isEmpty()) problem = QStringLiteral("Enter a tag name.");
         for (const QString &existingTag : existingTags) {
             if (existingTag.compare(currentTag, Qt::CaseInsensitive) != 0 &&
-                existingTag.compare(tag, Qt::CaseInsensitive) == 0) {
-                setInlineMessage(tagFeedback, QStringLiteral("That tag has already been added."), true);
-                input->setFocus();
-                return;
-            }
+                existingTag.compare(tag, Qt::CaseInsensitive) == 0)
+                problem = QStringLiteral("That tag has already been added.");
         }
-        dialog.accept();
+        if (problem.isEmpty()) return true;
+        setInlineMessage(tagFeedback, problem, true);
+        input->setFocus();
+        return false;
     });
-    QObject::connect(input, &QLineEdit::returnPressed, add, &QPushButton::click);
     QObject::connect(input, &QLineEdit::textChanged, tagFeedback, [tagFeedback] {
         setInlineMessage(tagFeedback, {}, false);
     });
-    input->setFocus();
-    input->selectAll();
 
-    if (dialog.exec() != QDialog::Accepted) return std::nullopt;
+    if (sheet.ask() != add) return std::nullopt;
     return input->text().trimmed();
 }
 
@@ -746,10 +712,14 @@ private:
     QWidget *remove_;
 };
 
+// Whether the app is drawing its dark colors right now.
+inline bool appearanceIsDark() { return Theme::isDark(QApplication::palette()); }
+
 inline QDateEdit *makeDateEdit(const QDate &date) {
     auto *edit = new QDateEdit(date);
     edit->setCalendarPopup(true);
     edit->setDisplayFormat(kDateFormat);
+    RoundedPopups::styleCalendar(edit->calendarWidget(), appearanceIsDark());
     return edit;
 }
 
@@ -857,19 +827,13 @@ inline void alignColumns(QTableWidget *table, const QList<int> &moneyColumns) {
 
 // The stylesheet's negative color, for table cells that a stylesheet property cannot reach.
 inline QColor negativeColor() {
-    const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
-    return QColor(dark ? QStringLiteral("#ff8a80") : QStringLiteral("#b3261e"));
+    return Theme::negativeColor(Theme::isDark(QApplication::palette()));
 }
 
 // The stylesheet's near-limit color, for the same reason.
 inline QColor warningColor() {
-    const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
-    return QColor(dark ? QStringLiteral("#ffb74d") : QStringLiteral("#8a5300"));
-}
-
-// Whether the app is drawing its dark colors right now.
-inline bool appearanceIsDark() {
-    return QApplication::palette().color(QPalette::Window).lightness() < 128;
+    return QColor(Theme::isDark(QApplication::palette()) ? QStringLiteral("#ffb74d")
+                                                          : QStringLiteral("#8a5300"));
 }
 
 inline QVBoxLayout *makePageLayout(QWidget *page) {

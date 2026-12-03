@@ -35,6 +35,8 @@ target_include_directories(budget_charts PUBLIC src/view)
 target_link_libraries(budget_charts PUBLIC Qt6::Widgets)
 target_sources(budget_charts PRIVATE src/view/SpendingWidgets.cpp)
 target_sources(budget_charts PRIVATE src/view/DecisionSheet.cpp)
+# The in-app question sheet and the rounded pop-up windows and calendar.
+target_sources(budget_charts PRIVATE src/view/AskSheet.cpp src/view/RoundedPopups.cpp)
 # The decision sheet shows BudgetDisplay.h's prompt, which lives in src.
 target_include_directories(budget_charts PUBLIC src)
 

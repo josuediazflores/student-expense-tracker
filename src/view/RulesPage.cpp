@@ -13,20 +13,18 @@ constexpr int kShownMatches = 5;
 }  // namespace
 
 std::optional<bool> askToChangeExisting(QWidget *parent, int count, const QString &category) {
-    QMessageBox box(parent);
-    box.setIcon(QMessageBox::Question);
-    box.setWindowTitle(QStringLiteral("Change existing transactions?"));
-    box.setText(count == 1 ? QStringLiteral("Also change this one to %1?").arg(category)
-                           : QStringLiteral("Also change these %1 to %2?").arg(count).arg(category));
-    box.setInformativeText(QStringLiteral("Only new ones leaves saved transactions as they are."));
-    auto *change = box.addButton(QStringLiteral("Change them"), QMessageBox::AcceptRole);
-    auto *onlyNew = box.addButton(QStringLiteral("Only new ones"), QMessageBox::NoRole);
-    auto *cancel = box.addButton(QStringLiteral("Cancel"), QMessageBox::RejectRole);
-    box.setDefaultButton(change);
-    box.setEscapeButton(cancel);
-    box.exec();
-    if (box.clickedButton() == change) return true;
-    if (box.clickedButton() == onlyNew) return false;
+    AskSheet sheet(parent, QStringLiteral("Change existing transactions?"),
+                   count == 1 ? QStringLiteral("Also change this one to %1?").arg(category)
+                              : QStringLiteral("Also change these %1 to %2?").arg(count).arg(category),
+                   QStringLiteral("Only new ones leaves saved transactions as they are."));
+    sheet.setAnimated(sheetsAnimate(*parent));
+    auto *change = sheet.addChoice(QStringLiteral("Change them"), AskSheet::Role::Primary);
+    auto *onlyNew = sheet.addChoice(QStringLiteral("Only new ones"), AskSheet::Role::Plain);
+    sheet.addChoice(QStringLiteral("Cancel"), AskSheet::Role::Cancel);
+    sheet.setDefaultChoice(change);
+    const QPushButton *clicked = sheet.ask();
+    if (clicked == change) return true;
+    if (clicked == onlyNew) return false;
     return std::nullopt;
 }
 

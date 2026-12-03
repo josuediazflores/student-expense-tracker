@@ -597,19 +597,17 @@ void BudgetView::askBudgetConflict(const QString &message) {
 }
 
 void BudgetView::showBudgetConflict(const QString &message) {
-    QMessageBox box(this);
-    box.setIcon(QMessageBox::Question);
-    box.setWindowTitle(QStringLiteral("Budget already exists"));
-    box.setText(message);
-    QPushButton *update = box.addButton(QStringLiteral("Update existing budget"), QMessageBox::AcceptRole);
-    QPushButton *another = box.addButton(QStringLiteral("Choose another category"), QMessageBox::ActionRole);
-    QPushButton *cancel = box.addButton(QStringLiteral("Cancel"), QMessageBox::RejectRole);
-    box.setDefaultButton(update);
-    box.setEscapeButton(cancel);
-    box.exec();
+    AskSheet sheet(this, QStringLiteral("Budget already exists"), message);
+    sheet.setAnimated(sheetsAnimate(*this));
+    QPushButton *update = sheet.addChoice(QStringLiteral("Update existing budget"),
+                                          AskSheet::Role::Primary);
+    QPushButton *another = sheet.addChoice(QStringLiteral("Choose another category"),
+                                           AskSheet::Role::Plain);
+    sheet.addChoice(QStringLiteral("Cancel"), AskSheet::Role::Cancel);
+    sheet.setDefaultChoice(update);
 
-    // Closing the box without a button counts as Cancel.
-    const QAbstractButton *clicked = box.clickedButton();
+    // Closing the sheet without a choice counts as Cancel.
+    const QPushButton *clicked = sheet.ask();
     if (clicked == update) {
         controller_.resolveBudgetConflict(ConflictChoice::UpdateExisting);
     } else if (clicked == another) {
