@@ -128,6 +128,7 @@ TEST_CASE("Category rules: the built-in table, in order, and every category is a
         {"IKEA", "Shopping"},               {"Uniqlo", "Shopping"},
         {"Valley Fair", "Shopping"},
         {"Rent-A-Car", "Travel"},           {"Rent the Runway", "Shopping"},
+        {"Rent A Car", "Travel"},           {"Rent-A-Center", "Shopping"},
         {"Rent", "Rent & utilities"},       {"PG&E", "Rent & utilities"},
         {"Silicon Valley Power", "Rent & utilities"}, {"Comcast", "Rent & utilities"},
         {"Xfinity", "Rent & utilities"},    {"AT&T", "Rent & utilities"},

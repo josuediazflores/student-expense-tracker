@@ -87,6 +87,30 @@ TEST_CASE("the buttons carry the left and right labels") {
     CHECK(child<QPushButton>(*sheet, "decisionRight")->text() == "Save less");
 }
 
+// Qt reads a lone "&" in a button's text as a hidden shortcut marker and drops it from the
+// display ("&&" shows as one "&"). The same text is what VoiceOver reads.
+namespace {
+QString asQtDisplays(QString text) {
+    text.replace(QStringLiteral("&&"), QStringLiteral("\x01"));  // an escaped ampersand
+    text.remove(QLatin1Char('&'));                              // a lone one is swallowed
+    text.replace(QLatin1Char('\x01'), QLatin1Char('&'));
+    return text;
+}
+}  // namespace
+
+TEST_CASE("button labels containing an ampersand display and read exactly as given") {
+    DecisionPrompt p = makePrompt();
+    p.leftLabel = "Raise Rent & utilities";
+    p.rightLabel = "Raise Health & wellness";
+    auto sheet = makeSheet(p);
+    QPushButton *left = child<QPushButton>(*sheet, "decisionLeft");
+    QPushButton *right = child<QPushButton>(*sheet, "decisionRight");
+    CHECK(asQtDisplays(left->text()) == p.leftLabel);
+    CHECK(asQtDisplays(right->text()) == p.rightLabel);
+    CHECK(left->accessibleName() == p.leftLabel);
+    CHECK(right->accessibleName() == p.rightLabel);
+}
+
 TEST_CASE("clicking each button reports its choice exactly once") {
     auto sheet = makeSheet(makePrompt());
     std::vector<DecisionChoice> got;
@@ -138,7 +162,9 @@ TEST_CASE("both choice buttons are at least 44 px tall") {
 
 TEST_CASE("the longest labels fit unclipped on one row at 347 px") {
     const std::vector<std::pair<QString, QString>> pairs = {
-        {"Cover from savings", "Leave it over"}, {"Keep my savings", "Save less"}};
+        {"Cover from savings", "Leave it over"},
+        {"Keep my savings", "Save less"},
+        {"Raise Rent & utilities", "Raise Health & wellness"}};
     for (const auto &pair : pairs) {
         const QString left = pair.first;
         const QString right = pair.second;

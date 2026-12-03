@@ -14,7 +14,8 @@ const QStringList &ruleCategories() {
 const QVector<CategoryRule> &builtInCategoryRules() {
     // Checked in this order, so the more specific text wins: "Amazon Prime" (Subscriptions)
     // before "Amazon" (Shopping), "Uber Eats" (Dining out) before "Uber" (Transport),
-    // "Rent-A-Car" (Travel) and "Rent the Runway" (Shopping) before "Rent" (a student's rent).
+    // "Rent-A-Car" / "Rent A Car" (Travel), "Rent the Runway" and "Rent-A-Center" (Shopping)
+    // before "Rent" (a student's rent).
     static const QVector<CategoryRule> rules = {
         {QStringLiteral("Prime Day"), QStringLiteral("Shopping")},
         {QStringLiteral("Amazon Prime"), QStringLiteral("Subscriptions")},
@@ -86,6 +87,8 @@ const QVector<CategoryRule> &builtInCategoryRules() {
         {QStringLiteral("Valley Fair"), QStringLiteral("Shopping")},
         {QStringLiteral("Rent-A-Car"), QStringLiteral("Travel")},
         {QStringLiteral("Rent the Runway"), QStringLiteral("Shopping")},
+        {QStringLiteral("Rent A Car"), QStringLiteral("Travel")},
+        {QStringLiteral("Rent-A-Center"), QStringLiteral("Shopping")},
         {QStringLiteral("Rent"), QStringLiteral("Rent & utilities")},
         {QStringLiteral("PG&E"), QStringLiteral("Rent & utilities")},
         {QStringLiteral("Silicon Valley Power"), QStringLiteral("Rent & utilities")},

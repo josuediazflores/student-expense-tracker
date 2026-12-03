@@ -92,8 +92,11 @@ void DecisionSheet::setPrompt(const DecisionPrompt &prompt) {
     // "→" is read as "right arrow"; "to" says what it means.
     change_->setAccessibleName(QStringLiteral("%1 to %2").arg(prompt.before, prompt.after));
     reason_->setText(prompt.reason);
-    left_->setText(prompt.leftLabel);
-    right_->setText(prompt.rightLabel);
+    // Qt reads a lone "&" as a shortcut marker, so "Rent & utilities" must be sent as "&&".
+    left_->setText(QString(prompt.leftLabel).replace(QLatin1Char('&'), QStringLiteral("&&")));
+    left_->setAccessibleName(prompt.leftLabel);
+    right_->setText(QString(prompt.rightLabel).replace(QLatin1Char('&'), QStringLiteral("&&")));
+    right_->setAccessibleName(prompt.rightLabel);
     showChange();
     // A changed label invalidates its layout only once the sheet has been shown, and the
     // panel measures the sheet before it opens. Stale rows would clip the new text.

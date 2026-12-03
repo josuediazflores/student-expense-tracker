@@ -111,6 +111,10 @@ const QVector<Example> &examples() {
         // 9. Rent & utilities
         {"Enterprise Rent-A-Car", "Rent-A-Car", "Travel"},
         {"Rent the Runway", "Rent the Runway", "Shopping"},
+        {"Alamo Rent A Car", "Rent A Car", "Travel"},
+        {"Budget Rent A Car", "Rent A Car", "Travel"},
+        {"rent a car for break", "Rent A Car", "Travel"},
+        {"Rent-A-Center lease", "Rent-A-Center", "Shopping"},
         {"Rent December", "Rent", "Rent & utilities"},
         {"PG&E", "PG&E", "Rent & utilities"},
         {"Silicon Valley Power bill", "Silicon Valley Power", "Rent & utilities"},
@@ -224,6 +228,11 @@ TEST_CASE("Student categories: a name that hits several rules takes the first in
     // Rent-A-Car and Rent the Runway come before a student's Rent.
     CHECK(suggested("Enterprise Rent-A-Car") == QStringLiteral("Travel"));
     CHECK(suggested("Rent the Runway") == QStringLiteral("Shopping"));
+    // Car and furniture rentals are not a student's rent, however the name is spaced.
+    CHECK(suggested("Alamo Rent A Car") == QStringLiteral("Travel"));
+    CHECK(suggested("Budget Rent A Car") == QStringLiteral("Travel"));
+    CHECK(suggested("rent a car for break") == QStringLiteral("Travel"));
+    CHECK(suggested("Rent-A-Center lease") == QStringLiteral("Shopping"));
     CHECK(suggested("Rent") == QStringLiteral("Rent & utilities"));
     CHECK(suggested("September rent") == QStringLiteral("Rent & utilities"));
     CHECK(suggested("Costco Target") == QStringLiteral("Groceries"));
