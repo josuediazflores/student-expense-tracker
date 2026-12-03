@@ -351,14 +351,15 @@ std::optional<BudgetDecision> decidePlanChange(const BudgetModel &before, const 
 
 std::optional<BudgetDecision> decideExpenseChange(const BudgetModel &before,
                                                   const BudgetModel &after, qsizetype index,
-                                                  const QString &savedMessage) {
+                                                  const QString &savedMessage,
+                                                  const QSet<QString> &alreadyAsked) {
     // The same budget the saved-expense message reports on: the first one it counts toward.
     const Expense &expense = after.expenses().at(index);
     const QVector<Budget> &budgets = after.budgets();
     const auto match = std::find_if(budgets.cbegin(), budgets.cend(), [&expense](const Budget &budget) {
         return matchesBudget(expense, budget);
     });
-    if (match == budgets.cend()) return std::nullopt;
+    if (match == budgets.cend() || alreadyAsked.contains(budgetKey(*match))) return std::nullopt;
     const Budget &budget = *match;
     const DecimalCents limit(budget.amountCents);
     const DecimalCents spentBefore = spentOn(budget, before.expenses());
@@ -385,9 +386,16 @@ std::optional<BudgetDecision> decideExpenseChange(const BudgetModel &before,
     decision.left = after;
     decision.right = std::move(covered);
     decision.expenseIndex = index;
+    decision.overBudget = budgetKey(budget);
     return decision;
 }
 
 bool stillCurrent(const BudgetDecision &decision, const BudgetModel &model) {
     return decision.askedOn == fingerprint(model);
+}
+
+QString budgetKey(const Budget &budget) {
+    return QStringList{budget.category.toCaseFolded(), budget.startDate.toString(Qt::ISODate),
+                       budget.endDate.toString(Qt::ISODate)}
+        .join(QChar(0x1F));
 }

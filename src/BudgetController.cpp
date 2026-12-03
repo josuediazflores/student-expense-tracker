@@ -209,6 +209,7 @@ bool BudgetController::loadSaved() {
     pending_.reset();
     pendingDelete_.reset();
     pendingDecision_.reset();
+    askedOverBudgets_.clear();
     if (!store_) return true;
     QString error;
     if (!store_->load(model_, &error)) {
@@ -266,6 +267,7 @@ bool BudgetController::deleteAllData(QString *error) {
     pending_.reset();
     pendingDelete_.reset();
     pendingDecision_.reset();
+    askedOverBudgets_.clear();
     if (display_) {
         display_->showScreen(screen());
         display_->showMessage(QString(), false);
@@ -582,7 +584,7 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
 
 bool BudgetController::saveExpenseChange(BudgetModel next, qsizetype index,
                                          const QString &message) {
-    if (auto decision = decideExpenseChange(model_, next, index, message))
+    if (auto decision = decideExpenseChange(model_, next, index, message, askedOverBudgets_))
         return askDecision(std::move(*decision));
     model_ = std::move(next);
     return showSavedExpense(index, message);
@@ -765,6 +767,8 @@ bool BudgetController::resolveDecision(DecisionChoice choice) {
         return false;
     }
     model_ = std::move(*chosen);
+    // Answered once, so this budget going over again keeps the usual warning instead.
+    if (!decision->overBudget.isEmpty()) askedOverBudgets_.insert(decision->overBudget);
     if (decision->expenseIndex >= 0)
         return showSavedExpense(decision->expenseIndex, decision->savedMessage);
     return commitAndShow(true, {}, decision->savedMessage);

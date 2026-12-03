@@ -1038,3 +1038,86 @@ TEST_CASE("a decision answered with Go back or dismissed writes nothing to the s
     CHECK_FALSE(controller.resolveDecision(DecisionChoice::Dismiss));
     CHECK(monthlyInFile() == S("60000"));
 }
+
+// ---- Scenario 6, once per budget per controller lifetime ----
+
+namespace {
+// Income student, Groceries $300.00 for December and Transport $100.00, monthly budget set.
+void onceSeed(Wired &w) {
+    w.standard();
+    w.budget("Groceries", 30000, kDec1, kDec31);
+    w.budget("Transport", 10000, kDec1, kDec31);
+}
+}  // namespace
+
+TEST_CASE("scenario 6 once: after Cover from savings a later expense in that budget does not ask") {
+    Wired w;
+    onceSeed(w);
+    REQUIRE_FALSE(w.controller.addExpense(S("320.00"), kDec5, S("Groceries")));
+    REQUIRE(w.asked().title == S("Groceries is $20.00 over"));
+    REQUIRE(w.controller.resolveDecision(DecisionChoice::Right));
+    CHECK(w.groceries() == 32000);  // exactly $0.00 left
+    w.quiet();
+
+    CHECK(w.controller.addExpense(S("5.00"), kDec10, S("Groceries")));
+
+    CHECK(w.display.decisions.empty());
+    CHECK(w.expenseCount() == 2);
+    REQUIRE_FALSE(w.display.messages.empty());
+    CHECK(w.display.messages.back().first.contains(S("is $5.00 over")));
+}
+
+TEST_CASE("scenario 6 once: a dismissed question does not count, so the next one asks again") {
+    Wired w;
+    onceSeed(w);
+    REQUIRE_FALSE(w.controller.addExpense(S("320.00"), kDec5, S("Groceries")));
+    REQUIRE_FALSE(w.controller.resolveDecision(DecisionChoice::Dismiss));
+    CHECK(w.expenseCount() == 0);
+    w.quiet();
+
+    CHECK_FALSE(w.controller.addExpense(S("320.00"), kDec5, S("Groceries")));
+
+    CHECK(w.asked().title == S("Groceries is $20.00 over"));
+}
+
+TEST_CASE("scenario 6 once: Leave it over counts, so going over again later does not ask") {
+    Wired w;
+    onceSeed(w);
+    REQUIRE_FALSE(w.controller.addExpense(S("320.00"), kDec5, S("Groceries")));
+    REQUIRE(w.controller.resolveDecision(DecisionChoice::Left));
+    REQUIRE(w.controller.updateExpense(0, S("100.00"), kDec5, S("Groceries")));  // back under
+    w.quiet();
+
+    CHECK(w.controller.updateExpense(0, S("320.00"), kDec5, S("Groceries")));  // over again
+
+    CHECK(w.display.decisions.empty());
+}
+
+TEST_CASE("scenario 6 once: another budget still asks its own first time") {
+    Wired w;
+    onceSeed(w);
+    REQUIRE_FALSE(w.controller.addExpense(S("320.00"), kDec5, S("Groceries")));
+    REQUIRE(w.controller.resolveDecision(DecisionChoice::Right));
+    w.quiet();
+
+    CHECK_FALSE(w.controller.addExpense(S("150.00"), kDec5, S("Transport")));
+
+    CHECK(w.asked().title == S("Transport is $50.00 over"));
+}
+
+TEST_CASE("scenario 6 once: a fresh controller on the same model asks again (the accepted limit)") {
+    Wired w;
+    onceSeed(w);
+    REQUIRE_FALSE(w.controller.addExpense(S("320.00"), kDec5, S("Groceries")));
+    REQUIRE(w.controller.resolveDecision(DecisionChoice::Right));
+
+    BudgetController restarted{w.model};
+    FakeDisplay display;
+    restarted.setDisplay(&display);
+    display = FakeDisplay();
+
+    CHECK_FALSE(restarted.addExpense(S("5.00"), kDec10, S("Groceries")));
+
+    REQUIRE(display.decisions.size() == 1);
+    CHECK(display.decisions.front().title == S("Groceries is $5.00 over"));
+}

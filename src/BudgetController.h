@@ -3,6 +3,7 @@
 #include "BudgetDisplay.h"
 
 #include <QDate>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -158,6 +159,9 @@ private:
     std::optional<PendingBudget> pending_;
     std::optional<PendingDelete> pendingDelete_;
     std::unique_ptr<BudgetDecision> pendingDecision_;
+    // Budgets already asked about going over (scenario 6), by budgetKey. In memory only, so a
+    // new session asks once more.
+    QSet<QString> askedOverBudgets_;
 
 public:
     // The Budgets tab for one calendar month, as of today (or the given day, for tests).

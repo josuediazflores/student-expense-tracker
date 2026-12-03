@@ -8,6 +8,7 @@
 #include "BudgetModel.h"
 #include "DecimalCents.h"
 
+#include <QSet>
 #include <QString>
 #include <QVector>
 
@@ -21,6 +22,7 @@ struct BudgetDecision {
     QString leftMessage;    // shown when Left saves nothing; may be empty
     QString savedMessage;   // shown after either answer saves
     qsizetype expenseIndex = -1;  // the changed expense, so its budget standing is shown too
+    QString overBudget;     // scenario 6: budgetKey of the budget it asked about; empty otherwise
     QString askedOn;        // the model's fingerprint when asked
 };
 
@@ -32,12 +34,16 @@ std::optional<BudgetDecision> decideBudgetChange(const BudgetModel &before,
 // Scenarios 2, 3, 4 and 5 for a change to income, bills or the monthly budget.
 std::optional<BudgetDecision> decidePlanChange(const BudgetModel &before, const BudgetModel &after,
                                                const QString &savedMessage);
-// Scenario 6 for a new or edited expense at `index` in `after`.
+// Scenario 6 for a new or edited expense at `index` in `after`. A budget whose key is in
+// `alreadyAsked` is not asked about again.
 std::optional<BudgetDecision> decideExpenseChange(const BudgetModel &before,
                                                   const BudgetModel &after, qsizetype index,
-                                                  const QString &savedMessage);
+                                                  const QString &savedMessage,
+                                                  const QSet<QString> &alreadyAsked);
 // False once anything in the model changed after the decision was asked.
 bool stillCurrent(const BudgetDecision &decision, const BudgetModel &model);
+// Names a budget by its category (any case) and dates, which a raise in scenario 6 keeps.
+QString budgetKey(const Budget &budget);
 
 // Shared with the controller, so the sheet and the screens show the same amounts.
 // Exact dollars from exact cents: "$1,234.50", "$12.345", "-$0.005".
