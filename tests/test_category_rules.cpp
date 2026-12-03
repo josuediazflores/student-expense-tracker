@@ -67,7 +67,7 @@ TEST_CASE("Category rules: categoryFor returns the first matching rule in order"
 }
 
 TEST_CASE("Category rules: a user rule beats a built-in rule") {
-    CHECK(suggested("Walmart Purchase") == QStringLiteral("Groceries"));
+    CHECK(suggested("Walmart Purchase") == QStringLiteral("Shopping"));
     CHECK(suggested("Walmart Purchase", {rule("walmart", "Other")}) == QStringLiteral("Other"));
 }
 
@@ -87,34 +87,76 @@ TEST_CASE("Category rules: Uber Eats is Dining out and Uber is Transport") {
 }
 
 TEST_CASE("Category rules: the built-in table, in order, and every category is allowed") {
+    // The plan's table (docs/plans/more-categories.md), rule by rule, in its checking order.
     const QVector<CategoryRule> expected{
-        {"Safeway", "Groceries"},      {"Trader Joe's", "Groceries"},
-        {"Whole Foods", "Groceries"},  {"Costco", "Groceries"},
-        {"Walmart", "Groceries"},      {"Target", "Groceries"},
-        {"Lucky", "Groceries"},        {"Starbucks", "Dining out"},
-        {"Chipotle", "Dining out"},    {"McDonald's", "Dining out"},
-        {"Panda Express", "Dining out"}, {"DoorDash", "Dining out"},
-        {"Uber Eats", "Dining out"},   {"Uber", "Transport"},
-        {"Lyft", "Transport"},         {"Shell", "Transport"},
-        {"Chevron", "Transport"},      {"Caltrain", "Transport"},
-        {"VTA", "Transport"},          {"Clipper", "Transport"},
-        {"Bookstore", "School supplies"}, {"Amazon", "School supplies"},
-        {"Staples", "School supplies"}, {"Benson", "Meal plan"},
-        {"SCU Dining", "Meal plan"},
+        {"Amazon Prime", "Subscriptions"},  {"Prime Video", "Subscriptions"},
+        {"Spotify", "Subscriptions"},       {"Netflix", "Subscriptions"},
+        {"Hulu", "Subscriptions"},          {"Disney+", "Subscriptions"},
+        {"YouTube Premium", "Subscriptions"}, {"Apple Music", "Subscriptions"},
+        {"iCloud", "Subscriptions"},        {"ChatGPT", "Subscriptions"},
+        {"HBO Max", "Subscriptions"},
+        {"Uber Eats", "Dining out"},        {"DoorDash", "Dining out"},
+        {"Grubhub", "Dining out"},          {"Starbucks", "Dining out"},
+        {"Philz", "Dining out"},            {"Chipotle", "Dining out"},
+        {"McDonald's", "Dining out"},       {"Panda Express", "Dining out"},
+        {"In-N-Out", "Dining out"},         {"Chick-fil-A", "Dining out"},
+        {"Safeway", "Groceries"},           {"Trader Joe's", "Groceries"},
+        {"Whole Foods", "Groceries"},       {"Costco", "Groceries"},
+        {"Lucky", "Groceries"},             {"Smart & Final", "Groceries"},
+        {"99 Ranch", "Groceries"},          {"Sprouts", "Groceries"},
+        {"Grocery Outlet", "Groceries"},
+        {"Benson", "Meal plan"},            {"SCU Dining", "Meal plan"},
+        {"Cellar Market", "Meal plan"},
+        {"Uber", "Transport"},              {"Lyft", "Transport"},
+        {"Shell", "Transport"},             {"Chevron", "Transport"},
+        {"Caltrain", "Transport"},          {"VTA", "Transport"},
+        {"Clipper", "Transport"},           {"BART", "Transport"},
+        {"Arco", "Transport"},              {"Parking", "Transport"},
+        {"Airbnb", "Travel"},               {"Amtrak", "Travel"},
+        {"Expedia", "Travel"},              {"Airlines", "Travel"},
+        {"Flight", "Travel"},               {"Hotel", "Travel"},
+        {"Greyhound", "Travel"},            {"FlixBus", "Travel"},
+        {"SJC", "Travel"},                  {"SFO", "Travel"},
+        {"Bookstore", "School supplies"},   {"Staples", "School supplies"},
+        {"Office Depot", "School supplies"}, {"Chegg", "School supplies"},
+        {"Pearson", "School supplies"},
+        {"Walmart", "Shopping"},            {"Target", "Shopping"},
+        {"Amazon", "Shopping"},             {"Best Buy", "Shopping"},
+        {"IKEA", "Shopping"},               {"Uniqlo", "Shopping"},
+        {"Valley Fair", "Shopping"},
+        {"Rent", "Rent & utilities"},       {"PG&E", "Rent & utilities"},
+        {"Silicon Valley Power", "Rent & utilities"}, {"Comcast", "Rent & utilities"},
+        {"Xfinity", "Rent & utilities"},    {"AT&T", "Rent & utilities"},
+        {"T-Mobile", "Rent & utilities"},   {"Verizon", "Rent & utilities"},
+        {"AMC", "Entertainment"},           {"Cinemark", "Entertainment"},
+        {"Ticketmaster", "Entertainment"},  {"Eventbrite", "Entertainment"},
+        {"Great America", "Entertainment"}, {"Steam", "Entertainment"},
+        {"PlayStation", "Entertainment"},   {"Nintendo", "Entertainment"},
+        {"Xbox", "Entertainment"},
+        {"CVS", "Health & wellness"},       {"Walgreens", "Health & wellness"},
+        {"Cowell", "Health & wellness"},    {"Pharmacy", "Health & wellness"},
+        {"Planet Fitness", "Health & wellness"}, {"Great Clips", "Health & wellness"},
+        {"Supercuts", "Health & wellness"}, {"Ulta", "Health & wellness"},
+        {"Sephora", "Health & wellness"},
     };
     const auto &built = builtInCategoryRules();
     REQUIRE(built.size() == expected.size());
     for (int i = 0; i < expected.size(); ++i) {
+        INFO("rule " << i << ": " << expected.at(i).matchText.toStdString());
         CHECK(built.at(i).matchText == expected.at(i).matchText);
         CHECK(built.at(i).category == expected.at(i).category);
     }
     CHECK(builtInIndex("Uber Eats") < builtInIndex("Uber"));
+    CHECK(builtInIndex("Amazon Prime") < builtInIndex("Amazon"));
+    CHECK(builtInIndex("Starbucks") < builtInIndex("Target"));
     for (const CategoryRule &r : built) CHECK(ruleCategories().contains(r.category));
 }
 
 TEST_CASE("Category rules: the categories a rule may name, in picker order") {
-    const QStringList expected{"Meal plan", "Groceries",       "Dining out",
-                               "Transport", "School supplies", "Other"};
+    const QStringList expected{"Meal plan",       "Groceries",     "Dining out",
+                               "Rent & utilities", "Transport",    "Travel",
+                               "School supplies", "Shopping",      "Subscriptions",
+                               "Entertainment",   "Health & wellness", "Other"};
     CHECK(ruleCategories() == expected);
 }
 
@@ -202,7 +244,7 @@ TEST_CASE("Category rules: the model rejects a match text shorter than 2 after t
 TEST_CASE("Category rules: the model rejects an unknown category and fixes category case") {
     BudgetModel model;
     QString error;
-    CHECK_FALSE(model.addRule(rule("walmart", "Shopping"), &error));
+    CHECK_FALSE(model.addRule(rule("walmart", "Textbooks"), &error));
     CHECK_FALSE(error.isEmpty());
     CHECK(model.rules().isEmpty());
 
@@ -212,7 +254,7 @@ TEST_CASE("Category rules: the model rejects an unknown category and fixes categ
     CHECK(model.rules().at(1).category == QStringLiteral("Transport"));
     REQUIRE(model.updateRule(0, rule("walmart", "school SUPPLIES"), &error));
     CHECK(model.rules().at(0).category == QStringLiteral("School supplies"));
-    CHECK_FALSE(model.updateRule(0, rule("walmart", "Shopping"), &error));
+    CHECK_FALSE(model.updateRule(0, rule("walmart", "Textbooks"), &error));
     CHECK(model.rules().at(0).category == QStringLiteral("School supplies"));
 }
 
@@ -318,7 +360,7 @@ TEST_CASE("Category rules: a saved file whose rule names an unknown category fai
         REQUIRE(model.addRule(rule("walmart", "Groceries")));
         REQUIRE(store.save(model));
     }
-    REQUIRE(rawExec(tmp.path(), {QStringLiteral("UPDATE category_rules SET category = 'Shopping'"
+    REQUIRE(rawExec(tmp.path(), {QStringLiteral("UPDATE category_rules SET category = 'Textbooks'"
                                                 " WHERE position = 0")}));
     BudgetStore store(tmp.path());
     BudgetModel model;
@@ -326,7 +368,7 @@ TEST_CASE("Category rules: a saved file whose rule names an unknown category fai
     CHECK_FALSE(store.load(model, &error));
     CHECK_FALSE(error.isEmpty());
     // The bad file is left as it was.
-    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM category_rules WHERE category = 'Shopping'") == 1);
+    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM category_rules WHERE category = 'Textbooks'") == 1);
 }
 
 TEST_CASE("Category rules: a saved rule with an unknown category inserted by hand fails to load") {
@@ -339,7 +381,7 @@ TEST_CASE("Category rules: a saved rule with an unknown category inserted by han
         REQUIRE(store.save(model));
     }
     REQUIRE(rawExec(tmp.path(), {QStringLiteral("INSERT INTO category_rules VALUES"
-                                                "(1, 'target', 'Shopping')")}));
+                                                "(1, 'target', 'Textbooks')")}));
     BudgetStore store(tmp.path());
     BudgetModel model;
     QString error;
@@ -390,7 +432,7 @@ TEST_CASE("Category rules: the controller suggests a category for a typed name")
     FakeDisplay display;
     controller.setDisplay(&display);
 
-    CHECK(controller.suggestCategory("Walmart #123") == QStringLiteral("Groceries"));
+    CHECK(controller.suggestCategory("Walmart #123") == QStringLiteral("Shopping"));
     CHECK(controller.suggestCategory("Uber Eats order") == QStringLiteral("Dining out"));
     CHECK(controller.suggestCategory("Piano lesson").isEmpty());
     CHECK(controller.suggestCategory(QString()).isEmpty());
