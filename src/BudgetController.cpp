@@ -745,8 +745,140 @@ QDate BudgetController::shiftSpendingPeriod(SpendingPeriod period, const QDate &
     return shiftPeriod(period, anchor, moves);
 }
 
+namespace {
+struct PeriodTitles {
+    QString title;       // "December 2026", "Week of Nov 29", "Q4 2026", "2026"
+    QString shortTitle;  // "December", "Week of Nov 29", "Q4", "2026"
+};
+
+PeriodTitles periodTitles(SpendingPeriod period, const QDate &start, const QDate &end) {
+    const QLocale usEnglish(QLocale::English, QLocale::UnitedStates);
+    PeriodTitles titles;
+    switch (period) {
+    case SpendingPeriod::Week:
+        titles.title = shortPeriod(start, end);
+        titles.shortTitle = titles.title;
+        break;
+    case SpendingPeriod::Month:
+        titles.title = usEnglish.toString(start, QStringLiteral("MMMM yyyy"));
+        titles.shortTitle = usEnglish.toString(start, QStringLiteral("MMMM"));
+        break;
+    case SpendingPeriod::Quarter:
+        titles.shortTitle = QStringLiteral("Q%1").arg((start.month() - 1) / 3 + 1);
+        titles.title = QStringLiteral("%1 %2").arg(titles.shortTitle).arg(start.year());
+        break;
+    case SpendingPeriod::Year:
+        titles.title = QString::number(start.year());
+        titles.shortTitle = titles.title;
+        break;
+    }
+    return titles;
+}
+
+QString periodUnit(SpendingPeriod period, int count) {
+    QString unit;
+    switch (period) {
+    case SpendingPeriod::Week: unit = QStringLiteral("week"); break;
+    case SpendingPeriod::Month: unit = QStringLiteral("month"); break;
+    case SpendingPeriod::Quarter: unit = QStringLiteral("quarter"); break;
+    case SpendingPeriod::Year: unit = QStringLiteral("year"); break;
+    }
+    return count == 1 ? unit : unit + QLatin1Char('s');
+}
+
+// Slices for the rows, with their shares of the rows' total and bars against the largest.
+QVector<SpendingSlice> sliceRows(const QVector<CategorySpend> &rows) {
+    QVector<DecimalCents> amounts;
+    double largest = 0;
+    for (const CategorySpend &entry : rows) {
+        amounts.append(entry.spend);
+        largest = qMax(largest, entry.spend.toDollarsString().toDouble());
+    }
+    const QVector<int> percents = roundedPercents(amounts);
+    QVector<SpendingSlice> slices;
+    for (int i = 0; i < rows.size(); ++i) {
+        const CategorySpend &entry = rows.at(i);
+        const double value = entry.spend.toDollarsString().toDouble();
+        slices.append({entry.category, formatMoney(entry.spend),
+                       QStringLiteral("%1%").arg(percents.at(i)), value, entry.isBills, QString(),
+                       largest > 0 ? value / largest : 0.0});
+    }
+    return slices;
+}
+
+// "+$42.00 more", "$18.00 less" or "Same".
+QString changeText(const DecimalCents &difference) {
+    if (difference == 0) return QStringLiteral("Same");
+    if (difference.isNegative()) return formatMoney(DecimalCents() - difference) + QStringLiteral(" less");
+    return QLatin1Char('+') + formatMoney(difference) + QStringLiteral(" more");
+}
+
+// "+$42.00 more than average", "$18.00 less than November 2026" or "Same as average".
+QString totalChangeText(const DecimalCents &difference, const QString &against) {
+    if (difference == 0) return QStringLiteral("Same as ") + against;
+    return changeText(difference) + QStringLiteral(" than ") + against;
+}
+
+// Replaces the breakdown for an Average or vs. view. start is the period's first day, split
+// its spending by category, and currentTotal that split added up.
+void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDate &start,
+                     bool includeBills, const QVector<CategorySpend> &split,
+                     const DecimalCents &currentTotal) {
+    QVector<CategorySpend> other;
+    QString against;
+    if (screen.compare == SpendingCompare::VsLastPeriod) {
+        const QDate previousStart = shiftPeriod(screen.period, screen.anchor, -1);
+        const QDate previousEnd = start.addDays(-1);
+        against = periodTitles(screen.period, previousStart, previousEnd).title;
+        other = spendByCategory(model, previousStart, previousEnd, includeBills);
+        screen.compareNote = QStringLiteral("Compared with ") + against;
+    } else {
+        const SpendingAverage average = averageSpending(model, screen.period, screen.anchor, includeBills);
+        if (average.periods == 0) {
+            screen.notEnoughHistory = true;
+            screen.compareNote = QStringLiteral("Not enough history yet");
+            screen.slices.clear();
+            return;
+        }
+        screen.compareNote = QStringLiteral("Average of the last %1 %2 with spending")
+                                 .arg(average.periods)
+                                 .arg(periodUnit(screen.period, average.periods));
+        if (screen.compare == SpendingCompare::Average) {
+            screen.slices = sliceRows(average.categories);
+            screen.compareTotal = formatMoney(average.total);
+            screen.breakdownLabel = QStringLiteral("Average per %1").arg(periodUnit(screen.period, 1));
+            screen.breakdownTotal = screen.compareTotal;
+            return;
+        }
+        against = QStringLiteral("average");
+        other = average.categories;
+    }
+
+    DecimalCents otherTotal;
+    for (const CategorySpend &entry : other) otherTotal = otherTotal + entry.spend;
+    screen.compareTotal = totalChangeText(currentTotal - otherTotal, against);
+
+    const QVector<CategoryChange> changes = compareSpending(split, other);
+    QVector<CategorySpend> rows;
+    double largest = 0;
+    for (const CategoryChange &change : changes) {
+        rows.append({change.category, change.current, change.isBills});
+        largest = qMax(largest, qAbs(change.difference().toDollarsString().toDouble()));
+    }
+    screen.slices = sliceRows(rows);
+    for (int i = 0; i < changes.size(); ++i) {
+        const CategoryChange &change = changes.at(i);
+        SpendingSlice &slice = screen.slices[i];
+        slice.change = change.isNew() ? QStringLiteral("New") : changeText(change.difference());
+        slice.fraction =
+            largest > 0 ? qAbs(change.difference().toDollarsString().toDouble()) / largest : 0.0;
+    }
+}
+}  // namespace
+
 SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDate &anchor,
-                                                int selected, bool includeBills) const {
+                                                int selected, bool includeBills,
+                                                SpendingCompare compare) const {
     const QLocale usEnglish(QLocale::English, QLocale::UnitedStates);
     const SpendingReport report = buildSpendingReport(model_, period, anchor);
     const auto &plan = model_.incomePlan();
@@ -757,25 +889,9 @@ SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDa
     screen.hasIncome = plan && plan->monthlyIncomeCents.has_value();
     screen.hasBills = plan && plan->billsCents() > 0;
     screen.includeBills = includeBills;
-    QString shortTitle;
-    switch (period) {
-    case SpendingPeriod::Week:
-        screen.title = shortPeriod(report.start, report.end);
-        shortTitle = screen.title;
-        break;
-    case SpendingPeriod::Month:
-        screen.title = usEnglish.toString(report.start, QStringLiteral("MMMM yyyy"));
-        shortTitle = usEnglish.toString(report.start, QStringLiteral("MMMM"));
-        break;
-    case SpendingPeriod::Quarter:
-        shortTitle = QStringLiteral("Q%1").arg((report.start.month() - 1) / 3 + 1);
-        screen.title = QStringLiteral("%1 %2").arg(shortTitle).arg(report.start.year());
-        break;
-    case SpendingPeriod::Year:
-        screen.title = QString::number(report.start.year());
-        shortTitle = screen.title;
-        break;
-    }
+    const PeriodTitles titles = periodTitles(period, report.start, report.end);
+    screen.title = titles.title;
+    QString shortTitle = titles.shortTitle;
 
     // Bar heights only; every amount shown stays exact.
     double peak = 0;
@@ -845,21 +961,17 @@ SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDa
     }
 
     const QVector<CategorySpend> split = spendByCategory(model_, from, to, includeBills);
-    QVector<DecimalCents> amounts;
     DecimalCents breakdown;
-    for (const CategorySpend &entry : split) {
-        amounts.append(entry.spend);
-        breakdown = breakdown + entry.spend;
-    }
-    const QVector<int> percents = roundedPercents(amounts);
-    for (int i = 0; i < split.size(); ++i) {
-        const CategorySpend &entry = split.at(i);
-        screen.slices.append({entry.category, formatMoney(entry.spend),
-                              QStringLiteral("%1%").arg(percents.at(i)),
-                              entry.spend.toDollarsString().toDouble(), entry.isBills});
-    }
+    for (const CategorySpend &entry : split) breakdown = breakdown + entry.spend;
+    screen.slices = sliceRows(split);
     screen.breakdownLabel = QStringLiteral("Total in %1").arg(shortTitle);
     screen.breakdownTotal = formatMoney(breakdown);
+
+    screen.compareAvailable = screen.selected < 0;
+    if (screen.compareAvailable && compare != SpendingCompare::ThisPeriod) {
+        screen.compare = compare;
+        applyComparison(screen, model_, from, includeBills, split, breakdown);
+    }
     return screen;
 }
 

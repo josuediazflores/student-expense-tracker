@@ -141,7 +141,12 @@ struct SpendingSlice {
     QString percent;  // "42%"; all of them add up to 100%
     double value = 0;  // approximate dollars, for the ring's proportions only
     bool isBills = false;
+    QString change;  // "+$42.00 more", "$18.00 less", "Same", "New"; empty unless comparing
+    double fraction = 0;  // bar length, 0 to 1 against the largest row
 };
+
+// What the breakdown shows: this period's split, the average split, or either one compared.
+enum class SpendingCompare { ThisPeriod, Average, VsAverage, VsLastPeriod };
 
 struct SpendingScreen {
     SpendingPeriod period = SpendingPeriod::Month;
@@ -165,6 +170,11 @@ struct SpendingScreen {
     QString breakdownLabel;  // the ring's center: "Total in December"
     QString breakdownTotal;  // the slices added up
     bool hasSpending = false;
+    SpendingCompare compare = SpendingCompare::ThisPeriod;  // what the breakdown shows
+    bool compareAvailable = true;  // false while a bar is selected: only This period applies
+    QString compareNote;   // "Average of the last 4 months with spending", "Not enough history yet"
+    QString compareTotal;  // "+$42.00 more than average", or the average total
+    bool notEnoughHistory = false;  // an average was asked for but no earlier period has spending
 };
 
 struct BudgetScreen {
