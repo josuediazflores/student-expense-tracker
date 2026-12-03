@@ -31,8 +31,10 @@ class QPushButton;
 class QResizeEvent;
 class QTabWidget;
 class QTableWidget;
+class QToolButton;
 class QVBoxLayout;
 class BarChart;
+class CategoryBars;
 class ChartCarousel;
 class RingChart;
 
@@ -69,6 +71,8 @@ private:
     QWidget *makeSpendingPage();
     // Fills the Spending page for its period, selected bar, and bills switch.
     void refreshSpending();
+    void refreshSpendingBreakdown(const SpendingScreen &screen, bool dark, const QColor &grid,
+                                  const QColor &muted);
     QWidget *makeActiveBudgetRow(const ActiveBudgetRow &budget);
     QWidget *makeBudgetOverviewPage();
     void openBudgetOverview(int row, QPushButton *source, bool fromBudgets);
@@ -204,8 +208,13 @@ private:
     QLabel *spendingNet_ = nullptr;
     QPushButton *spendingAddIncome_ = nullptr;
     QCheckBox *spendingIncludeBills_ = nullptr;
+    SpendingCompare spendingCompare_ = SpendingCompare::ThisPeriod;
+    QToolButton *spendingCompareButton_ = nullptr;
+    QLabel *spendingCompareNote_ = nullptr;
+    QLabel *spendingCompareTotal_ = nullptr;
+    QPushButton *spendingRingToggle_ = nullptr;
     RingChart *spendingRing_ = nullptr;
-    QGridLayout *spendingCategories_ = nullptr;
+    CategoryBars *spendingBars_ = nullptr;
     QLabel *spendingEmpty_ = nullptr;
     struct DailyRowWidgets {
         QLabel *day;
