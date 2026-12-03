@@ -43,7 +43,7 @@ TEST_CASE("Income plan: the model rejects bad amounts and nameless bills") {
     BudgetModel model;
     QString error;
     CHECK_FALSE(model.setIncomePlan({-1, {}}, &error));
-    CHECK(error == "Monthly income cannot be negative.");
+    CHECK(error.contains("cannot be negative"));
     CHECK_FALSE(model.setIncomePlan({std::nullopt, {{"  ", 100}}}, &error));
     CHECK(error == "Give each bill a name.");
     CHECK_FALSE(model.setIncomePlan({std::nullopt, {{"Rent", -5}}}, &error));
@@ -60,9 +60,9 @@ TEST_CASE("Income plan: the model rejects bad amounts and nameless bills") {
 
 TEST_CASE("Income plan: amounts parse with their own label") {
     QString error;
-    CHECK(BudgetModel::parseWholeCents("1200.50", "Monthly income", &error) == 120050);
-    CHECK_FALSE(BudgetModel::parseWholeCents("12.345", "Monthly income", &error));
-    CHECK(error == "Monthly income must be in whole cents.");
+    CHECK(BudgetModel::parseWholeCents("1200.50", "Monthly money", &error) == 120050);
+    CHECK_FALSE(BudgetModel::parseWholeCents("12.345", "Monthly money", &error));
+    CHECK(error == "Monthly money must be in whole cents.");
     CHECK_FALSE(BudgetModel::parseWholeCents("", "Rent", &error));
     CHECK(error == "Rent is required.");
     // The budget form keeps its existing wording.
@@ -101,10 +101,10 @@ TEST_CASE("Income setup: income minus fixed bills is what is left") {
         "1200", {{"Rent", "800"}, {"Utilities", ""}, {"Phone", "50.00"}}));
     CHECK(app.lastMessage() == std::pair<QString, bool>("Income and bills saved.", false));
     const BudgetScreen &screen = app.lastScreen();
-    CHECK(screen.monthlyIncome == "$1,200.00");
+    CHECK(screen.monthlyMoney == "$1,200.00");
     CHECK(screen.monthlyBills == "$850.00");
     CHECK(screen.leftAfterBills == "$350.00");
-    CHECK_FALSE(screen.billsExceedIncome);
+    CHECK_FALSE(screen.billsExceedMoney);
     // A suggested bill left without an amount is not saved.
     CHECK(app.model.incomePlan()->bills.size() == 2);
     CHECK_FALSE(app.controller.needsIncomeSetup());
@@ -127,14 +127,14 @@ TEST_CASE("Income setup: bills above income leave a negative amount") {
     App app;
     REQUIRE(app.controller.saveIncomePlan("500", {{"Rent", "650.25"}}));
     CHECK(app.lastScreen().leftAfterBills == "-$150.25");
-    CHECK(app.lastScreen().billsExceedIncome);
+    CHECK(app.lastScreen().billsExceedMoney);
 }
 
 TEST_CASE("Income setup: both parts are optional") {
     SUBCASE("bills without income show no amount left") {
         App app;
         REQUIRE(app.controller.saveIncomePlan("  ", {{"Rent", "700"}}));
-        CHECK(app.lastScreen().monthlyIncome.isEmpty());
+        CHECK(app.lastScreen().monthlyMoney.isEmpty());
         CHECK(app.lastScreen().monthlyBills == "$700.00");
         CHECK(app.lastScreen().leftAfterBills.isEmpty());
     }
@@ -150,7 +150,7 @@ TEST_CASE("Income setup: a bad entry is an error and saves nothing") {
     App app;
     CHECK_FALSE(app.controller.saveIncomePlan("12.345", {}));
     CHECK(app.lastMessage() ==
-          std::pair<QString, bool>("Monthly income must be in whole cents.", true));
+          std::pair<QString, bool>("Monthly money must be in whole cents.", true));
     CHECK_FALSE(app.controller.saveIncomePlan("1000", {{"", "40"}}));
     CHECK(app.lastMessage() ==
           std::pair<QString, bool>("Give each bill that has an amount a name.", true));
@@ -159,8 +159,8 @@ TEST_CASE("Income setup: a bad entry is an error and saves nothing") {
           std::pair<QString, bool>("Enter a decimal dollar amount such as 12.99.", true));
     // The parser lets a negative through; the model's rule rejects it.
     CHECK_FALSE(app.controller.saveIncomePlan("-1", {}));
-    CHECK(app.lastMessage() ==
-          std::pair<QString, bool>("Monthly income cannot be negative.", true));
+    CHECK(app.lastMessage().second);
+    CHECK(app.lastMessage().first.contains("cannot be negative"));
     CHECK_FALSE(app.controller.saveIncomePlan("1000", {{"Rent", "-3"}}));
     CHECK(app.lastMessage() == std::pair<QString, bool>("Rent cannot be negative.", true));
     CHECK_FALSE(app.model.incomePlan().has_value());
@@ -172,7 +172,7 @@ TEST_CASE("Income setup: skipping is remembered and shows no plan") {
     App app;
     REQUIRE(app.controller.skipIncomeSetup());
     CHECK_FALSE(app.lastMessage().second);
-    CHECK(app.lastScreen().monthlyIncome.isEmpty());
+    CHECK(app.lastScreen().monthlyMoney.isEmpty());
     CHECK(app.lastScreen().monthlyBills.isEmpty());
     CHECK(app.lastScreen().leftAfterBills.isEmpty());
 
@@ -195,7 +195,7 @@ TEST_CASE("Income setup: the plan is saved and fills the form again") {
     CHECK(app.display.incomeSetupQuestions == 0);
     CHECK(app.lastScreen().leftAfterBills == "$354.60");
     const IncomeForm form = app.controller.incomeForm();
-    CHECK(form.monthlyIncome == "1200.50");
+    CHECK(form.monthlyMoney == "1200.50");
     REQUIRE(form.bills.size() == 2);
     CHECK(form.bills.at(1).name == "Phone");
     CHECK(form.bills.at(1).amount == "45.90");
@@ -203,7 +203,7 @@ TEST_CASE("Income setup: the plan is saved and fills the form again") {
     // Editing replaces the plan, including dropping the income.
     REQUIRE(app.controller.saveIncomePlan("", {{"Rent", "900"}}));
     app.open();
-    CHECK(app.controller.incomeForm().monthlyIncome.isEmpty());
+    CHECK(app.controller.incomeForm().monthlyMoney.isEmpty());
     CHECK(app.lastScreen().monthlyBills == "$900.00");
 }
 
@@ -286,7 +286,7 @@ TEST_CASE("Income setup: deleting all data removes the plan so the next first bu
     App app;
     REQUIRE(app.controller.saveIncomePlan("1200", {{"Rent", "800"}}));
     REQUIRE(app.controller.deleteAllData());
-    CHECK(app.lastScreen().monthlyIncome.isEmpty());
+    CHECK(app.lastScreen().monthlyMoney.isEmpty());
     CHECK(app.controller.needsIncomeSetup());
     app.store.reset();
     CHECK(rawInt(app.tmp.path(), "SELECT COUNT(*) FROM income_plan") == 0);

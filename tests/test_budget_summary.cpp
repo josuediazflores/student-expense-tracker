@@ -27,7 +27,7 @@ void addExpense(BudgetModel &model, const QString &amount, const QDate &date,
     REQUIRE_MESSAGE(model.addExpense(amount, date, category, &error), error.toStdString());
 }
 
-// A December budget of $700 with one $300 Food budget and the given spending, for screens.
+// A December with one $300 Food budget, for screens; each case adds the rest.
 struct December {
     BudgetModel model;
     BudgetController controller{model};
@@ -190,48 +190,23 @@ TEST_CASE("spent counts fractions of a cent exactly") {
     CHECK(summary.spentCents == 1);
 }
 
-// ---- the monthly budget ----
+// ---- the month's budgeted total ----
 
-TEST_CASE("without a saved monthly budget it is the counted budgets added up") {
+TEST_CASE("the month's budget is the counted category budgets added up") {
     BudgetModel model;
     addBudget(model, "Food", 30000, d(2026, 12, 1), d(2026, 12, 31));
     addBudget(model, "Fun", 10000, d(2026, 12, 1), d(2026, 12, 31));
+    addBudget(model, "Old", 99999, d(2026, 10, 1), d(2026, 10, 31));  // not in December
     addExpense(model, "100", d(2026, 12, 5), "Food");
     const BudgetMonthSummary summary = buildBudgetMonth(model, 2026, 12, kToday);
 
-    CHECK_FALSE(summary.hasMonthlyBudget);
-    CHECK(summary.monthlyBudgetCents == 40000);
-    CHECK(summary.notAssignedCents == 0);
-    CHECK(summary.remainingCents == 30000);
+    CHECK(summary.assignedCents == 40000);
+    CHECK(summary.remainingCents == 30000);  // assigned - spent
 }
 
-TEST_CASE("with a saved monthly budget, not assigned is what the categories leave over") {
+TEST_CASE("remaining is the budgeted total minus everything spent, and can be negative") {
     BudgetModel model;
-    REQUIRE(model.setMonthlyBudgetCents(70000));
-    addBudget(model, "Food", 30000, d(2026, 12, 1), d(2026, 12, 31));
-    addBudget(model, "Fun", 20000, d(2026, 12, 1), d(2026, 12, 31));
-    addBudget(model, "Old", 99999, d(2026, 10, 1), d(2026, 10, 31));  // not in December
-    addExpense(model, "50", d(2026, 12, 5), "Food");
-    const BudgetMonthSummary summary = buildBudgetMonth(model, 2026, 12, kToday);
-
-    CHECK(summary.hasMonthlyBudget);
-    CHECK(summary.monthlyBudgetCents == 70000);
-    CHECK(summary.assignedCents == 50000);
-    CHECK(summary.notAssignedCents == 20000);
-    CHECK(summary.remainingCents == 65000);
-}
-
-TEST_CASE("not assigned goes negative when the categories add up to more") {
-    BudgetModel model;
-    REQUIRE(model.setMonthlyBudgetCents(40000));
-    addBudget(model, "Food", 30000, d(2026, 12, 1), d(2026, 12, 31));
-    addBudget(model, "Fun", 20000, d(2026, 12, 1), d(2026, 12, 31));
-    CHECK(buildBudgetMonth(model, 2026, 12, kToday).notAssignedCents == -10000);
-}
-
-TEST_CASE("remaining is the monthly budget minus everything spent, and can be negative") {
-    BudgetModel model;
-    REQUIRE(model.setMonthlyBudgetCents(10000));
+    addBudget(model, "Food", 10000, d(2026, 12, 1), d(2026, 12, 31));
     addExpense(model, "125.25", d(2026, 12, 2));  // uncategorized spending counts
     const BudgetMonthSummary summary = buildBudgetMonth(model, 2026, 12, kToday);
     CHECK(summary.remainingCents == -2525);
@@ -241,18 +216,19 @@ TEST_CASE("remaining is the monthly budget minus everything spent, and can be ne
 TEST_CASE("no budgets and no plan is an empty, on-track month") {
     BudgetModel model;
     const BudgetMonthSummary summary = buildBudgetMonth(model, 2026, 12, kToday);
-    CHECK_FALSE(summary.hasMonthlyBudget);
-    CHECK(summary.monthlyBudgetCents == 0);
+    CHECK(summary.assignedCents == 0);
     CHECK(summary.spentCents == 0);
     CHECK(summary.remainingCents == 0);
-    CHECK(summary.notAssignedCents == 0);
+    CHECK(summary.billsCents == 0);
+    CHECK_FALSE(summary.monthlyMoneyCents.has_value());
+    CHECK_FALSE(summary.leftToBudgetCents.has_value());
     CHECK(summary.categories.isEmpty());
     CHECK(summary.status == BudgetStatus::OnTrack);
 }
 
-TEST_CASE("the month's status follows spent against the monthly budget and the month's pace") {
+TEST_CASE("the month's status follows spent against the budgeted total and the month's pace") {
     BudgetModel model;
-    REQUIRE(model.setMonthlyBudgetCents(100000));
+    addBudget(model, "Food", 100000, d(2026, 12, 1), d(2026, 12, 31));
     addExpense(model, "100", d(2026, 12, 2));
     CHECK(buildBudgetMonth(model, 2026, 12, kToday).status == BudgetStatus::OnTrack);
 
@@ -357,19 +333,17 @@ TEST_CASE("screen: the title and which month it is") {
     CHECK_FALSE(screen.isPast);
 }
 
-TEST_CASE("screen: the summary card with a saved monthly budget") {
+TEST_CASE("screen: the summary card is the month's budgets and what is spent against them") {
     December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(70000));
+    addBudget(dec.model, "Fun", 40000, d(2026, 12, 1), d(2026, 12, 31));  // $700.00 budgeted
     addExpense(dec.model, "32.50", d(2026, 12, 5), "Food");
     const BudgetMonthScreen screen = dec.screen();
 
-    CHECK(screen.hasMonthlyBudget);
-    CHECK(screen.monthlyBudget == "$700.00");
+    CHECK(screen.budgeted == "$700.00");
     CHECK(screen.spent == "$32.50");
-    CHECK(screen.remaining == "$667.50");
     CHECK(screen.leftToSpend == "$667.50");
     CHECK(screen.leftToSpendLabel == "Left to spend");
-    CHECK(screen.leftOf == "of $700.00");
+    CHECK(screen.leftOf == "of $700.00 budgeted");
     CHECK(screen.spentFraction == doctest::Approx(32.5 / 700));
     CHECK_FALSE(screen.overBudget);
     CHECK(screen.status == BudgetStatus::OnTrack);
@@ -377,21 +351,21 @@ TEST_CASE("screen: the summary card with a saved monthly budget") {
 
 TEST_CASE("screen: large amounts get thousands separators") {
     December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(123450));
+    addBudget(dec.model, "Fun", 93450, d(2026, 12, 1), d(2026, 12, 31));
     const BudgetMonthScreen screen = dec.screen();
-    CHECK(screen.monthlyBudget == "$1,234.50");
-    CHECK(screen.leftOf == "of $1,234.50");
+    CHECK(screen.budgeted == "$1,234.50");
+    CHECK(screen.leftOf == "of $1,234.50 budgeted");
 }
 
 TEST_CASE("screen: the per-day line spreads what is left over today through the last day") {
     December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(70000));
+    addBudget(dec.model, "Fun", 40000, d(2026, 12, 1), d(2026, 12, 31));
     addExpense(dec.model, "32.50", d(2026, 12, 5), "Food");
     // $667.50 over 16 days is $41.71875, rounded down to the cent.
     CHECK(dec.screen().paceLine == "That's $41.71/day for the next 16 days.");
 
     December other;
-    REQUIRE(other.model.setMonthlyBudgetCents(70000));
+    addBudget(other.model, "Fun", 40000, d(2026, 12, 1), d(2026, 12, 31));
     addExpense(other.model, "35.50", d(2026, 12, 5), "Food");
     // $664.50 over 16 days is $41.53125.
     CHECK(other.screen().paceLine == "That's $41.53/day for the next 16 days.");
@@ -399,18 +373,17 @@ TEST_CASE("screen: the per-day line spreads what is left over today through the 
 
 TEST_CASE("screen: on the last day the line says for today") {
     December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(70000));
+    addBudget(dec.model, "Fun", 40000, d(2026, 12, 1), d(2026, 12, 31));
     addExpense(dec.model, "695", d(2026, 12, 5), "Food");
     CHECK(dec.screen(d(2026, 12, 31)).paceLine == "That's $5.00/day for today.");
 }
 
 TEST_CASE("screen: over budget shows the overage, the Over label and no per-day line") {
     December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(70000));
+    addBudget(dec.model, "Fun", 40000, d(2026, 12, 1), d(2026, 12, 31));
     addExpense(dec.model, "720", d(2026, 12, 5), "Food");
     const BudgetMonthScreen screen = dec.screen();
 
-    CHECK(screen.remaining == "-$20.00");
     CHECK(screen.leftToSpend == "$20.00");
     CHECK(screen.leftToSpendLabel == "Over budget");
     CHECK(screen.overBudget);
@@ -421,7 +394,6 @@ TEST_CASE("screen: over budget shows the overage, the Over label and no per-day 
 
 TEST_CASE("screen: a past month says Final and a future month says when it starts") {
     December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(70000));
     CHECK(dec.screen(kToday, 2026, 11).paceLine == "Final");
     CHECK(dec.screen(kToday, 2027, 1).paceLine == "Starts Jan 1");
     CHECK(dec.screen(kToday, 2027, 3).paceLine == "Starts Mar 1");
@@ -433,53 +405,50 @@ TEST_CASE("screen: a future month has nothing spent") {
     addExpense(dec.model, "20", d(2026, 12, 5), "Food");
     const BudgetMonthScreen screen = dec.screen(kToday, 2027, 1);
     CHECK(screen.spent == "$0.00");
-    CHECK(screen.remaining == "$500.00");
+    CHECK(screen.budgeted == "$500.00");
     CHECK(screen.leftToSpend == "$500.00");
     CHECK(screen.spentFraction == doctest::Approx(0.0));
 }
 
-TEST_CASE("screen: no budgets and no plan is $0.00 of $0.00, on track, and nothing planned") {
+TEST_CASE("screen: no budgets and no plan is $0.00 of $0.00 budgeted, on track, and nothing planned") {
     BudgetModel model;
     BudgetController controller(model);
     const BudgetMonthScreen screen = controller.budgetMonthScreen(2026, 12, kToday);
 
-    CHECK_FALSE(screen.hasMonthlyBudget);
-    CHECK(screen.monthlyBudget == "$0.00");
+    CHECK(screen.budgeted == "$0.00");
     CHECK(screen.spent == "$0.00");
-    CHECK(screen.remaining == "$0.00");
     CHECK(screen.leftToSpend == "$0.00");
     CHECK(screen.leftToSpendLabel == "Left to spend");
-    CHECK(screen.leftOf == "of $0.00");
+    CHECK(screen.leftOf == "of $0.00 budgeted");
     CHECK(screen.spentFraction == doctest::Approx(0.0));  // never a division by zero
     CHECK_FALSE(screen.overBudget);
     CHECK(screen.status == BudgetStatus::OnTrack);
     CHECK_FALSE(screen.hasPlan);
     CHECK(screen.categories.isEmpty());
-    CHECK(screen.notAssigned.isEmpty());
-    CHECK_FALSE(screen.overAssigned);
+    CHECK(screen.monthlyMoney.isEmpty());
+    CHECK(screen.leftToBudget.isEmpty());
 }
 
-TEST_CASE("screen: spending with no monthly budget and no budgets is over, with an empty ring") {
+TEST_CASE("screen: spending with no budgets is over, with an empty ring") {
     BudgetModel model;
     BudgetController controller(model);
     addExpense(model, "5", d(2026, 12, 3));
     const BudgetMonthScreen screen = controller.budgetMonthScreen(2026, 12, kToday);
     CHECK(screen.spent == "$5.00");
-    CHECK(screen.remaining == "-$5.00");
+    CHECK(screen.leftToSpend == "$5.00");
+    CHECK(screen.leftToSpendLabel == "Over budget");
+    CHECK(screen.overBudget);
     CHECK(screen.status == BudgetStatus::Over);
-    CHECK(screen.spentFraction == doctest::Approx(0.0));  // 0 when the monthly budget is 0
+    CHECK(screen.spentFraction == doctest::Approx(0.0));  // 0 when nothing is budgeted
 }
 
-TEST_CASE("screen: without a saved monthly budget the categories added up stand in for it") {
+TEST_CASE("screen: the budgeted total is the categories added up") {
     December dec;
     addBudget(dec.model, "Fun", 40000, d(2026, 12, 1), d(2026, 12, 31));
     addExpense(dec.model, "100", d(2026, 12, 5), "Food");
     const BudgetMonthScreen screen = dec.screen();
-    CHECK_FALSE(screen.hasMonthlyBudget);
-    CHECK(screen.monthlyBudget == "$700.00");
-    CHECK(screen.remaining == "$600.00");
-    CHECK(screen.notAssigned.isEmpty());
-    CHECK_FALSE(screen.overAssigned);
+    CHECK(screen.budgeted == "$700.00");
+    CHECK(screen.leftToSpend == "$600.00");
 }
 
 // ---- the monthly plan card ----
@@ -488,73 +457,39 @@ TEST_CASE("plan card: nothing saved means no plan") {
     December dec;
     const BudgetMonthScreen screen = dec.screen();
     CHECK_FALSE(screen.hasPlan);
-    CHECK(screen.income.isEmpty());
+    CHECK(screen.monthlyMoney.isEmpty());
     CHECK(screen.fixedBills.isEmpty());
-    CHECK(screen.leftForSavings.isEmpty());
+    CHECK(screen.leftToBudget.isEmpty());
 }
 
-TEST_CASE("plan card: an allowance shows the budget and no income or savings") {
+TEST_CASE("plan card: monthly money alone shows the money and no bills") {
     December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(40000));
+    REQUIRE(dec.model.setIncomePlan({40000, {}}));
     const BudgetMonthScreen screen = dec.screen();
     CHECK(screen.hasPlan);
-    CHECK(screen.source == MoneySource::Allowance);
-    CHECK(screen.income.isEmpty());
+    CHECK(screen.monthlyMoney == "$400.00");
     CHECK(screen.fixedBills.isEmpty());
-    CHECK(screen.leftForSavings.isEmpty());
-    CHECK_FALSE(screen.savingsNegative);
 }
 
-TEST_CASE("plan card: an allowance with bills shows the bills and still no savings") {
+TEST_CASE("plan card: monthly money and bills show both, and no income or savings rows exist") {
     December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(40000));
+    REQUIRE(dec.model.setIncomePlan({120000, {{"Rent", 65000}}}));
+    const BudgetMonthScreen screen = dec.screen();
+    CHECK(screen.hasPlan);
+    CHECK(screen.monthlyMoney == "$1,200.00");
+    CHECK(screen.fixedBills == "$650.00");
+}
+
+TEST_CASE("plan card: bills with no monthly money show the bills only") {
+    December dec;
     REQUIRE(dec.model.setIncomePlan({std::nullopt, {{"Phone", 4000}, {"Gym", 1050}}}));
     const BudgetMonthScreen screen = dec.screen();
-    CHECK(screen.source == MoneySource::Allowance);
+    CHECK(screen.hasPlan);
+    CHECK(screen.monthlyMoney.isEmpty());
     CHECK(screen.fixedBills == "$50.50");
-    CHECK(screen.leftForSavings.isEmpty());
 }
 
-TEST_CASE("plan card: an income minus bills minus the monthly budget is left for savings") {
-    December dec;
-    REQUIRE(dec.model.setIncomePlan({120000, {{"Rent", 65000}}}));
-    REQUIRE(dec.model.setMonthlyBudgetCents(35000));
-    const BudgetMonthScreen screen = dec.screen();
-    CHECK(screen.hasPlan);
-    CHECK(screen.source == MoneySource::Income);
-    CHECK(screen.income == "$1,200.00");
-    CHECK(screen.fixedBills == "$650.00");
-    CHECK(screen.leftForSavings == "$200.00");
-    CHECK_FALSE(screen.savingsNegative);
-}
-
-TEST_CASE("plan card: a monthly budget bigger than income minus bills is negative savings") {
-    December dec;
-    REQUIRE(dec.model.setIncomePlan({120000, {{"Rent", 65000}}}));
-    REQUIRE(dec.model.setMonthlyBudgetCents(60000));
-    const BudgetMonthScreen screen = dec.screen();
-    CHECK(screen.leftForSavings == "-$50.00");
-    CHECK(screen.savingsNegative);
-}
-
-TEST_CASE("plan card: an income with no bills leaves the bills out") {
-    December dec;
-    REQUIRE(dec.model.setIncomePlan({120000, {}}));
-    REQUIRE(dec.model.setMonthlyBudgetCents(35000));
-    const BudgetMonthScreen screen = dec.screen();
-    CHECK(screen.fixedBills.isEmpty());
-    CHECK(screen.leftForSavings == "$850.00");
-}
-
-TEST_CASE("plan card: savings need both an income and a saved monthly budget") {
-    December incomeOnly;
-    REQUIRE(incomeOnly.model.setIncomePlan({120000, {{"Rent", 65000}}}));
-    BudgetMonthScreen screen = incomeOnly.screen();
-    CHECK(screen.hasPlan);
-    CHECK(screen.source == MoneySource::Income);
-    CHECK(screen.leftForSavings.isEmpty());
-
-    // A skipped setup (no income, no bills) and no monthly budget is still no plan.
+TEST_CASE("plan card: a skipped setup (no money, no bills) is still no plan") {
     December skipped;
     REQUIRE(skipped.model.setIncomePlan({std::nullopt, {}}));
     CHECK_FALSE(skipped.screen().hasPlan);
@@ -665,32 +600,6 @@ TEST_CASE("row: spending that is not in a category stays out of every row but co
     CHECK(screen.spent == "$22.00");
 }
 
-// ---- not assigned yet ----
-
-TEST_CASE("not assigned: the part of the monthly budget no category has") {
-    December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(50000));
-    const BudgetMonthScreen screen = dec.screen();
-    CHECK(screen.notAssigned == "$200.00");
-    CHECK_FALSE(screen.overAssigned);
-}
-
-TEST_CASE("not assigned: categories above the monthly budget show the amount over") {
-    December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(25000));
-    const BudgetMonthScreen screen = dec.screen();
-    CHECK(screen.overAssigned);
-    CHECK(screen.notAssigned == "$50.00");  // the amount, not a negative
-}
-
-TEST_CASE("not assigned: categories that exactly fill the monthly budget leave nothing") {
-    December dec;
-    REQUIRE(dec.model.setMonthlyBudgetCents(30000));
-    const BudgetMonthScreen screen = dec.screen();
-    CHECK(screen.notAssigned == "$0.00");
-    CHECK_FALSE(screen.overAssigned);
-}
-
 // ---- review round 1: before a period starts, and amounts at the edge of qint64 ----
 
 TEST_CASE("status: with pace 0 the pace rule does not apply, the 85% and over rules still do") {
@@ -701,7 +610,6 @@ TEST_CASE("status: with pace 0 the pace rule does not apply, the 85% and over ru
 
 TEST_CASE("a future month with spending dated inside it is on track, in the summary and the row") {
     BudgetModel model;
-    REQUIRE(model.setMonthlyBudgetCents(70000));
     addBudget(model, "Food", 30000, d(2027, 1, 1), d(2027, 1, 31));
     addExpense(model, "1", d(2027, 1, 5), "Food");
     const BudgetMonthSummary summary = buildBudgetMonth(model, 2027, 1, kToday);
@@ -710,19 +618,18 @@ TEST_CASE("a future month with spending dated inside it is on track, in the summ
     CHECK(summary.categories.at(0).status == BudgetStatus::OnTrack);
 }
 
-TEST_CASE("screen: plan amounts that would leave qint64 never show a wrapped positive savings") {
+TEST_CASE("screen: plan amounts that would leave qint64 never show a wrapped positive left to budget") {
     BudgetModel model;
     IncomePlan plan;
-    plan.monthlyIncomeCents = 1;
+    plan.monthlyMoneyCents = 1;
     plan.bills = {{"Rent", std::numeric_limits<qint64>::max() - 5}, {"Gym", 5}};
-    if (!model.setIncomePlan(plan)) {  // the model may refuse these amounts outright
-        plan.monthlyIncomeCents = std::numeric_limits<qint64>::max();
-        REQUIRE(model.setIncomePlan(plan));
-    }
-    REQUIRE(model.setMonthlyBudgetCents(std::numeric_limits<qint64>::max()));
+    REQUIRE(model.setIncomePlan(plan));
+    addBudget(model, "Food", std::numeric_limits<qint64>::max(), d(2026, 12, 1), d(2026, 12, 31));
     BudgetController controller{model};
     const BudgetMonthScreen screen = controller.budgetMonthScreen(2026, 12, kToday);
-    CHECK((screen.leftForSavings.isEmpty() || screen.savingsNegative));
+    CHECK(screen.leftToBudgetNegative);
+    CHECK(screen.leftToBudget.startsWith("-$"));
+    CHECK(screen.leftToBudgetLine.endsWith(" over your monthly money"));
 }
 
 }  // TEST_SUITE

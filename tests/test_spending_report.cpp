@@ -10,7 +10,7 @@ namespace {
 BudgetModel withIncome(qint64 incomeCents, QVector<FixedBill> bills = {}) {
     BudgetModel model;
     IncomePlan plan;
-    plan.monthlyIncomeCents = incomeCents;
+    plan.monthlyMoneyCents = incomeCents;
     plan.bills = bills;
     REQUIRE(model.setIncomePlan(plan));
     return model;
