@@ -185,10 +185,15 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
     amountFont.setBold(true);
     for (int row = 0; row < screen.expenses.size(); ++row) {
         const ExpenseRow &expense = screen.expenses.at(row);
-        fillRow(expensesTable_, row, {expense.category, expense.amount, QString()});
+        // A named expense shows its name; one without a name shows its category, as before
+        // names existed. Screen readers hear both.
+        const bool named = !expense.name.isEmpty();
+        fillRow(expensesTable_, row, {named ? expense.name : expense.category, expense.amount, QString()});
         auto *category = expensesTable_->item(row, 0);
         category->setData(Qt::UserRole, expense.date);
-        const QString description = QStringLiteral("%1, %2").arg(expense.category, expense.date);
+        const QString description = named
+            ? QStringLiteral("%1, %2, %3").arg(expense.name, expense.category, expense.date)
+            : QStringLiteral("%1, %2").arg(expense.category, expense.date);
         category->setData(Qt::AccessibleTextRole, description);
         category->setToolTip(description);
         auto *amount = expensesTable_->item(row, 1);

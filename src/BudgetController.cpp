@@ -17,6 +17,9 @@
 #include <tuple>
 #include <utility>
 
+static_assert(kExpenseNameMaxLength == maxExpenseNameLength,
+              "the expense name field must allow exactly what the Model accepts");
+
 namespace {
 // Exact dollars from exact cents: "$1,234.50", "$12.345", "-$0.005". Shifting the
 // decimal point in digits keeps fractions of a cent that a double would round.

@@ -46,6 +46,9 @@ struct BillRow {
     QString amount;  // "$650.00"
 };
 
+// The longest expense name a form accepts. The controller checks it matches the Model's limit.
+constexpr int kExpenseNameMaxLength = 60;
+
 struct ExpenseForm {
     QString amount;  // plain dollar text, including any fractional cents
     QDate date;

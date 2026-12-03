@@ -153,6 +153,7 @@ private:
     QDateEdit *startDate_;
     QDateEdit *endDate_;
     QComboBox *expenseCategory_;
+    QLineEdit *expenseName_;
     QLineEdit *expenseAmount_;
     QDateEdit *expenseDate_;
     QWidget *expenseTags_;

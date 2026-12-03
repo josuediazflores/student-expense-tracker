@@ -8,6 +8,7 @@
 #include "ExpenseAmountFilter.h"
 #include "ExpenseTagRules.h"
 #include "ExpenseTagStrip.h"
+#include "ThemeTokens.h"
 
 #include <QApplication>
 #include <QBitmap>
@@ -790,6 +791,15 @@ inline QDateEdit *makeDateEdit(const QDate &date) {
     auto *edit = new QDateEdit(date);
     edit->setCalendarPopup(true);
     edit->setDisplayFormat(kDateFormat);
+    return edit;
+}
+
+// The optional name of an expense, in the expense sheet and the expense editor.
+inline QLineEdit *makeExpenseNameEdit() {
+    auto *edit = new QLineEdit;
+    edit->setProperty("formField", true);
+    edit->setPlaceholderText(QStringLiteral("Optional, like Walmart or Rent"));
+    edit->setMaxLength(kExpenseNameMaxLength);
     return edit;
 }
 

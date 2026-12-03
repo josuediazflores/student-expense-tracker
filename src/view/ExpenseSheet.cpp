@@ -21,6 +21,13 @@ QWidget *BudgetView::makeExpenseForm() {
     expenseLayout->addLayout(heading);
     connect(cancel, &QPushButton::clicked, this, [this] { expenseSheet_->dismiss(); });
 
+    // Optional, so an expense can still be logged with just an amount.
+    expenseName_ = makeExpenseNameEdit();
+    expenseName_->setObjectName(QStringLiteral("quickExpenseName"));
+    auto *nameField = makeForm();
+    addField(nameField, QStringLiteral("Name"), expenseName_);
+    expenseLayout->addLayout(nameField);
+
     auto *amountCard = new QWidget;
     amountCard->setObjectName(QStringLiteral("quickExpenseAmountCard"));
     auto *amountLayout = new QVBoxLayout(amountCard);
@@ -86,7 +93,9 @@ QWidget *BudgetView::makeExpenseForm() {
     saveExpenseButton->setMinimumHeight(44);
     connect(saveExpenseButton, &QPushButton::clicked, this, &BudgetView::saveExpense);
     connect(expenseAmount_, &QLineEdit::returnPressed, this, &BudgetView::saveExpense);
+    connect(expenseName_, &QLineEdit::returnPressed, this, &BudgetView::saveExpense);
     expenseLayout->addWidget(saveExpenseButton);
+    QWidget::setTabOrder(expenseName_, expenseAmount_);
     QWidget::setTabOrder(expenseAmount_, expenseCategory_);
     QWidget::setTabOrder(expenseCategory_, expenseDate_);
     QWidget::setTabOrder(expenseDate_, addTag);
@@ -107,9 +116,11 @@ void BudgetView::openExpenseSheet(QWidget *source) {
 void BudgetView::saveExpense() {
     if (!expenseSheet_->acceptsInput()) return;
     if (controller_.addExpense(expenseAmount_->text(), expenseDate_->date(),
-                               expenseCategory_->currentData().toString(), pendingExpenseTags_)) {
+                               expenseCategory_->currentData().toString(), pendingExpenseTags_,
+                               expenseName_->text())) {
         pendingExpenseTags_.clear();
         refreshExpenseTags();
+        expenseName_->clear();
         expenseAmount_->clear();
         setInlineMessage(feedback_, expenseFeedback_->text(), expenseFeedback_->property("error").toBool());
         expenseSheet_->dismiss();

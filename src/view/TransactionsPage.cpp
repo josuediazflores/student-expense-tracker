@@ -415,6 +415,9 @@ void BudgetView::editSelectedExpense() {
     content->setContentsMargins(16, 16, 16, 16);
     content->setSpacing(12);
     auto *fields = makeForm();
+    auto *name = makeExpenseNameEdit();
+    name->setObjectName(QStringLiteral("expenseEditName"));
+    name->setText(form->name);
     auto *amount = new QLineEdit;
     amount->setProperty("amountField", true);
     amount->setMaxLength(std::numeric_limits<int>::max());
@@ -432,6 +435,7 @@ void BudgetView::editSelectedExpense() {
     auto *date = makeDateEdit(form->date);
     date->setDateRange(qMin(date->minimumDate(), form->date), qMax(date->maximumDate(), form->date));
     date->setDate(form->date);
+    addField(fields, QStringLiteral("Name"), name);
     addField(fields, QStringLiteral("Amount ($)"), amount);
     addField(fields, QStringLiteral("Category"), category);
     addField(fields, QStringLiteral("Date"), date);
@@ -520,11 +524,12 @@ void BudgetView::editSelectedExpense() {
     content->addWidget(expenseEditFeedback_);
     auto *save = makeButton(QStringLiteral("Save changes"), true);
     content->addWidget(save);
-    connect(save, &QPushButton::clicked, page, [this, row, amount, date, category, editedTags] {
+    connect(save, &QPushButton::clicked, page, [this, row, name, amount, date, category, editedTags] {
         controller_.updateExpense(row, amount->text(), date->date(),
-                                  category->currentData().toString(), *editedTags);
+                                  category->currentData().toString(), *editedTags, name->text());
     });
     connect(amount, &QLineEdit::returnPressed, save, &QPushButton::click);
+    connect(name, &QLineEdit::returnPressed, save, &QPushButton::click);
     layout->addWidget(card);
     layout->addStretch();
     expenseEditorPage_ = page;

@@ -19,8 +19,8 @@ void BudgetView::applyAppearance() {
 #else
     const QColor accent = colors.color(QPalette::Active, QPalette::Highlight);
 #endif
-    const QColor canvas(dark ? "#151518" : "#f2f2f7");
-    const QColor card(dark ? "#222226" : "#ffffff");
+    const QColor canvas = Theme::canvasColor(dark);
+    const QColor card = Theme::cardColor(dark);
     const QColor grid(dark ? "#414148" : "#dcdce3");
     const QColor muted(dark ? "#b5b5bf" : "#60606b");
     QPalette windowPalette = colors;
@@ -47,6 +47,12 @@ void BudgetView::applyAppearance() {
         QLabel[muted="true"] { color: @muted; }
         QLabel[negative="true"], QLabel[error="true"] { color: @negative; }
         QLabel[warning="true"] { color: @warning; }
+        QLabel#statusBadge {
+            border: 1px solid; border-radius: 9px; padding: 1px 8px; font-size: 11pt; font-weight: 600;
+        }
+        QLabel#statusBadge[status="onTrack"] { color: @statusOnTrack; border-color: @statusOnTrack; }
+        QLabel#statusBadge[status="watch"] { color: @statusWatch; border-color: @statusWatch; }
+        QLabel#statusBadge[status="over"] { color: @statusOver; border-color: @statusOver; }
         QTabWidget#navigationTabs::pane { background: @canvas; border: none; }
         QTabWidget#navigationTabs::tab-bar { alignment: center; }
         QWidget#periodSegments { background: @fill; border-radius: 10px; }
@@ -227,6 +233,9 @@ void BudgetView::applyAppearance() {
     style.replace("@hero", dark ? "#212e45" : "#192a46");
     style.replace("@negative", negativeColor().name());
     style.replace("@warning", warningColor().name());
+    style.replace("@statusOnTrack", Theme::statusColor(Theme::Status::OnTrack, dark).name());
+    style.replace("@statusWatch", Theme::statusColor(Theme::Status::Watch, dark).name());
+    style.replace("@statusOver", Theme::statusColor(Theme::Status::Over, dark).name());
     style.replace("@accent", accent.name());
     style.replace("@onAccent", textOnAccent(accent));
     style.replace("@hover", accent.lighter(105).name());
