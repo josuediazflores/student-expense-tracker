@@ -481,10 +481,8 @@ bool BudgetController::resolveBudgetConflict(ConflictChoice choice) {
                 &error))
             return commitAndShow(false, error, {});
         const QString message = QStringLiteral("Budget updated.");
-        if (auto decision = decideBudgetChange(model_, next, pending->conflictIndex, message))
-            return askDecision(std::move(*decision));
-        model_ = std::move(next);
-        return commitAndShow(true, {}, message);
+        auto decision = decideBudgetChange(model_, next, pending->conflictIndex, message);
+        return saveOrAsk(std::move(next), std::move(decision), message);
     }
     case ConflictChoice::ChooseAnotherCategory:
         if (display_)
@@ -504,10 +502,8 @@ bool BudgetController::updateBudgetAmount(int row, const QString &amountText) {
     if (!cents || !next.updateBudgetAmount(row, *cents, &error))
         return commitAndShow(false, error, {});
     const QString message = QStringLiteral("Budget amount updated.");
-    if (auto decision = decideBudgetChange(model_, next, row, message))
-        return askDecision(std::move(*decision));
-    model_ = std::move(next);
-    return commitAndShow(true, {}, message);
+    auto decision = decideBudgetChange(model_, next, row, message);
+    return saveOrAsk(std::move(next), std::move(decision), message);
 }
 
 bool BudgetController::updateBudget(int shownRow, const QString &category,
@@ -521,10 +517,8 @@ bool BudgetController::updateBudget(int shownRow, const QString &category,
     if (!cents || !next.replaceBudget(index, {category, *cents, startDate, endDate}, &error))
         return commitAndShow(false, error, {});
     const QString message = QStringLiteral("Budget updated.");
-    if (auto decision = decideBudgetChange(model_, next, index, message))
-        return askDecision(std::move(*decision));
-    model_ = std::move(next);
-    return commitAndShow(true, {}, message);
+    auto decision = decideBudgetChange(model_, next, index, message);
+    return saveOrAsk(std::move(next), std::move(decision), message);
 }
 
 bool BudgetController::addExpense(const QString &amountText, const QDate &date,
@@ -586,6 +580,13 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     if (!next.replaceExpense(index, amountText, date, category, tags, name, note, &error))
         return commitAndShow(false, error, {});
     return saveExpenseChange(std::move(next), index, QStringLiteral("Expense updated."));
+}
+
+bool BudgetController::saveOrAsk(BudgetModel next, std::optional<BudgetDecision> decision,
+                                 const QString &message) {
+    if (decision) return askDecision(std::move(*decision));
+    model_ = std::move(next);
+    return commitAndShow(true, {}, message);
 }
 
 bool BudgetController::saveExpenseChange(BudgetModel next, qsizetype index,
@@ -654,10 +655,8 @@ bool BudgetController::saveIncomePlan(const QString &incomeText,
     BudgetModel next = model_;
     if (!parsed || !next.setIncomePlan(plan, &error)) return commitAndShow(false, error, {});
     const QString message = QStringLiteral("Income and bills saved.");
-    if (auto decision = decidePlanChange(model_, next, message))
-        return askDecision(std::move(*decision));
-    model_ = std::move(next);
-    return commitAndShow(true, {}, message);
+    auto decision = decidePlanChange(model_, next, message);
+    return saveOrAsk(std::move(next), std::move(decision), message);
 }
 
 bool BudgetController::skipIncomeSetup() {
@@ -1435,10 +1434,8 @@ bool BudgetController::saveMonthPlan(const MonthPlanEntry &entry) {
                        next.setMonthlyBudgetCents(parsed->monthlyBudgetCents, &error);
     if (!saved) return commitAndShow(false, error, {});
     const QString message = QStringLiteral("Monthly plan saved.");
-    if (auto decision = decidePlanChange(model_, next, message))
-        return askDecision(std::move(*decision));
-    model_ = std::move(next);
-    return commitAndShow(true, {}, message);
+    auto decision = decidePlanChange(model_, next, message);
+    return saveOrAsk(std::move(next), std::move(decision), message);
 }
 
 QString BudgetController::monthPlanSavings(const QString &incomeText,

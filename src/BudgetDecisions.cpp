@@ -109,8 +109,8 @@ BudgetDecision decisionOn(const BudgetModel &before, DecisionPrompt prompt,
     return decision;
 }
 
-// Scenario 3: the change would spend more than the student earns. It replaces the sheet of
-// the scenario that led here, and Right saves that scenario's change.
+// Spending more than you earn: the change would leave savings below zero. It replaces the
+// question the change would otherwise ask, and Right saves that change.
 BudgetDecision spendMoreThanEarned(const BudgetModel &before, const DecimalCents &savingsBefore,
                                    const DecimalCents &savingsAfter, BudgetModel change,
                                    const QString &savedMessage) {
@@ -158,7 +158,7 @@ qint64 worstGap(const BudgetModel &model, const Budget &budget, qint64 monthly) 
     return worst;
 }
 
-// Scenario 1: the categories add up past the monthly budget.
+// A category budget past the monthly budget: the categories add up to more than it.
 std::optional<BudgetDecision> overMonthlyBudget(const BudgetModel &before, const BudgetModel &after,
                                                 qsizetype index, const QString &savedMessage) {
     const std::optional<qint64> monthly = after.monthlyBudgetCents();
@@ -206,7 +206,7 @@ std::optional<BudgetDecision> overMonthlyBudget(const BudgetModel &before, const
     return decision;
 }
 
-// Scenario 7: a category budget lowered below what has already been spent in it.
+// A budget lowered below what has already been spent in it.
 std::optional<BudgetDecision> belowSpent(const BudgetModel &before, const BudgetModel &after,
                                          qsizetype index, const QString &savedMessage) {
     if (index >= before.budgets().size()) return std::nullopt;
@@ -232,7 +232,7 @@ std::optional<BudgetDecision> belowSpent(const BudgetModel &before, const Budget
     return decision;
 }
 
-// Scenario 5: income lowered below bills plus the monthly budget. Both answers save it.
+// Income lowered below bills plus the monthly budget. Both answers save it.
 std::optional<BudgetDecision> budgetNoLongerFits(const BudgetModel &before,
                                                  const BudgetModel &after,
                                                  const QString &savedMessage) {
@@ -269,7 +269,7 @@ struct SavingsChange {
     DecimalCents after;
 };
 
-// Scenario 2: the monthly budget itself goes up.
+// Raising the monthly budget itself.
 BudgetDecision raisingLowersSavings(const BudgetModel &before, const BudgetModel &after,
                                     const SavingsChange &savings, const QString &savedMessage) {
     const qint64 oldMonthly = *before.monthlyBudgetCents();
@@ -288,7 +288,7 @@ BudgetDecision raisingLowersSavings(const BudgetModel &before, const BudgetModel
     return decision;
 }
 
-// Scenario 4: a new or higher fixed bill. Left sets the monthly budget so savings stay at the
+// A new or higher fixed bill. Left sets the monthly budget so savings stay at the
 // shown "before", which also undoes a budget raised in the same save. Not asked when that
 // would leave nothing to budget.
 std::optional<BudgetDecision> billLowersSavings(const BudgetModel &before,
@@ -319,8 +319,8 @@ std::optional<BudgetDecision> billLowersSavings(const BudgetModel &before,
     return decision;
 }
 
-// Scenario 6: the budget raised to cover what is spent, rounded up to whole cents, and the
-// monthly budget raised by the same. Nothing when the raise does not fit.
+// An expense taking a category over: the budget raised to cover what is spent, rounded up to
+// whole cents, and the monthly budget raised by the same. Nothing when the raise does not fit.
 std::optional<BudgetModel> raisedToCover(BudgetModel model, qsizetype budgetIndex,
                                          const DecimalCents &spent) {
     QString cents = spent.toString();

@@ -150,6 +150,9 @@ private:
     bool askDelete(const PendingDelete &candidate, const QString &question);
     // Keeps the change and asks the display about it. Always false: nothing was saved yet.
     bool askDecision(BudgetDecision decision);
+    // Saves the change made on `next`, or asks the decision instead when there is one.
+    bool saveOrAsk(BudgetModel next, std::optional<BudgetDecision> decision,
+                   const QString &message);
     // Saves an expense change made on `next`, unless it takes a category over and asks first.
     bool saveExpenseChange(BudgetModel next, qsizetype index, const QString &message);
 
@@ -159,7 +162,7 @@ private:
     std::optional<PendingBudget> pending_;
     std::optional<PendingDelete> pendingDelete_;
     std::unique_ptr<BudgetDecision> pendingDecision_;
-    // Budgets already asked about going over (scenario 6), by budgetKey. In memory only, so a
+    // Budgets already asked about an expense taking them over, by budgetKey. In memory only, so a
     // new session asks once more.
     QSet<QString> askedOverBudgets_;
 

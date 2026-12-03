@@ -273,9 +273,14 @@ void BudgetView::answerDecision(DecisionChoice choice) {
         if (choice == DecisionChoice::Left && decisionPrompt_.leftOpensBudget) {
             tabs_->setCurrentIndex(budgetsTab_);
             // The sheet that asked closes onto the Budgets tab, not the control that opened it.
+            bool sliding = false;
             for (ExpenseSheet *sheet : sheets()) {
-                if (sheet->isVisible()) sheet->setReturnFocus(newBudgetAction_);
+                if (!sheet->isVisible()) continue;
+                sheet->setReturnFocus(newBudgetAction_);
+                sliding = true;
             }
+            // Without animations every sheet has already closed.
+            if (!sliding) newBudgetAction_->setFocus();
         }
         return;
     }
