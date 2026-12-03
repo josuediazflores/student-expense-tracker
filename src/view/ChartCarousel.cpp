@@ -4,9 +4,12 @@
 
 #include <QAbstractButton>
 #include <QAbstractScrollArea>
+#include <QAction>
+#include <QActionGroup>
 #include <QtMath>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollBar>
@@ -119,6 +122,15 @@ ChartCarousel::ChartCarousel(QWidget *parent) : QWidget(parent) {
     title_->setMinimumWidth(0);
     title_->installEventFilter(this);
     header->addWidget(title_, 1);
+    picker_ = makeChromeButton(QStringLiteral("▾"), QStringLiteral("Choose a graph"));
+    picker_->setObjectName(QStringLiteral("graphPicker"));
+    picker_->setPopupMode(QToolButton::InstantPopup);
+    pickerMenu_ = new QMenu(picker_);
+    pickerChoices_ = new QActionGroup(pickerMenu_);
+    picker_->setMenu(pickerMenu_);
+    connect(pickerMenu_, &QMenu::triggered, this,
+            [this](QAction *action) { setCurrentIndex(int(pickerMenu_->actions().indexOf(action))); });
+    header->addWidget(picker_, 0, Qt::AlignTop);
     star_ = makeChromeButton(QStringLiteral("☆"), QStringLiteral("Show this graph first"));
     star_->setObjectName(QStringLiteral("chartDefaultStar"));
     connect(star_, &QToolButton::clicked, this, &ChartCarousel::toggleDefault);
@@ -177,6 +189,7 @@ int ChartCarousel::addChart(const QString &id, const QString &title, QWidget *ch
     // Looked up on click: removing a graph shifts the ones after it.
     connect(dot, &QAbstractButton::clicked, this, [this, dot] { setCurrentIndex(dots_->indexOf(dot)); });
     dots_->addWidget(dot);
+    rebuildPicker();
     layoutStrip();
     updateChrome();
     return index;
@@ -202,6 +215,7 @@ void ChartCarousel::removeChart(const QString &id) {
     // Stay on the same graph when an earlier one goes; fall back to the one before.
     if (current_ > index || current_ >= pages_.size()) --current_;
     if (current_ < 0 && !pages_.isEmpty()) current_ = 0;
+    rebuildPicker();
     fitHeight();
     layoutStrip();
     updateChrome();
@@ -244,6 +258,15 @@ void ChartCarousel::setColors(const QColor &accent, const QColor &inactive, cons
     inactive_ = inactive;
     muted_ = muted;
     updateChrome();
+}
+
+void ChartCarousel::rebuildPicker() {
+    pickerMenu_->clear();
+    for (const Page &page : pages_) {
+        QAction *choice = pickerMenu_->addAction(page.title);
+        choice->setCheckable(true);
+        pickerChoices_->addAction(choice);
+    }
 }
 
 void ChartCarousel::toggleDefault() {
@@ -309,6 +332,7 @@ void ChartCarousel::updateChrome() {
     title_->setAccessibleName(any ? pages_.at(current_).title : QString());
     elideTitle();
     const bool isDefault = any && !defaultId_.isEmpty() && currentId() == defaultId_;
+    picker_->setVisible(several);
     star_->setVisible(several);
     star_->setText(isDefault ? QStringLiteral("★") : QStringLiteral("☆"));
     star_->setAccessibleName(isDefault ? QStringLiteral("Shown first. Tap to stop showing it first")
@@ -326,11 +350,16 @@ void ChartCarousel::updateChrome() {
                    " background: transparent; color: %1; padding: 0; }"
                    "QToolButton:focus { border-color: %2; }"
                    "QToolButton:pressed { background: %4; }"
-                   "QToolButton:disabled { color: %3; }")
+                   "QToolButton:disabled { color: %3; }"
+                   "QToolButton::menu-indicator { image: none; width: 0; }")
             .arg(ink.name(QColor::HexArgb), accent_.name(), disabled.name(QColor::HexArgb),
                  pressed.name(QColor::HexArgb));
     };
     star_->setStyleSheet(chromeStyle(isDefault ? accent_ : muted_));
+    picker_->setStyleSheet(chromeStyle(muted_));
+    // The menu marks the graph on show, so a choice is never told by position alone.
+    const QList<QAction *> choices = pickerChoices_->actions();
+    for (int i = 0; i < choices.size(); ++i) choices.at(i)->setChecked(i == current_);
     for (QToolButton *arrow : {previous_, next_}) {
         arrow->setVisible(several);
         arrow->setStyleSheet(chromeStyle(muted_));

@@ -29,15 +29,15 @@ QVector<QColor> chartCategoryColors(bool dark) {
     return colors;
 }
 
-namespace {
-// Room kept beside a selected group when scrolling to it, so its wider label shows too.
-constexpr int kSelectionMargin = 80;
-
 QFont chartFont(const QWidget *widget) {
     QFont font = widget->font();
     font.setPointSize(11);
     return font;
 }
+
+namespace {
+// Room kept beside a selected group when scrolling to it, so its wider label shows too.
+constexpr int kSelectionMargin = 80;
 
 // The plot area's top and bottom, shared by the axis and the bars so the ticks line up.
 // Room above for an amount label and below for the group label.
