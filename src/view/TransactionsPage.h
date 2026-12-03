@@ -1,7 +1,139 @@
 #pragma once
 
-class QWidget;
+// The Transactions tab: every expense by month, with search and a filter sheet. Tapping one
+// opens its detail page; the header opens the Rules page.
 
-// The Transactions tab: every expense, with search and filters. For now it only says what
-// is coming; the full list still opens from Home's "See all".
-QWidget *makeTransactionsPage();
+#include "Theme.h"
+
+class BudgetPageStack;
+class ExpenseSheet;
+class RulesPage;
+class TransactionDetailPage;
+
+// A borderless scroll area that shows the page or card behind it. Content wraps to the
+// width, so a 390 px window never scrolls sideways.
+inline QScrollArea *makeClearScroll(QWidget *content) {
+    auto *scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->viewport()->setAutoFillBackground(false);
+    scroll->setWidget(content);
+    // setWidget turns the content's own fill on.
+    content->setAutoFillBackground(false);
+    return scroll;
+}
+
+// A status line under a page's heading, hidden until there is something to say.
+inline QLabel *makeFeedbackLabel(const QString &name) {
+    auto *label = makeLabel(QString(), 12);
+    label->setObjectName(name);
+    label->setAccessibleDescription(QStringLiteral("Status"));
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    label->hide();
+    return label;
+}
+
+// A sheet's form: the card color, the expense form's padding, and a title with Cancel.
+struct SheetForm {
+    QVBoxLayout *layout;  // add the fields here
+    QLabel *title;
+    QPushButton *cancel;
+};
+
+inline SheetForm makeSheetForm(QWidget *form, const QString &name, const QString &title) {
+    form->setObjectName(name);
+    form->setProperty("pageCard", true);
+    auto *layout = new QVBoxLayout(form);
+    layout->setContentsMargins(18, 14, 18, 18);
+    layout->setSpacing(12);
+    auto *heading = new QHBoxLayout;
+    auto *titleLabel = makeLabel(title, 20, true);
+    titleLabel->setObjectName(name + QStringLiteral("Title"));
+    titleLabel->setTextFormat(Qt::PlainText);
+    titleLabel->setWordWrap(true);
+    heading->addWidget(titleLabel, 1);
+    auto *cancel = makeButton(QStringLiteral("Cancel"));
+    cancel->setObjectName(name + QStringLiteral("Cancel"));
+    cancel->setProperty("pageBack", true);
+    cancel->setFlat(true);
+    heading->addWidget(cancel, 0, Qt::AlignTop);
+    layout->addLayout(heading);
+    return {layout, titleLabel, cancel};
+}
+
+// After a sheet's save worked the sheet closes, so its message moves to the page below.
+inline void moveMessage(QLabel *from, QLabel *to) {
+    setInlineMessage(to, from->text(), from->property("error").toBool());
+    setInlineMessage(from, {}, false);
+}
+
+// The picker icon of a category, for the glyph beside a transaction.
+inline QIcon categoryIcon(const QComboBox *picker, const QString &category) {
+    return picker->itemIcon(picker->findText(category));
+}
+
+class TransactionsPage : public QWidget {
+public:
+    // The detail and Rules pages go on pages and return to mainPage; sheets cover sheetHost
+    // below its header, like the expense sheet.
+    TransactionsPage(BudgetController &controller, BudgetPageStack *pages, QWidget *mainPage,
+                     QWidget *sheetHost);
+
+    // The screen changed: asks the controller again with the current search and filters,
+    // and refreshes the Rules page and the detail page too.
+    void refresh();
+    // Shows the list with this filter, its query in the search box.
+    void openWith(const TransactionFilter &filter);
+    // True when this page, its detail or Rules page, or one of their sheets is showing and
+    // took the message.
+    bool showMessage(const QString &text, bool isError);
+    // Every sheet the page and its detail and Rules pages can open, for the window to dock
+    // when it is resized.
+    QList<ExpenseSheet *> sheets() const;
+
+private:
+    // Only the list, for a changed search or filter.
+    void refreshList();
+    QWidget *makeFilterForm();
+    void openFilterSheet();
+    void fillFilterForm();
+    TransactionFilter filterFromForm() const;
+    void applyFilterForm();
+    void clearFilters(bool clearSearch);
+    QWidget *makeMonthCard(const TransactionMonth &month);
+    QWidget *makeRow(const TransactionRow &row);
+
+    BudgetController &controller_;
+    TransactionFilter filter_;
+    TransactionsScreen screen_;
+    QComboBox *icons_;  // never shown: the picker the glyph icons come from
+    QLineEdit *search_;
+    QPushButton *filtersButton_;
+    QPushButton *rulesButton_;
+    QLabel *feedback_;
+    QLabel *error_;
+    QVBoxLayout *months_;
+    QWidget *empty_;
+    QLabel *emptyTitle_;
+    QLabel *emptyHint_;
+    QPushButton *emptyClear_;
+    TransactionDetailPage *detail_;
+    RulesPage *rules_;
+
+    ExpenseSheet *filterSheet_;
+    QGridLayout *categoryGrid_;
+    QList<QCheckBox *> categoryChecks_;
+    QWidget *tagsSection_;
+    QGridLayout *tagGrid_;
+    QList<QCheckBox *> tagChecks_;
+    QCheckBox *fromEnabled_;
+    QDateEdit *from_;
+    QCheckBox *toEnabled_;
+    QDateEdit *to_;
+    QLineEdit *minAmount_;
+    QLineEdit *maxAmount_;
+    QLabel *filterError_;
+    QPushButton *applyFilters_;
+};

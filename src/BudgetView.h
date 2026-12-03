@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BudgetController.h"
+#include "CategoryRules.h"
 
 #include <QHash>
 #include <QPalette>
@@ -20,8 +21,6 @@ class QButtonGroup;
 class QComboBox;
 class QCheckBox;
 class QDateEdit;
-class QDialog;
-class QGridLayout;
 class QHBoxLayout;
 class QLabel;
 class QLineEdit;
@@ -37,6 +36,7 @@ class BarChart;
 class CategoryBars;
 class ChartCarousel;
 class RingChart;
+class TransactionsPage;
 
 // Draws the screens the controller pushes and forwards raw input to it. It holds no
 // business rules and sees no Model types.
@@ -51,6 +51,8 @@ public:
     void askDeleteConfirmation(const QString &message) override;
     // Opens the first-run income sheet after the event loop starts, so the window is shown.
     void askIncomeSetup() override;
+    // Switches to the Transactions tab and shows it with this filter.
+    void openTransactions(const TransactionFilter &filter);
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -83,16 +85,9 @@ private:
     void openBudgetEditor(int row);
     void cancelBudgetEditor();
     QWidget *makeExpenseForm();
-    QWidget *makeExpenseHistoryPage();
-    QDialog *makeHistoryFiltersDialog(QWidget *parent);
-    void closeExpenseHistory();
-    void editSelectedExpense();
-    void closeExpenseEditor();
-    void rebuildExpenseHistoryFilters(const QStringList &activeCategories);
-    void rebuildExpenseHistoryDates(const QVector<ExpenseRow> &expenses);
-    void refreshExpenseHistoryFilters();
-    void updateExpenseHistoryFilterButton();
     void openExpenseSheet(QWidget *source);
+    // Fills the expense sheet's category from the rules as the name is typed.
+    void suggestExpenseCategory();
     void showHome(const BudgetScreen &screen);
     void applyAppearance();
     void updateResponsiveLayout(int width);
@@ -127,9 +122,8 @@ private:
     QLabel *overviewFeedback_;
     QPushButton *saveBudgetAction_;
     QVBoxLayout *budgetCards_;
-    QWidget *expenseHistoryPage_;
-    QWidget *expenseEditorPage_ = nullptr;
-    QLabel *expenseEditFeedback_ = nullptr;
+    TransactionsPage *transactionsPage_;
+    int transactionsTab_ = -1;
     ExpenseSheet *expenseSheet_ = nullptr;
     ExpenseSheet *incomeSetupSheet_ = nullptr;
     IncomePlanForm *incomeSetupForm_;
@@ -163,6 +157,7 @@ private:
     QWidget *expenseTags_;
     QHBoxLayout *expenseTagsLayout_;
     QStringList pendingExpenseTags_;
+    CategoryAutofill expenseAutofill_;
     QLabel *allowanceHeading_;
     QLabel *heroAmount_;
     QLabel *heroDetail_;
@@ -235,25 +230,6 @@ private:
     QPushButton *recentExpensesAction_;
     QLabel *feedback_;
     QLabel *expenseFeedback_;
-    QLabel *historyFeedback_;
-    QPushButton *historyFiltersButton_;
-    QPushButton *showHistoryResults_;
-    QTableWidget *expensesTable_;
-    QLineEdit *historyTagSearch_ = nullptr;
-    QLineEdit *historyMinAmount_ = nullptr;
-    QLineEdit *historyMaxAmount_ = nullptr;
-    QLabel *historyAmountFeedback_ = nullptr;
-    QComboBox *historyYearFilter_ = nullptr;
-    QComboBox *historyMonthFilter_ = nullptr;
-    QComboBox *historyDayFilter_ = nullptr;
-    QGridLayout *historyCategoryFilters_ = nullptr;
-    QPushButton *historyToggleAllCategories_ = nullptr;
-    QHash<QString, QCheckBox *> historyCategoryChecks_;
-    QCheckBox *historyUncategorizedCheck_ = nullptr;
-    QCheckBox *historyNoActiveBudgetCheck_ = nullptr;
-    QStringList historyActiveCategories_;
-    QVector<ExpenseRow> historyExpenses_;
     QWidget *budgetsEmpty_;
-    QWidget *expensesEmpty_;
     QPalette appearancePalette_;
 };

@@ -233,6 +233,18 @@ QWidget *BudgetView::makeSpendingPage() {
     breakdown->addWidget(spendingRing_);
     spendingBars_ = new CategoryBars;
     breakdown->addWidget(spendingBars_);
+    // A category row opens Transactions for that category over the whole period.
+    connect(spendingBars_, &CategoryBars::rowActivated, this, [this](int index) {
+        const SpendingScreen screen = controller_.spendingScreen(
+            spendingPeriod_, spendingAnchor_, spendingSelected_, spendingIncludeBills_->isChecked(),
+            spendingCompare_);
+        if (index < 0 || index >= screen.slices.size() || screen.slices.at(index).isBills) return;
+        TransactionFilter filter;
+        filter.categories = {screen.slices.at(index).category};
+        filter.from = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 0);
+        filter.to = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 1).addDays(-1);
+        openTransactions(filter);
+    });
     spendingEmpty_ = makeLabel(QString(), 12, false, true);
     spendingEmpty_->setWordWrap(true);
     breakdown->addWidget(spendingEmpty_);
@@ -322,8 +334,9 @@ void BudgetView::refreshSpendingBreakdown(const SpendingScreen &screen, bool dar
 
     QVector<CategoryBarRow> rows;
     for (const SpendingSlice &slice : screen.slices) {
+        // Bills are not expenses, so their row has no transactions to open.
         rows.append({slice.category, slice.amount, slice.change.isEmpty() ? slice.percent : slice.change,
-                     slice.fraction, spendingCategoryColor(slice, dark)});
+                     slice.fraction, spendingCategoryColor(slice, dark), !slice.isBills});
     }
     spendingBars_->setRows(rows);
     spendingBars_->setVisible(showBars);

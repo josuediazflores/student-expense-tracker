@@ -4,8 +4,8 @@
 
 #include "Theme.h"
 
-// A sheet that slides up from the bottom over the pages: the expense form and the first-run
-// income setup both use it.
+// A sheet that slides up from the bottom over the pages: the expense form, the first-run
+// income setup, and the Transactions sheets (filters, rules, editing) all use it.
 class ExpenseSheet : public QWidget {
 public:
     ExpenseSheet(QWidget *background, QWidget *form, QWidget *parent,
@@ -43,8 +43,17 @@ public:
 
     bool acceptsInput() const { return isVisible() && !closing_; }
 
+    // Covers the window below its header, where the pages are. The window calls it again
+    // when it is resized.
+    void dock() {
+        QRect bounds = parentWidget()->rect();
+        bounds.setTop(background_->y());
+        setGeometry(bounds);
+    }
+
     void open(QWidget *source, QWidget *firstField) {
         if (isVisible()) return;
+        dock();
         source_ = source;
         closing_ = false;
         progress_ = 0;

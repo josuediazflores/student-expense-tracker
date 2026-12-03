@@ -28,8 +28,6 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     pages_->addWidget(budgetOverviewPage_);
     budgetEditorPage_ = makeBudgetEditor();
     pages_->addWidget(budgetEditorPage_);
-    expenseHistoryPage_ = makeExpenseHistoryPage();
-    pages_->addWidget(expenseHistoryPage_);
     recurringPage_ = makeRecurringPage();
     pages_->addWidget(recurringPage_);
     layout->addWidget(pages_, 1);
@@ -48,18 +46,15 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     const int expenseSlot = tabs_->addTab(new QWidget, QString());
     tabs_->setTabEnabled(expenseSlot, false);
     connect(recentExpensesAction_, &QPushButton::clicked, this, [this] {
-        if (expensesTable_->rowCount() == 0) {
-            openExpenseSheet(recentExpensesAction_);
-            return;
-        }
-        setInlineMessage(historyFeedback_, {}, false);
-        pages_->showPage(expenseHistoryPage_);
-        expensesTable_->setFocus();
+        if (controller_.screen().expenses.isEmpty()) openExpenseSheet(recentExpensesAction_);
+        else openTransactions({});
     });
     const int budgetsTab = tabs_->addTab(makeBudgetsPage(), QIcon::fromTheme(QStringLiteral("wallet.bifold")),
                                          QStringLiteral("Budgets"));
-    tabs_->addTab(makeTransactionsPage(), QIcon::fromTheme(QStringLiteral("list.bullet.rectangle")),
-                  QStringLiteral("Transactions"));
+    transactionsPage_ = new TransactionsPage(controller_, pages_, mainPage_, this);
+    transactionsTab_ = tabs_->addTab(transactionsPage_,
+                                     QIcon::fromTheme(QStringLiteral("list.bullet.rectangle")),
+                                     QStringLiteral("Transactions"));
     auto *expenseButton = navigation->addExpenseButton(expenseSlot);
     connect(expenseButton, &QToolButton::clicked, this, [this, expenseButton] {
         openExpenseSheet(expenseButton);
@@ -137,11 +132,10 @@ void BudgetView::mousePressEvent(QMouseEvent *event) {
 void BudgetView::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
     updateResponsiveLayout(event->size().width());
-    for (ExpenseSheet *sheet : {expenseSheet_, incomeSetupSheet_}) {
-        if (!sheet || !sheet->isVisible()) continue;
-        QRect bounds = rect();
-        bounds.setTop(pages_->y());
-        sheet->setGeometry(bounds);
+    const QList<ExpenseSheet *> sheets =
+        QList<ExpenseSheet *>{expenseSheet_, incomeSetupSheet_} + transactionsPage_->sheets();
+    for (ExpenseSheet *sheet : sheets) {
+        if (sheet && sheet->isVisible()) sheet->dock();
     }
 }
 
@@ -157,8 +151,6 @@ void BudgetView::updateResponsiveLayout(int width) {
 }
 
 void BudgetView::showScreen(const BudgetScreen &screen) {
-    // A refreshed history can put a different expense at the row being edited.
-    if (expenseEditorPage_) closeExpenseEditor();
     // Edits and deletes can change which budget a row index refers to.
     if (pages_->currentWidget() == budgetOverviewPage_ || pages_->currentWidget() == budgetEditorPage_) {
         pages_->showPage(mainPage_);
@@ -180,57 +172,36 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
         const bool repeatedCategory = categoryCounts.value(budget.category.toCaseFolded()) > 1;
         budgetCards_->addWidget(makeBudgetCard(budget, row, repeatedCategory));
     }
-    expensesTable_->setRowCount(screen.expenses.size());
-    QFont amountFont = expensesTable_->font();
-    amountFont.setBold(true);
-    for (int row = 0; row < screen.expenses.size(); ++row) {
-        const ExpenseRow &expense = screen.expenses.at(row);
-        // A named expense shows its name; one without a name shows its category, as before
-        // names existed. Screen readers hear both.
-        const bool named = !expense.name.isEmpty();
-        fillRow(expensesTable_, row, {named ? expense.name : expense.category, expense.amount, QString()});
-        auto *category = expensesTable_->item(row, 0);
-        category->setData(Qt::UserRole, expense.date);
-        const QString description = named
-            ? QStringLiteral("%1, %2, %3").arg(expense.name, expense.category, expense.date)
-            : QStringLiteral("%1, %2").arg(expense.category, expense.date);
-        category->setData(Qt::AccessibleTextRole, description);
-        category->setToolTip(description);
-        auto *amount = expensesTable_->item(row, 1);
-        amount->setFont(amountFont);
-        amount->setToolTip(expense.amount);
-        setExpenseTags(expensesTable_, row, expense);
-    }
-    historyExpenses_ = screen.expenses;
-    rebuildExpenseHistoryDates(screen.expenses);
-    rebuildExpenseHistoryFilters(screen.activeBudgetCategories);
-
-    // Rows may have moved or gone, so a delete must not act on a stale highlight. This runs after
-    // the refill because shrinking a table makes Qt re-select a row near the current one; clear()
-    // drops that current index too, and the selection signals reset the delete actions.
-    expensesTable_->selectionModel()->clear();
+    // Also closes the detail page unless its own save caused this refresh.
+    transactionsPage_->refresh();
     budgetsEmpty_->setVisible(screen.budgets.isEmpty());
 }
 
 void BudgetView::showMessage(const QString &text, bool isError) {
-    if (expenseEditorPage_) {
-        setInlineMessage(expenseEditFeedback_, text, isError);
-    } else if (pages_->currentWidget() == budgetEditorPage_) {
-        setInlineMessage(editorFeedback_, text, isError);
-    } else if (pages_->currentWidget() == budgetOverviewPage_) {
-        setInlineMessage(overviewFeedback_, text, isError);
-    } else if (expenseSheet_->acceptsInput()) {
+    // The expense sheet opens over the Transactions tab too, so it is asked first.
+    if (expenseSheet_->acceptsInput()) {
         setInlineMessage(expenseFeedback_, text, isError);
         expenseSheet_->positionPanel();
     } else if (incomeSetupSheet_->acceptsInput()) {
         setInlineMessage(incomeSetupFeedback_, text, isError);
         incomeSetupSheet_->positionPanel();
+    } else if (transactionsPage_->showMessage(text, isError)) {
+        return;
+    } else if (pages_->currentWidget() == budgetEditorPage_) {
+        setInlineMessage(editorFeedback_, text, isError);
+    } else if (pages_->currentWidget() == budgetOverviewPage_) {
+        setInlineMessage(overviewFeedback_, text, isError);
     } else if (pages_->currentWidget() == recurringPage_) {
         setInlineMessage(recurringFeedback_, text, isError);
     } else {
-        setInlineMessage(pages_->currentWidget() == expenseHistoryPage_ ? historyFeedback_ : feedback_,
-                         text, isError);
+        setInlineMessage(feedback_, text, isError);
     }
+}
+
+void BudgetView::openTransactions(const TransactionFilter &filter) {
+    pages_->showPage(mainPage_);
+    tabs_->setCurrentIndex(transactionsTab_);
+    transactionsPage_->openWith(filter);
 }
 
 void BudgetView::askDeleteConfirmation(const QString &message) {

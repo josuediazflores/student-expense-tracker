@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QColor>
+#include <QLabel>
 #include <QObject>
 #include <QPointer>
 #include <QPoint>
@@ -22,6 +23,16 @@ struct CategoryBarRow {
     QString detail;     // beside the bar, for example "42%" or "+$12.00 more"
     double fraction = 0;  // bar length as a share of the full width, 0 to 1
     QColor color;
+    bool activatable = true;  // a tap or Enter on the row sends rowActivated
+};
+
+// A name that elides instead of pushing its neighbors off a narrow screen.
+class ElidedLabel : public QLabel {
+public:
+    explicit ElidedLabel(const QString &text, QWidget *parent = nullptr);
+
+protected:
+    void paintEvent(QPaintEvent *) override;
 };
 
 // Rows stacked top to bottom in the order given (the controller sorts them). Each row names
@@ -44,7 +55,12 @@ public:
 
     static constexpr int collapsedRows = 6;
 
+signals:
+    // A click, Enter or Space on an activatable row.
+    void rowActivated(int index);
+
 private:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void updateRows();
 
     QVBoxLayout *layout_;

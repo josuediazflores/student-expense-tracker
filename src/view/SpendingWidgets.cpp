@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QFontMetrics>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
@@ -25,23 +26,6 @@ constexpr int kRowSpacing = 10;
 constexpr quint64 kWheelGapMs = 200;
 // A tiny but nonzero amount still shows a bar this wide.
 constexpr int kMinimumSliver = 4;
-
-// A name that elides instead of pushing the amount off a narrow screen.
-class ElidedLabel : public QLabel {
-public:
-    explicit ElidedLabel(const QString &text, QWidget *parent) : QLabel(text, parent) {
-        setTextFormat(Qt::PlainText);
-        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter painter(this);
-        painter.setPen(palette().color(QPalette::WindowText));
-        painter.drawText(rect(), int(alignment()),
-                         fontMetrics().elidedText(text(), Qt::ElideRight, width()));
-    }
-};
 
 // The rounded bar on its faint track. The track color comes from the palette so it works
 // in light and dark.
@@ -74,8 +58,24 @@ private:
     QColor color_;
 };
 
+// An activatable row draws a focus ring, since a plain widget has none of its own.
+class BarRow : public QWidget {
+public:
+    using QWidget::QWidget;
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        if (!hasFocus()) return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(palette().color(QPalette::Highlight), 2));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 6, 6);
+    }
+};
+
 QWidget *makeRow(const CategoryBarRow &row, QWidget *parent) {
-    auto *widget = new QWidget(parent);
+    auto *widget = new BarRow(parent);
     widget->setAccessibleName(
         QStringLiteral("%1, %2, %3").arg(row.label, row.amount, row.detail));
     auto *column = new QVBoxLayout(widget);
@@ -104,9 +104,28 @@ QWidget *makeRow(const CategoryBarRow &row, QWidget *parent) {
     bottom->addWidget(new BarTrack(row.fraction, row.color, widget), 1);
     bottom->addWidget(detail, 0);
     column->addLayout(bottom);
+    if (row.activatable) {
+        widget->setCursor(Qt::PointingHandCursor);
+        widget->setFocusPolicy(Qt::StrongFocus);
+        // The row takes the clicks itself, so a tap on its name or bar activates it.
+        for (QWidget *child : widget->findChildren<QWidget *>())
+            child->setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
     return widget;
 }
 }  // namespace
+
+ElidedLabel::ElidedLabel(const QString &text, QWidget *parent) : QLabel(text, parent) {
+    setTextFormat(Qt::PlainText);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+}
+
+void ElidedLabel::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setPen(palette().color(QPalette::WindowText));
+    painter.drawText(rect(), int(alignment()),
+                     fontMetrics().elidedText(text(), Qt::ElideRight, width()));
+}
 
 CategoryBars::CategoryBars(QWidget *parent) : QWidget(parent) {
     layout_ = new QVBoxLayout(this);
@@ -125,10 +144,26 @@ void CategoryBars::setRows(const QVector<CategoryBarRow> &rows) {
     rows_.clear();
     for (const CategoryBarRow &row : rows) {
         QWidget *widget = makeRow(row, this);
+        if (row.activatable) widget->installEventFilter(this);
         layout_->insertWidget(int(rows_.size()), widget);
         rows_.append(widget);
     }
     updateRows();
+}
+
+bool CategoryBars::eventFilter(QObject *watched, QEvent *event) {
+    auto *row = static_cast<QWidget *>(watched);
+    bool activated = false;
+    if (event->type() == QEvent::MouseButtonRelease) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        activated = mouse->button() == Qt::LeftButton && row->rect().contains(mouse->position().toPoint());
+    } else if (event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        activated = key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space;
+    }
+    if (!activated) return false;
+    emit rowActivated(int(rows_.indexOf(row)));
+    return true;
 }
 
 int CategoryBars::visibleRowCount() const {

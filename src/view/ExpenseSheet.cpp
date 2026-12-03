@@ -94,6 +94,12 @@ QWidget *BudgetView::makeExpenseForm() {
     connect(saveExpenseButton, &QPushButton::clicked, this, &BudgetView::saveExpense);
     connect(expenseAmount_, &QLineEdit::returnPressed, this, &BudgetView::saveExpense);
     connect(expenseName_, &QLineEdit::returnPressed, this, &BudgetView::saveExpense);
+    // CategoryAutofill keeps a category the student picked by hand: activated fires only for
+    // a pick, and textEdited only for typing, never for the sheet's own changes.
+    connect(expenseCategory_, &QComboBox::activated, this, [this] {
+        expenseAutofill_.pick(expenseCategory_->currentData().toString());
+    });
+    connect(expenseName_, &QLineEdit::textEdited, this, &BudgetView::suggestExpenseCategory);
     expenseLayout->addWidget(saveExpenseButton);
     QWidget::setTabOrder(expenseName_, expenseAmount_);
     QWidget::setTabOrder(expenseAmount_, expenseCategory_);
@@ -107,10 +113,19 @@ void BudgetView::openExpenseSheet(QWidget *source) {
     setInlineMessage(expenseFeedback_, {}, false);
     const int uncategorized = expenseCategory_->findData(QString(), Qt::UserRole);
     if (uncategorized >= 0) expenseCategory_->setCurrentIndex(uncategorized);
-    QRect bounds = rect();
-    bounds.setTop(pages_->y());
-    expenseSheet_->setGeometry(bounds);
+    expenseAutofill_.reset(expenseCategory_->currentData().toString());
+    // A name left from a cancelled sheet still gets its rule's category.
+    if (!expenseName_->text().isEmpty()) suggestExpenseCategory();
     expenseSheet_->open(source, expenseAmount_);
+}
+
+void BudgetView::suggestExpenseCategory() {
+    const QString suggestion = controller_.suggestCategory(expenseName_->text());
+    const QString category = expenseAutofill_.nameChanged(
+        suggestion.isEmpty() ? std::nullopt : std::optional<QString>(suggestion));
+    // An empty category is the Uncategorized entry.
+    const int index = expenseCategory_->findData(category);
+    if (index >= 0) expenseCategory_->setCurrentIndex(index);
 }
 
 void BudgetView::saveExpense() {
