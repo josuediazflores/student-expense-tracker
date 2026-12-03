@@ -48,6 +48,8 @@ private:
     void addRuleFromOffer();
 
     BudgetController &controller_;
+    // The window: sheetHost, which also shows any decision an update asks.
+    BudgetView *view_;
     BudgetPageStack *pages_;
     QWidget *mainPage_;
     RulesPage *rules_;

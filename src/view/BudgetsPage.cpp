@@ -575,6 +575,8 @@ void BudgetView::cancelBudgetEditor() {
 }
 
 void BudgetView::saveBudget() {
+    // A saved decision shows the screen, which closes the editor as a normal save does.
+    expectDecision(budgetAmount_);
     if (editingRow_ < 0)
         controller_.createBudget(category_->currentText(), budgetAmount_->text(),
                                  startDate_->date(), endDate_->date());

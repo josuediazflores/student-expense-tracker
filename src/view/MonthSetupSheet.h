@@ -43,9 +43,10 @@ private:
 
 class MonthSetupSheet : public QWidget {
 public:
-    // The sheet covers background below the window's header; parent is the window. A save
-    // or skip that worked moves its message to pageFeedback.
-    MonthSetupSheet(BudgetController &controller, QWidget *background, QWidget *parent,
+    // The sheet covers background below the window's header; parent is the window, which
+    // also shows any decision a save asks. A save or skip that worked moves its message to
+    // pageFeedback.
+    MonthSetupSheet(BudgetController &controller, QWidget *background, BudgetView *parent,
                     QLabel *pageFeedback);
 
     // Fills the form from the saved plan, on the choose path when one is given. On the first
@@ -64,9 +65,12 @@ private:
     void updateTabOrder();
     MoneySource source() const;
     void save();
+    // After a save that worked: moves the message to the page and closes the sheet.
+    void closeAfterSave();
     void skip();
 
     BudgetController &controller_;
+    BudgetView *view_;
     QLabel *pageFeedback_;
     ExpenseSheet *sheet_;
     QVBoxLayout *layout_;

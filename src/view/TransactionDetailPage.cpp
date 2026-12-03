@@ -17,7 +17,8 @@ TransactionDetailPage::TransactionDetailPage(BudgetController &controller, Budge
                                              QWidget *mainPage, QWidget *sheetHost,
                                              RulesPage *rules,
                                              std::function<QWidget *(int shownRow)> listFocus)
-    : controller_(controller), pages_(pages), mainPage_(mainPage), rules_(rules),
+    : controller_(controller), view_(static_cast<BudgetView *>(sheetHost)), pages_(pages),
+      mainPage_(mainPage), rules_(rules),
       listFocus_(std::move(listFocus)) {
     setObjectName(QStringLiteral("transactionDetailPage"));
     auto *layout = makePageLayout(this);
@@ -305,6 +306,13 @@ bool TransactionDetailPage::saveOwn(const std::function<bool()> &change) {
 }
 
 bool TransactionDetailPage::saveFields(QString category, QStringList tags, QString name, QString note) {
+    // A saved decision is one of the page's own saves too, so the page stays on the expense.
+    view_->expectDecision(QApplication::focusWidget(), [this](DecisionChoice choice) {
+        const bool saved = saveOwn([&] { return controller_.resolveDecision(choice); });
+        // A rename the decision saved closes its row, as finishRename does after a save.
+        if (saved && renameRow_->isVisible()) finishRename(false);
+        return saved;
+    });
     return saveOwn([&] {
         return controller_.updateExpense(row_, form_.amount, form_.date, category, tags, name, note);
     });
@@ -500,7 +508,8 @@ void TransactionDetailPage::openEditSheet(QWidget *source) {
 void TransactionDetailPage::saveEdit() {
     if (!editSheet_->acceptsInput()) return;
     // Not one of the page's own saves: its refresh closes the page and this sheet, and the
-    // list shows the message.
+    // list shows the message. A saved decision refreshes the same way.
+    view_->expectDecision(editAmount_);
     if (!controller_.updateExpense(row_, editAmount_->text(), editDate_->date(), form_.category,
                                    form_.tags, form_.name, savedNote_))
         editAmount_->setFocus();

@@ -150,8 +150,8 @@ void BillRows::notifyChanged() {
 }
 
 MonthSetupSheet::MonthSetupSheet(BudgetController &controller, QWidget *background,
-                                 QWidget *parent, QLabel *pageFeedback)
-    : controller_(controller), pageFeedback_(pageFeedback) {
+                                 BudgetView *parent, QLabel *pageFeedback)
+    : controller_(controller), view_(parent), pageFeedback_(pageFeedback) {
     const SheetForm form = makeSheetForm(this, QStringLiteral("monthSetupForm"),
                                          QStringLiteral("Set up your month"));
     layout_ = form.layout;
@@ -338,14 +338,24 @@ void MonthSetupSheet::updateTabOrder() {
 
 void MonthSetupSheet::save() {
     if (!sheet_->acceptsInput()) return;
+    // A decision that keeps the plan returns to the monthly budget, the amount it is about.
+    view_->expectDecision(budget_, [this](DecisionChoice choice) {
+        const bool saved = controller_.resolveDecision(choice);
+        if (saved) closeAfterSave();
+        return saved;
+    });
     if (controller_.saveMonthPlan({source(), income_->text(), bills_->bills(), budget_->text()})) {
-        moveMessage(feedback_, pageFeedback_);
-        if (afterSave_) sheet_->setReturnFocus(afterSave_);
-        sheet_->dismiss();
+        closeAfterSave();
     } else {
         // Back to the path's first field, with the error showing below the form.
         (source() == MoneySource::Income ? income_ : budget_)->setFocus();
     }
+}
+
+void MonthSetupSheet::closeAfterSave() {
+    moveMessage(feedback_, pageFeedback_);
+    if (afterSave_) sheet_->setReturnFocus(afterSave_);
+    sheet_->dismiss();
 }
 
 void MonthSetupSheet::skip() {

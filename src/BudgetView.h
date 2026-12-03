@@ -11,10 +11,12 @@
 #include <QVector>
 
 #include <array>
+#include <functional>
 
 class BudgetPageStack;
 class BudgetsPage;
 class CategoryGlyph;
+class DecisionSheet;
 class ExpenseSheet;
 class ExpenseTagStrip;
 class MonthSetupSheet;
@@ -54,12 +56,20 @@ public:
     // Opens the first-run Set up your month sheet after the event loop starts, so the window
     // is shown.
     void askIncomeSetup() override;
-    void askDecision(const DecisionPrompt &) override {}
+    // Opens the decision sheet after the controller call that asked has returned.
+    void askDecision(const DecisionPrompt &prompt) override;
+    // An editor calls this just before a controller call that may ask a decision. The answer
+    // then goes through resolve, which calls resolveDecision and, when the change saved,
+    // finishes like the editor's own save; without one, the screen the controller shows
+    // finishes it. Unless the change saved, focus returns to field, which takes the prompt's
+    // fitAmount when it has one.
+    void expectDecision(QWidget *field, std::function<bool(DecisionChoice)> resolve = {});
     // Switches to the Transactions tab and shows it with this filter.
     void openTransactions(const TransactionFilter &filter);
 
 protected:
     void changeEvent(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
@@ -96,10 +106,16 @@ private:
     void updateResponsiveLayout(int width);
     void saveBudget();
     void saveExpense();
+    // After a saved expense: clears the sheet, closes it, and moves its message to the page.
+    void closeSavedExpense();
     void addExpenseTag();
     void refreshExpenseTags();
     void showBudgetConflict(const QString &message);
     void showDeleteConfirmation(const QString &message);
+    void showDecision(const DecisionPrompt &prompt);
+    void answerDecision(DecisionChoice choice);
+    // Every sheet that covers the pages, for docking and for keeping the pages disabled.
+    QList<ExpenseSheet *> sheets() const;
 
     BudgetController &controller_;
     BudgetPageStack *pages_;
@@ -119,6 +135,13 @@ private:
     int transactionsTab_ = -1;
     ExpenseSheet *expenseSheet_ = nullptr;
     MonthSetupSheet *monthSetup_ = nullptr;
+    DecisionSheet *decision_ = nullptr;
+    ExpenseSheet *decisionSheet_ = nullptr;
+    DecisionPrompt decisionPrompt_;
+    // The editor whose controller call asked the open decision; see expectDecision.
+    QPointer<QWidget> decisionField_;
+    std::function<bool(DecisionChoice)> decisionResolve_;
+    int budgetsTab_ = -1;
     BudgetsPage *budgetsPage_ = nullptr;
     QPushButton *budgetOverviewBack_;
     QPointer<QPushButton> budgetOverviewSource_;
