@@ -24,6 +24,15 @@ void clearRows(QLayout *rows) {
     }
 }
 
+// Word joiners around an en dash stop a date range from wrapping inside itself; a screen reader
+// still gets the plain text.
+void setUnbrokenDash(QLabel *label, const QString &text) {
+    QString joined = text;
+    joined.replace(QChar(0x2013), QStringLiteral("\u2060\u2013\u2060"));
+    label->setText(joined);
+    label->setAccessibleName(text);
+}
+
 void setNegative(QLabel *label, bool negative) {
     label->setProperty("negative", negative);
     label->style()->unpolish(label);
@@ -336,12 +345,12 @@ QPushButton *BudgetView::makeHomeBudgetRow(const BudgetMonthRow &row, bool dark,
 void BudgetView::showHome(const BudgetScreen &screen) {
     const HomeScreen home = controller_.homeScreen(screen.asOf);
     homeToday_ = home.today;
-    heroHeading_->setText(home.heroHeading);
+    setUnbrokenDash(heroHeading_, home.heroHeading);
     heroAmount_->setText(home.heroAmount);
     heroDetail_->setText(home.heroDetail);
     setNegative(heroAmount_, home.heroNegative);
     setNegative(heroDetail_, home.detailNegative);
-    weekHeading_->setText(home.weekHeading);
+    setUnbrokenDash(weekHeading_, home.weekHeading);
     weekAmount_->setText(home.weekAmount);
     weekHeading_->setVisible(!home.weekHeading.isEmpty());
     weekAmount_->setVisible(!home.weekHeading.isEmpty());
@@ -458,6 +467,9 @@ void BudgetView::showHomeLists(const HomeScreen &home, const BudgetScreen &scree
     for (const TransactionRow &expense : home.recent) homeRecentRows_->addWidget(makeRecentRow(expense));
     recentExpensesEmpty_->setVisible(home.recent.isEmpty());
     const bool hasExpenses = !screen.expenses.isEmpty();
+    // Expenses can exist yet all be dated after today, so the card is empty but "View all" still applies.
+    recentExpensesEmpty_->setText(hasExpenses ? QStringLiteral("No expenses up to today.")
+                                              : QStringLiteral("No expenses yet."));
     recentExpensesAction_->setText(hasExpenses ? QStringLiteral("View all")
                                                : QStringLiteral("Log your first expense"));
     recentExpensesAction_->setAccessibleName(hasExpenses ? QStringLiteral("View all transactions")

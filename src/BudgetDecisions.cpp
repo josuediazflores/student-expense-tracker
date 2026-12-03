@@ -62,7 +62,8 @@ QString fingerprint(const BudgetModel &model) {
                                           ? QString::number(*plan->monthlyMoneyCents)
                                           : QStringLiteral("none")});
         for (const FixedBill &bill : plan->bills)
-            add({QStringLiteral("bill"), bill.name, QString::number(bill.amountCents)});
+            add({QStringLiteral("bill"), bill.name, QString::number(bill.amountCents),
+                 bill.dueDay ? QString::number(*bill.dueDay) : QString()});
     }
     for (const CategoryRule &rule : model.rules())
         add({QStringLiteral("rule"), rule.matchText, rule.category});

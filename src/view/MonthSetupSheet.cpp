@@ -140,6 +140,7 @@ void BillRows::addRow(const BillEntry &bill) {
     nameLine->addWidget(name, 1);
     nameLine->addWidget(remove);
     amountLine->addWidget(amount);
+    amountLine->addWidget(makeLabel(QStringLiteral("Due day"), 11, false, true));
     amountLine->addWidget(dueDay);
     amountLine->addStretch(1);
     lines->addLayout(nameLine);

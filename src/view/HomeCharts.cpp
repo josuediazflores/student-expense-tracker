@@ -126,17 +126,18 @@ protected:
 
         if (data.top <= 0) return;
         painter.setRenderHint(QPainter::Antialiasing);
-        // Day 1 at the left edge, the last day at the right.
-        const auto point = [&](int day, double value) {
-            const qreal x = data.dayCount > 1 ? plot.left() + (day - 1) * plot.width() / (data.dayCount - 1)
-                                              : plot.center().x();
+        // Day 1 at the left edge, the last of `days` at the right.
+        const auto point = [&](int day, double value, int days) {
+            const qreal x = days > 1 ? plot.left() + (day - 1) * plot.width() / (days - 1)
+                                     : plot.center().x();
             return QPointF(x, plot.bottom() - std::clamp(value / data.top, 0.0, 1.0) * plot.height());
         };
-        const auto line = [&](const QVector<double> &values, const QPen &pen) {
+        // `days` is the month the values belong to: the comparison month can be longer than this one.
+        const auto line = [&](const QVector<double> &values, int days, const QPen &pen) {
             painter.setPen(pen);
             QPainterPath path;
             for (int i = 0; i < values.size(); ++i) {
-                const QPointF p = point(i + 1, values.at(i));
+                const QPointF p = point(i + 1, values.at(i), days);
                 if (i == 0)
                     path.moveTo(p);
                 else
@@ -146,17 +147,17 @@ protected:
             painter.drawPath(path);
         };
 
-        line(data.comparison, QPen(chart_->comparison_, 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        line(data.comparison, int(data.comparison.size()), QPen(chart_->comparison_, 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         if (data.reference > 0) {
             painter.setPen(referencePen(chart_->muted_));
-            painter.drawLine(QPointF(plot.left(), plot.bottom()), point(data.dayCount, data.reference));
+            painter.drawLine(QPointF(plot.left(), plot.bottom()), point(data.dayCount, data.reference, data.dayCount));
         }
-        line(data.values, QPen(chart_->line_, kLineWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        line(data.values, data.dayCount, QPen(chart_->line_, kLineWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         // A dot on the latest value, so a single day still shows.
         if (!data.values.isEmpty()) {
             painter.setPen(Qt::NoPen);
             painter.setBrush(chart_->line_);
-            painter.drawEllipse(point(int(data.values.size()), data.values.last()), 3.5, 3.5);
+            painter.drawEllipse(point(int(data.values.size()), data.values.last(), data.dayCount), 3.5, 3.5);
         }
     }
 
