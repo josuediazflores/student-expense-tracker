@@ -5,6 +5,7 @@
 #include "BudgetsPage.h"
 #include "ExpenseSheet.h"
 #include "Theme.h"
+#include "TransactionsPage.h"
 
 QWidget *BudgetView::makeExpenseForm() {
     auto *expenseBox = new QWidget;
@@ -137,8 +138,13 @@ void BudgetView::saveExpense() {
         refreshExpenseTags();
         expenseName_->clear();
         expenseAmount_->clear();
-        setInlineMessage(feedback_, expenseFeedback_->text(), expenseFeedback_->property("error").toBool());
+        // The sheet closes, so its message moves to the Transactions list when that is
+        // showing, else under the header.
+        const QString message = expenseFeedback_->text();
+        const bool isError = expenseFeedback_->property("error").toBool();
         expenseSheet_->dismiss();
+        if (!transactionsPage_->showMessage(message, isError))
+            setInlineMessage(feedback_, message, isError);
     } else {
         expenseAmount_->setFocus();
     }

@@ -7,14 +7,18 @@
 #include "TransactionsPage.h"
 
 namespace {
-// The model's limit on a note (maxExpenseNoteLength); the view cannot include the model.
+// BudgetModel.h's maxExpenseNoteLength. The layering check keeps BudgetModel.h out of the
+// view and BudgetDisplay.h has no copy, so the limit is repeated here; the controller still
+// rejects a longer note if the two ever differ.
 constexpr int kNoteMaxLength = 500;
 }  // namespace
 
 TransactionDetailPage::TransactionDetailPage(BudgetController &controller, BudgetPageStack *pages,
                                              QWidget *mainPage, QWidget *sheetHost,
-                                             RulesPage *rules)
-    : controller_(controller), pages_(pages), mainPage_(mainPage), rules_(rules) {
+                                             RulesPage *rules,
+                                             std::function<QWidget *(int shownRow)> listFocus)
+    : controller_(controller), pages_(pages), mainPage_(mainPage), rules_(rules),
+      listFocus_(std::move(listFocus)) {
     setObjectName(QStringLiteral("transactionDetailPage"));
     auto *layout = makePageLayout(this);
     back_ = makeButton(QStringLiteral("← Transactions"));
@@ -156,7 +160,8 @@ TransactionDetailPage::TransactionDetailPage(BudgetController &controller, Budge
             note_->moveCursor(QTextCursor::End);
         }
         noteCount_->setText(QStringLiteral("%1/%2").arg(text.size()).arg(kNoteMaxLength));
-        saveNote_->setEnabled(text != savedNote_);
+        // The saved note is trimmed, so spaces around it are not a change.
+        saveNote_->setEnabled(text.trimmed() != savedNote_.trimmed());
     });
     connect(saveNote_, &QPushButton::clicked, this, [this] {
         saveFields(form_.category, form_.tags, form_.name, note_->toPlainText());
@@ -217,9 +222,8 @@ TransactionDetailPage::TransactionDetailPage(BudgetController &controller, Budge
     offerSheet_->setObjectName(QStringLiteral("ruleOfferSheet"));
 }
 
-void TransactionDetailPage::open(const TransactionRow &row, QWidget *source) {
+void TransactionDetailPage::open(const TransactionRow &row) {
     if (!load(row, true)) return;
-    source_ = source;
     setInlineMessage(feedback_, {}, false);
     renameRow_->hide();
     title_->show();
@@ -229,11 +233,17 @@ void TransactionDetailPage::open(const TransactionRow &row, QWidget *source) {
 }
 
 void TransactionDetailPage::goBack() {
-    for (ExpenseSheet *sheet : sheets()) sheet->dismiss();
+    // The list was rebuilt if the screen refreshed, so the row is looked up again. A row
+    // that moved or went leaves its place to the next one.
+    QWidget *target = listFocus_(row_);
+    for (ExpenseSheet *sheet : sheets()) {
+        // An open sheet keeps the page disabled until it has closed, then focuses this.
+        if (sheet->acceptsInput()) sheet->setReturnFocus(target);
+        sheet->dismiss();
+    }
     row_ = -1;
     pages_->showPage(mainPage_);
-    if (source_) source_->setFocus();
-    source_.clear();
+    target->setFocus();
 }
 
 void TransactionDetailPage::screenChanged() {
@@ -265,13 +275,13 @@ bool TransactionDetailPage::load(const TransactionRow &row, bool freshNote) {
     fillCategoryPicker();
     rebuildTags();
     // A note being typed survives a save of another field.
-    if (freshNote || note_->toPlainText() == savedNote_) {
+    if (freshNote || note_->toPlainText().trimmed() == savedNote_.trimmed()) {
         savedNote_ = form_.note;
         note_->setPlainText(form_.note);
     } else {
         savedNote_ = form_.note;
     }
-    saveNote_->setEnabled(note_->toPlainText() != savedNote_);
+    saveNote_->setEnabled(note_->toPlainText().trimmed() != savedNote_.trimmed());
     return true;
 }
 
@@ -411,21 +421,28 @@ void TransactionDetailPage::startRename() {
 
 void TransactionDetailPage::finishRename(bool save) {
     if (save) {
-        // Rules suggest a category when an expense is renamed, as when it is created; the
-        // student can still change it, which offers "Use X for all Y?" as usual.
+        // Rules suggest a category when an expense is renamed, as when it is created. They
+        // fill only an empty category: one the student set stays, with the suggestion as a
+        // hint they can act on.
         const QString name = renameEdit_->text();
         const QString suggested = name.trimmed() == form_.name.trimmed()
                                       ? QString()
                                       : controller_.suggestCategory(name);
-        const bool recategorize = !suggested.isEmpty() && suggested != form_.category;
-        if (!saveFields(recategorize ? suggested : form_.category, form_.tags, name, savedNote_)) {
+        const bool uncategorized =
+            form_.category.isEmpty() ||
+            form_.category.compare(QStringLiteral("Uncategorized"), Qt::CaseInsensitive) == 0;
+        const bool differs = !suggested.isEmpty() &&
+                             suggested.compare(form_.category, Qt::CaseInsensitive) != 0;
+        const bool fill = differs && uncategorized;
+        if (!saveFields(fill ? suggested : form_.category, form_.tags, name, savedNote_)) {
             renameEdit_->setFocus();
             return;
         }
         // A save warning stays as the controller said it.
-        if (recategorize && !feedback_->property("error").toBool())
+        if (differs && !feedback_->property("error").toBool())
             setInlineMessage(feedback_,
-                             QStringLiteral("Renamed. Category set to %1 by a rule.").arg(suggested),
+                             fill ? QStringLiteral("Renamed. Category set to %1 by a rule.").arg(suggested)
+                                  : QStringLiteral("Rules suggest %1 for this name.").arg(suggested),
                              false);
     }
     renameRow_->hide();

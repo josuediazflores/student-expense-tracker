@@ -66,6 +66,10 @@ public:
         animateTo(1);
     }
 
+    // Where the focus goes when the sheet has closed, in place of the control that opened it:
+    // a save can rebuild or hide that control while the sheet is still open.
+    void setReturnFocus(QWidget *widget) { source_ = widget; }
+
     void dismiss() {
         if (!acceptsInput()) return;
         closing_ = true;

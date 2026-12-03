@@ -13,11 +13,13 @@ class RulesPage;
 
 class TransactionDetailPage : public QWidget {
 public:
+    // listFocus names the control on the list to focus when the page closes: the rebuilt
+    // row with that shownRow, or the list itself.
     TransactionDetailPage(BudgetController &controller, BudgetPageStack *pages, QWidget *mainPage,
-                          QWidget *sheetHost, RulesPage *rules);
+                          QWidget *sheetHost, RulesPage *rules,
+                          std::function<QWidget *(int shownRow)> listFocus);
 
-    // Shows this expense; source gets the focus back when the page closes.
-    void open(const TransactionRow &row, QWidget *source);
+    void open(const TransactionRow &row);
     // The screen was refreshed. Unless this page's own save did it, a delete or another
     // change may have moved the rows, so the page goes back to the list.
     void screenChanged();
@@ -49,7 +51,7 @@ private:
     BudgetPageStack *pages_;
     QWidget *mainPage_;
     RulesPage *rules_;
-    QPointer<QWidget> source_;
+    std::function<QWidget *(int shownRow)> listFocus_;
     int row_ = -1;
     ExpenseForm form_;
     bool savingOwn_ = false;

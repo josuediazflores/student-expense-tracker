@@ -39,7 +39,8 @@ class RingChart;
 class TransactionsPage;
 
 // Draws the screens the controller pushes and forwards raw input to it. It holds no
-// business rules and sees no Model types.
+// business rules and sees no BudgetModel types; CategoryRules.h, like ExpenseTagRules.h, is a
+// Core-only rules header the view shares for the expense sheet's category autofill.
 class BudgetView : public QWidget, public BudgetDisplay {
 public:
     explicit BudgetView(BudgetController &controller, QWidget *parent = nullptr);

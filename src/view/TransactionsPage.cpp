@@ -156,7 +156,12 @@ TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack
 
     rules_ = new RulesPage(controller_, pages, mainPage, sheetHost);
     pages->addWidget(rules_);
-    detail_ = new TransactionDetailPage(controller_, pages, mainPage, sheetHost, rules_);
+    detail_ = new TransactionDetailPage(controller_, pages, mainPage, sheetHost, rules_,
+                                        [this](int shownRow) -> QWidget * {
+        for (QPushButton *row : findChildren<QPushButton *>(QStringLiteral("transactionRow")))
+            if (row->property("shownRow").toInt() == shownRow) return row;
+        return search_;
+    });
     pages->addWidget(detail_);
     filterSheet_ = new ExpenseSheet(pages, makeFilterForm(), sheetHost,
                                     QStringLiteral("Filter transactions"));
@@ -164,6 +169,7 @@ TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack
 
     connect(search_, &QLineEdit::textChanged, this, [this](const QString &text) {
         filter_.query = text;
+        clearMessage();
         refreshList();
     });
     connect(filtersButton_, &QPushButton::clicked, this, &TransactionsPage::openFilterSheet);
@@ -193,7 +199,12 @@ void TransactionsPage::refreshList() {
         delete item->widget();
         delete item;
     }
-    for (const TransactionMonth &month : screen_.months) months_->addWidget(makeMonthCard(month));
+    for (const TransactionMonth &month : screen_.months) {
+        QWidget *card = makeMonthCard(month);
+        months_->addWidget(card);
+        // Shown at once rather than when the layout gets to it, so a row can take the focus.
+        card->show();
+    }
 
     const bool searching = !filter_.query.trimmed().isEmpty();
     const bool filtering = screen_.activeFilters > 0;
@@ -218,9 +229,11 @@ void TransactionsPage::openWith(const TransactionFilter &filter) {
         const QSignalBlocker blocker(search_);
         search_->setText(filter.query);
     }
-    setInlineMessage(feedback_, {}, false);
+    clearMessage();
     refreshList();
 }
+
+void TransactionsPage::clearMessage() { setInlineMessage(feedback_, {}, false); }
 
 bool TransactionsPage::showMessage(const QString &text, bool isError) {
     // The Rules page first: its Create rule sheet can sit over the detail page.
@@ -268,6 +281,8 @@ QWidget *TransactionsPage::makeRow(const TransactionRow &row) {
     button->setAccessibleName(
         QStringLiteral("%1, %2, %3, %4").arg(row.title, row.category, row.date, row.amount));
     button->setToolTip(row.title);
+    // The detail page finds the row again by it, once the list is rebuilt.
+    button->setProperty("shownRow", row.shownRow);
     auto *line = new QHBoxLayout(button);
     line->setContentsMargins(2, 8, 2, 8);
     line->setSpacing(10);
@@ -291,9 +306,9 @@ QWidget *TransactionsPage::makeRow(const TransactionRow &row) {
     // The pageBack style gives the button a 28 px minimum, which a long list squeezes rows
     // down to; the container keeps the whole row, and a 44 px touch target.
     container->setMinimumHeight(qMax(44, line->minimumSize().height()));
-    connect(button, &QPushButton::clicked, this, [this, row, button] {
-        setInlineMessage(feedback_, {}, false);
-        detail_->open(row, button);
+    connect(button, &QPushButton::clicked, this, [this, row] {
+        clearMessage();
+        detail_->open(row);
     });
     return container;
 }
@@ -406,7 +421,7 @@ void TransactionsPage::fillFilterForm() {
     categoryChecks_ = fillChecks(categoryGrid_, screen_.categories,
                                  QStringLiteral("transactionFilterCategory"),
                                  [this](const QString &category) {
-                                     return filter_.categories.contains(category);
+                                     return filter_.categories.contains(category, Qt::CaseInsensitive);
                                  });
     tagChecks_ = fillChecks(tagGrid_, screen_.tags, QStringLiteral("transactionFilterTag"),
                             [this](const QString &tag) {
@@ -444,6 +459,7 @@ void TransactionsPage::applyFilterForm() {
         return;
     }
     filter_ = filter;
+    clearMessage();
     refreshList();
     filterSheet_->dismiss();
 }
@@ -457,6 +473,7 @@ void TransactionsPage::clearFilters(bool clearSearch) {
         cleared.query = filter_.query;
     }
     filter_ = cleared;
+    clearMessage();
     refreshList();
     filterSheet_->dismiss();
 }

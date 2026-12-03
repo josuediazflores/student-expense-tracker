@@ -89,6 +89,8 @@ public:
     // True when this page, its detail or Rules page, or one of their sheets is showing and
     // took the message.
     bool showMessage(const QString &text, bool isError);
+    // Drops the list's last message: it described an action, not what the list shows now.
+    void clearMessage();
     // Every sheet the page and its detail and Rules pages can open, for the window to dock
     // when it is resized.
     QList<ExpenseSheet *> sheets() const;

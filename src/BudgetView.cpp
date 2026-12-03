@@ -66,6 +66,12 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     connect(tabs_, &QTabWidget::currentChanged, this, [this, homeTab](int tab) {
         if (tab == homeTab) showHome(controller_.screen());
     });
+    // Coming back to Transactions starts without an earlier action's message.
+    connect(tabs_, &QTabWidget::currentChanged, this, [this](int tab) {
+        if (tab != transactionsTab_) return;
+        setInlineMessage(feedback_, {}, false);
+        transactionsPage_->clearMessage();
+    });
     feedback_ = new QLabel;
     feedback_->setAccessibleDescription(QStringLiteral("Status"));
     feedback_->setWordWrap(true);

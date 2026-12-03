@@ -215,8 +215,6 @@ void BudgetView::applyAppearance() {
             selection-background-color: @tint; selection-color: palette(text);
         }
         QTableWidget::item { padding: 5px 6px; border: none; border-bottom: 1px solid @grid; }
-        QTableWidget#expenseHistory { border: none; }
-        QTableWidget#expenseHistory::item { padding: 0 6px; }
         QHeaderView::section {
             background: @card; color: @muted;
             border: none; border-bottom: 1px solid @grid; padding: 7px 6px;

@@ -73,6 +73,7 @@ RulesPage::RulesPage(BudgetController &controller, BudgetPageStack *pages, QWidg
     auto *addRule = makeButton(QStringLiteral("Add rule"));
     addRule->setObjectName(QStringLiteral("addRuleButton"));
     addRule->setMinimumHeight(44);
+    addRule->setProperty("focusKey", QStringLiteral("addRule"));
     userHeading->addWidget(addRule);
     user->addLayout(userHeading);
     userRows_ = new QVBoxLayout;
@@ -138,20 +139,26 @@ void RulesPage::refresh() {
             delete item;
         }
     }
+    // Shown at once rather than when the layout gets to it, so the focus can move to them.
+    const auto addRow = [](QVBoxLayout *rows, QWidget *row) {
+        rows->addWidget(row);
+        row->show();
+    };
     const int count = int(screen.userRules.size());
     for (int row = 0; row < count; ++row)
-        userRows_->addWidget(makeUserRuleRow(row, screen.userRules.at(row), count));
+        addRow(userRows_, makeUserRuleRow(row, screen.userRules.at(row), count));
     userEmpty_->setVisible(screen.userRules.isEmpty());
-    for (const RuleRow &rule : screen.builtInRules) builtInRows_->addWidget(makeBuiltInRuleRow(rule));
+    for (const RuleRow &rule : screen.builtInRules) addRow(builtInRows_, makeBuiltInRuleRow(rule));
 
     if (pendingFocus_.isEmpty()) return;
-    for (QWidget *widget : findChildren<QWidget *>()) {
-        if (widget->isVisibleTo(this) && widget->property("focusKey").toString() == pendingFocus_) {
-            widget->setFocus();
-            break;
-        }
-    }
+    if (QWidget *widget = focusKeyWidget(pendingFocus_)) widget->setFocus();
     pendingFocus_.clear();
+}
+
+QWidget *RulesPage::focusKeyWidget(const QString &key) const {
+    for (QWidget *widget : findChildren<QWidget *>())
+        if (widget->isVisibleTo(this) && widget->property("focusKey").toString() == key) return widget;
+    return nullptr;
 }
 
 QPushButton *RulesPage::makeRowButton(const QString &text, const QString &name,
@@ -230,14 +237,17 @@ QWidget *RulesPage::makeUserRuleRow(int row, const RuleRow &rule, int count) {
         returnFeedback_ = feedback_;
         openRuleSheet(QStringLiteral("Edit rule"), rule.matchText, rule.category, edit);
     });
-    connect(remove, &QPushButton::clicked, this, [this, row, rule] {
+    connect(remove, &QPushButton::clicked, this, [this, row, count, rule] {
         if (!confirmDeletion(this, QStringLiteral("Delete rule?"),
                              QStringLiteral("Delete the rule %1 → %2? Transactions keep the "
                                             "categories they have.")
                                  .arg(rule.matchText, rule.category),
                              QStringLiteral("Delete")))
             return;
-        controller_.removeRule(row);
+        // The next rule moves up into this place; without one, Add rule is next.
+        pendingFocus_ = row + 1 < count ? QStringLiteral("edit:") + QString::number(row)
+                                        : QStringLiteral("addRule");
+        if (!controller_.removeRule(row)) pendingFocus_.clear();
     });
     return container;
 }
@@ -358,20 +368,35 @@ void RulesPage::updatePreview() {
     const QString matchText = matchText_->text();
     if (matchText.trimmed().isEmpty()) {
         matchCount_->setText(QStringLiteral("Type part of a name to see what it matches."));
+        matchCount_->show();
         setInlineMessage(ruleMessage_, {}, false);
         ruleSheet_->positionPanel();
         return;
     }
-    const RulePreview preview = controller_.previewRule(matchText, ruleCategory_->currentText());
-    // An edited rule may keep its own text, which the preview reports as taken.
-    const bool ownText = editingRow_ >= 0 &&
-                         normalizedRuleText(matchText) == normalizedRuleText(editingMatch_);
-    setInlineMessage(ruleMessage_, ownText ? QString() : preview.error, true);
-    matchCount_->setText(preview.matchCount == 1
-                             ? QStringLiteral("1 transaction matches")
-                             : QStringLiteral("%1 transactions match").arg(preview.matchCount));
-    for (int i = 0; i < qMin(kShownMatches, int(preview.matches.size())); ++i) {
-        const TransactionRow &match = preview.matches.at(i);
+    QString error;
+    int count = 0;
+    QVector<TransactionRow> matches;
+    if (editingRow_ >= 0 && normalizedRuleText(matchText) == normalizedRuleText(editingMatch_)) {
+        // The preview turns a rule's own text away as already taken, so an edit that keeps it
+        // counts the names containing it with the Transactions search, which differs only for
+        // a name with doubled spaces.
+        TransactionFilter filter;
+        filter.query = matchText.simplified();
+        const TransactionsScreen screen = controller_.transactionsScreen(filter);
+        for (const TransactionMonth &month : screen.months) matches += month.rows;
+        count = screen.matchCount;
+    } else {
+        const RulePreview preview = controller_.previewRule(matchText, ruleCategory_->currentText());
+        error = preview.error;
+        count = preview.matchCount;
+        matches = preview.matches;
+    }
+    setInlineMessage(ruleMessage_, error, true);
+    matchCount_->setVisible(error.isEmpty());
+    matchCount_->setText(count == 1 ? QStringLiteral("1 transaction matches")
+                                    : QStringLiteral("%1 transactions match").arg(count));
+    for (int i = 0; i < qMin(kShownMatches, int(matches.size())); ++i) {
+        const TransactionRow &match = matches.at(i);
         auto *line = new QWidget;
         line->setObjectName(QStringLiteral("ruleMatch"));
         auto *lineLayout = new QHBoxLayout(line);
@@ -386,8 +411,8 @@ void RulesPage::updatePreview() {
         line->setAccessibleName(QStringLiteral("%1, %2, %3").arg(match.title, match.date, match.amount));
         matches_->addWidget(line);
     }
-    if (preview.matchCount > kShownMatches) {
-        auto *more = makeLabel(QStringLiteral("and %1 more").arg(preview.matchCount - kShownMatches),
+    if (count > kShownMatches) {
+        auto *more = makeLabel(QStringLiteral("and %1 more").arg(count - kShownMatches),
                                11, false, true);
         matches_->addWidget(more);
     }
@@ -421,6 +446,9 @@ void RulesPage::saveRule() {
         matchText_->setFocus();
         return;
     }
+    // The save rebuilt the list, so an edited rule's old Edit button is gone.
+    if (editingRow_ >= 0)
+        ruleSheet_->setReturnFocus(focusKeyWidget(QStringLiteral("edit:") + QString::number(editingRow_)));
     ruleSheet_->dismiss();
     if (returnFeedback_) moveMessage(ruleMessage_, returnFeedback_);
 }

@@ -37,6 +37,26 @@ BarChartData spendingBarData(const SpendingScreen &screen) {
     return data;
 }
 
+namespace {
+// The first and last day of one bar, stepped as buildSpendingReport steps a period: the
+// days of a week, the weeks of a month cut at its ends, or the months of a quarter or year.
+// The screen names its bars but not their dates, and the controller's period shifts give
+// the same week and month starts the report uses.
+std::pair<QDate, QDate> spendingBarRange(const BudgetController &controller, SpendingPeriod period,
+                                         const QDate &start, const QDate &end, int bar) {
+    QDate from = start;
+    for (int i = 0;; ++i) {
+        QDate to = from;
+        if (period == SpendingPeriod::Month)
+            to = qMin(controller.shiftSpendingPeriod(SpendingPeriod::Week, from, 1).addDays(-1), end);
+        else if (period != SpendingPeriod::Week)
+            to = controller.shiftSpendingPeriod(SpendingPeriod::Month, from, 1).addDays(-1);
+        if (i == bar || to >= end) return {from, to};
+        from = to.addDays(1);
+    }
+}
+}  // namespace
+
 RingParts spendingRingParts(const QVector<SpendingSlice> &slices, bool dark) {
     RingParts parts;
     const bool fold = slices.size() > kRingParts;
@@ -233,7 +253,8 @@ QWidget *BudgetView::makeSpendingPage() {
     breakdown->addWidget(spendingRing_);
     spendingBars_ = new CategoryBars;
     breakdown->addWidget(spendingBars_);
-    // A category row opens Transactions for that category over the whole period.
+    // A category row opens Transactions for that category over what the breakdown shows:
+    // the selected bar, or the whole period.
     connect(spendingBars_, &CategoryBars::rowActivated, this, [this](int index) {
         const SpendingScreen screen = controller_.spendingScreen(
             spendingPeriod_, spendingAnchor_, spendingSelected_, spendingIncludeBills_->isChecked(),
@@ -243,6 +264,9 @@ QWidget *BudgetView::makeSpendingPage() {
         filter.categories = {screen.slices.at(index).category};
         filter.from = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 0);
         filter.to = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 1).addDays(-1);
+        if (screen.selected >= 0)
+            std::tie(filter.from, filter.to) =
+                spendingBarRange(controller_, spendingPeriod_, filter.from, filter.to, screen.selected);
         openTransactions(filter);
     });
     spendingEmpty_ = makeLabel(QString(), 12, false, true);

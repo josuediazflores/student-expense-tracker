@@ -38,6 +38,8 @@ public:
 
 private:
     void goBack();
+    // The visible control carrying this focusKey property, or null.
+    QWidget *focusKeyWidget(const QString &key) const;
     QWidget *makeRuleForm();
     QWidget *makeUserRuleRow(int row, const RuleRow &rule, int count);
     QWidget *makeBuiltInRuleRow(const RuleRow &rule);
