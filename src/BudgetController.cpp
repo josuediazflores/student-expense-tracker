@@ -2,7 +2,9 @@
 
 #include "BudgetModel.h"
 #include "BudgetStore.h"
+#include "CategoryRules.h"
 #include "DecimalCents.h"
+#include "ExpenseAmountFilter.h"
 #include "SpendingReport.h"
 
 #include <QFileInfo>
@@ -571,6 +573,17 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     return showSavedExpense(index, QStringLiteral("Expense updated."));
 }
 
+bool BudgetController::updateExpense(int shownRow, const QString &amountText, const QDate &date,
+                                     const QString &category, const QStringList &tags,
+                                     const QString &name, const QString &note) {
+    const auto order = shownExpenseOrder();
+    const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
+    QString error;
+    if (!model_.replaceExpense(index, amountText, date, category, tags, name, note, &error))
+        return commitAndShow(false, error, {});
+    return showSavedExpense(index, QStringLiteral("Expense updated."));
+}
+
 bool BudgetController::showSavedExpense(qsizetype index, QString message) {
     const Expense &expense = model_.expenses().at(index);
     bool overBudget = false;
@@ -979,3 +992,209 @@ SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDa
     return screen;
 }
 
+
+namespace {
+TransactionRow transactionRow(const Expense &expense, int shownRow) {
+    const QString category =
+        expense.category.isEmpty() ? QStringLiteral("Uncategorized") : expense.category;
+    return {shownRow,
+            expense.name.isEmpty() ? category : expense.name,
+            expense.name,
+            category,
+            formatDate(expense.date),
+            formatMoney(expense.amountCents),
+            expense.tags,
+            expense.note,
+            expense.date};
+}
+
+bool containsIgnoringCase(const QStringList &list, const QString &text) {
+    return list.contains(text, Qt::CaseInsensitive);
+}
+
+// Why the filter's amount range cannot be applied, or empty when it can.
+QString amountRangeError(const std::optional<QString> &min, const std::optional<QString> &max,
+                         const TransactionFilter &filter) {
+    if (!filter.minAmount.trimmed().isEmpty() && !min)
+        return QStringLiteral("Enter a valid minimum amount.");
+    if (!filter.maxAmount.trimmed().isEmpty() && !max)
+        return QStringLiteral("Enter a valid maximum amount.");
+    if (min && max && ExpenseAmountFilter::compare(*min, *max) > 0)
+        return QStringLiteral("Minimum must not exceed maximum.");
+    return {};
+}
+
+QString movedMessage(int count, const QString &category) {
+    return QStringLiteral("Rule saved. %1 %2 moved to %3.")
+        .arg(count)
+        .arg(count == 1 ? QStringLiteral("transaction") : QStringLiteral("transactions"),
+             category);
+}
+}
+
+TransactionsScreen BudgetController::transactionsScreen(const TransactionFilter &filter) const {
+    const QVector<Expense> &expenses = model_.expenses();
+    TransactionsScreen screen;
+    screen.totalCount = static_cast<int>(expenses.size());
+    screen.categories = ruleCategories();
+    bool anyUncategorized = false;
+    for (const Expense &expense : expenses) {
+        if (expense.category.isEmpty()) anyUncategorized = true;
+        else if (!containsIgnoringCase(screen.categories, expense.category))
+            screen.categories.append(expense.category);
+        for (const QString &tag : expense.tags)
+            if (!containsIgnoringCase(screen.tags, tag)) screen.tags.append(tag);
+    }
+    if (anyUncategorized) screen.categories.append(QStringLiteral("Uncategorized"));
+    std::sort(screen.tags.begin(), screen.tags.end(), [](const QString &a, const QString &b) {
+        return a.compare(b, Qt::CaseInsensitive) < 0;
+    });
+
+    const auto min = ExpenseAmountFilter::normalize(filter.minAmount);
+    const auto max = ExpenseAmountFilter::normalize(filter.maxAmount);
+    screen.error = amountRangeError(min, max, filter);
+
+    const bool anyDate = filter.from.isValid() || filter.to.isValid();
+    const bool anyAmount = min || max || !filter.minAmount.trimmed().isEmpty() ||
+                           !filter.maxAmount.trimmed().isEmpty();
+    screen.activeFilters = (filter.categories.isEmpty() ? 0 : 1) + (filter.tags.isEmpty() ? 0 : 1) +
+                           (anyDate ? 1 : 0) + (anyAmount ? 1 : 0);
+    if (!screen.error.isEmpty()) return screen;
+
+    const QString query = filter.query.trimmed();
+    const QVector<qsizetype> order = shownExpenseOrder();
+    QDate monthStart;
+    DecimalCents monthTotal;
+    const auto closeMonth = [&] {
+        if (!screen.months.isEmpty()) screen.months.last().total = formatMoney(monthTotal);
+    };
+    for (int row = 0; row < order.size(); ++row) {
+        const Expense &expense = expenses.at(order.at(row));
+        if (!query.isEmpty() && !expense.name.contains(query, Qt::CaseInsensitive)) continue;
+        const QString category =
+            expense.category.isEmpty() ? QStringLiteral("Uncategorized") : expense.category;
+        if (!filter.categories.isEmpty() && !containsIgnoringCase(filter.categories, category))
+            continue;
+        if (!filter.tags.isEmpty()) {
+            bool tagged = false;
+            for (const QString &tag : expense.tags)
+                tagged = tagged || containsIgnoringCase(filter.tags, tag);
+            if (!tagged) continue;
+        }
+        if (filter.from.isValid() && expense.date < filter.from) continue;
+        if (filter.to.isValid() && expense.date > filter.to) continue;
+        const QString dollars = *ExpenseAmountFilter::normalize(expense.amountCents.toDollarsString());
+        if (min && ExpenseAmountFilter::compare(dollars, *min) < 0) continue;
+        if (max && ExpenseAmountFilter::compare(dollars, *max) > 0) continue;
+
+        if (screen.months.isEmpty() || monthStart.year() != expense.date.year() ||
+            monthStart.month() != expense.date.month()) {
+            closeMonth();
+            monthStart = expense.date;
+            monthTotal = DecimalCents();
+            screen.months.append({QLocale(QLocale::English, QLocale::UnitedStates)
+                                      .toString(expense.date, QStringLiteral("MMMM yyyy")),
+                                  QString(), {}});
+        }
+        monthTotal = monthTotal + expense.amountCents;
+        screen.months.last().rows.append(transactionRow(expense, row));
+        ++screen.matchCount;
+    }
+    closeMonth();
+    return screen;
+}
+
+QString BudgetController::suggestCategory(const QString &name) const {
+    return suggestedCategory(name, model_.rules(), model_.disabledBuiltInRules()).value_or(QString());
+}
+
+RulesScreen BudgetController::rulesScreen() const {
+    RulesScreen screen;
+    screen.categories = ruleCategories();
+    for (const CategoryRule &rule : model_.rules())
+        screen.userRules.append({rule.matchText, rule.category, false, true});
+    for (const CategoryRule &rule : builtInCategoryRules())
+        screen.builtInRules.append(
+            {rule.matchText, rule.category, true,
+             !containsIgnoringCase(model_.disabledBuiltInRules(), rule.matchText)});
+    return screen;
+}
+
+RulePreview BudgetController::previewRule(const QString &matchText, const QString &category) const {
+    RulePreview preview;
+    const QString text = matchText.simplified();
+    if (text.size() < minRuleMatchLength) {
+        preview.error = QStringLiteral("A rule needs at least %1 characters to match.")
+                            .arg(minRuleMatchLength);
+        return preview;
+    }
+    if (!ruleCategories().contains(category.trimmed(), Qt::CaseInsensitive)) {
+        preview.error = QStringLiteral("Choose a category for the rule.");
+        return preview;
+    }
+    const QVector<qsizetype> order = shownExpenseOrder();
+    for (int row = 0; row < order.size(); ++row) {
+        const Expense &expense = model_.expenses().at(order.at(row));
+        if (!ruleMatches(expense.name, text)) continue;
+        preview.matches.append(transactionRow(expense, row));
+        if (expense.category.compare(category.trimmed(), Qt::CaseInsensitive) != 0)
+            ++preview.changeCount;
+    }
+    preview.matchCount = static_cast<int>(preview.matches.size());
+    return preview;
+}
+
+bool BudgetController::addRule(const QString &matchText, const QString &category,
+                               bool changeExisting) {
+    QString error;
+    if (!model_.addRule({matchText, category}, &error)) return commitAndShow(false, error, {});
+    const CategoryRule rule = model_.rules().last();
+    int moved = 0;
+    for (qsizetype i = 0; changeExisting && i < model_.expenses().size(); ++i) {
+        const Expense expense = model_.expenses().at(i);
+        if (!ruleMatches(expense.name, rule.matchText) ||
+            expense.category.compare(rule.category, Qt::CaseInsensitive) == 0)
+            continue;
+        if (!model_.replaceExpense(i, expense.amountCents.toDollarsString(), expense.date,
+                                   rule.category, expense.tags, expense.name, expense.note,
+                                   &error))
+            return commitAndShow(false, error, {});
+        ++moved;
+    }
+    return commitAndShow(true, {},
+                         moved == 0 ? QStringLiteral("Rule saved.")
+                                    : movedMessage(moved, rule.category));
+}
+
+bool BudgetController::updateRule(int row, const QString &matchText, const QString &category) {
+    QString error;
+    const bool updated = model_.updateRule(row, {matchText, category}, &error);
+    return commitAndShow(updated, error, QStringLiteral("Rule updated."));
+}
+
+bool BudgetController::moveRule(int from, int to) {
+    QString error;
+    const bool moved = model_.moveRule(from, to, &error);
+    return commitAndShow(moved, error, QStringLiteral("Rule moved."));
+}
+
+bool BudgetController::removeRule(int row) {
+    QString error;
+    const bool removed = model_.removeRule(row, &error);
+    return commitAndShow(removed, error, QStringLiteral("Rule deleted."));
+}
+
+bool BudgetController::setBuiltInRuleEnabled(const QString &matchText, bool enabled) {
+    QString error;
+    const bool changed = model_.setBuiltInRuleEnabled(matchText, enabled, &error);
+    return commitAndShow(changed, error,
+                         enabled ? QStringLiteral("Rule turned on.")
+                                 : QStringLiteral("Rule turned off."));
+}
+
+bool BudgetController::offersRuleFor(int shownRow) const {
+    const auto order = shownExpenseOrder();
+    if (shownRow < 0 || shownRow >= order.size()) return false;
+    const QString name = model_.expenses().at(order.at(shownRow)).name.trimmed();
+    return !name.isEmpty() && !categoryFor(name, model_.rules()).has_value();
+}

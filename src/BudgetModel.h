@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CategoryRules.h"
 #include "DecimalCents.h"
 
 #include <QDate>
@@ -134,6 +135,22 @@ public:
     const DecimalCents &totalSpendingCents() const { return spendingCents_; }
     DecimalCents remainingBudgetCents() const;
 
+    // The student's category rules, in the order they are checked. Each needs a match text
+    // of at least minRuleMatchLength characters, unique ignoring case and extra spaces, and a
+    // category from ruleCategories(). Stored match text is trimmed with inner spaces
+    // collapsed; the category is stored as ruleCategories() spells it.
+    const QVector<CategoryRule> &rules() const { return rules_; }
+    bool addRule(const CategoryRule &rule, QString *error = nullptr);
+    bool updateRule(qsizetype index, const CategoryRule &rule, QString *error = nullptr);
+    // Moves the rule at `from` so it ends up at `to`; the others keep their order.
+    bool moveRule(qsizetype from, qsizetype to, QString *error = nullptr);
+    bool removeRule(qsizetype index, QString *error = nullptr);
+    // Built-in rules the student turned off, by their match text as builtInCategoryRules()
+    // spells it. Built-in rules can be turned off but never deleted.
+    const QStringList &disabledBuiltInRules() const { return disabledBuiltInRules_; }
+    // Rejects a match text that names no built-in rule.
+    bool setBuiltInRuleEnabled(const QString &matchText, bool enabled, QString *error = nullptr);
+
 private:
     // The rules every budget must pass; otherBudgetsCents is the total it is added to.
     static bool checkBudget(const Budget &budget, qint64 otherBudgetsCents, QString *error);
@@ -145,4 +162,6 @@ private:
     QVector<Expense> expenses_;
     std::optional<IncomePlan> incomePlan_;
     DecimalCents spendingCents_;
+    QVector<CategoryRule> rules_;
+    QStringList disabledBuiltInRules_;
 };

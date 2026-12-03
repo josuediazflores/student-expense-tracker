@@ -225,3 +225,67 @@ public:
     // later through BudgetController::saveIncomePlan or skipIncomeSetup.
     virtual void askIncomeSetup() = 0;
 };
+
+// What the Transactions page shows. Every part is optional; an empty filter shows everything.
+struct TransactionFilter {
+    QString query;           // the name contains this, ignoring case
+    QStringList categories;  // any of these; "Uncategorized" matches an expense without one
+    QStringList tags;        // any of these, ignoring case
+    QDate from;              // inclusive; invalid means no start
+    QDate to;                // inclusive; invalid means no end
+    QString minAmount;       // dollar text such as "5" or "12.50"; empty means no minimum
+    QString maxAmount;
+};
+
+// One expense on the Transactions page.
+struct TransactionRow {
+    int shownRow = -1;  // the row expenseForm, updateExpense and requestDeleteExpense take
+    QString title;      // the name, or the category when there is no name
+    QString name;       // empty when the expense has no name
+    QString category;   // "Uncategorized" when none was recorded
+    QString date;       // "Dec 2, 2026"
+    QString amount;     // "$12.50"
+    QStringList tags;
+    QString note;
+    QDate dateValue;
+};
+
+// One month of matching expenses, newest first.
+struct TransactionMonth {
+    QString title;  // "December 2026"
+    QString total;  // the matching expenses in this month added up
+    QVector<TransactionRow> rows;
+};
+
+struct TransactionsScreen {
+    QVector<TransactionMonth> months;  // newest month first
+    int matchCount = 0;                // expenses the filter kept
+    int totalCount = 0;                // every expense
+    int activeFilters = 0;             // filter parts in use, not counting the search text
+    QString error;                     // a bad amount range; nothing matches while it is set
+    QStringList categories;  // to choose from: rule categories, then any others in use, then
+                             // "Uncategorized" when an expense has no category
+    QStringList tags;        // every tag in use, sorted ignoring case
+};
+
+// One rule on the Rules page.
+struct RuleRow {
+    QString matchText;
+    QString category;
+    bool builtIn = false;
+    bool enabled = true;  // always true for the student's own rules
+};
+
+struct RulesScreen {
+    QVector<RuleRow> userRules;     // in the order they are checked
+    QVector<RuleRow> builtInRules;  // checked after the student's own
+    QStringList categories;         // what a rule may name
+};
+
+// What saving a rule would do to the expenses already saved.
+struct RulePreview {
+    QString error;                    // why the rule cannot be saved; empty when it can
+    int matchCount = 0;               // saved expenses whose name matches
+    int changeCount = 0;              // of those, the ones in another category
+    QVector<TransactionRow> matches;  // newest first
+};

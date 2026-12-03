@@ -84,6 +84,29 @@ public:
     // out; false when nothing was pending or the named item is no longer where it was.
     bool resolveDelete(DeleteChoice choice);
 
+    // Sets every field of the expense, including its note.
+    bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
+                       const QString &category, const QStringList &tags, const QString &name,
+                       const QString &note);
+
+    // The Transactions page: matching expenses grouped by month, newest first.
+    TransactionsScreen transactionsScreen(const TransactionFilter &filter = {}) const;
+    // The category the rules suggest for a typed name, or empty when none matches.
+    QString suggestCategory(const QString &name) const;
+    RulesScreen rulesScreen() const;
+    // How many saved expenses a rule would match, before it is saved.
+    RulePreview previewRule(const QString &matchText, const QString &category) const;
+    // Adds a rule at the end of the student's rules. With changeExisting, every saved
+    // expense the rule matches moves to its category in the same save.
+    bool addRule(const QString &matchText, const QString &category, bool changeExisting);
+    bool updateRule(int row, const QString &matchText, const QString &category);
+    bool moveRule(int from, int to);
+    bool removeRule(int row);
+    bool setBuiltInRuleEnabled(const QString &matchText, bool enabled);
+    // True when changing this expense's category should offer "Use X for all Y?": it has a
+    // name and none of the student's own rules matches that name.
+    bool offersRuleFor(int shownRow) const;
+
 private:
     // A successful action shows successMessage, in error style when it carries a warning.
     bool commitAndShow(bool succeeded, const QString &error, const QString &successMessage,
