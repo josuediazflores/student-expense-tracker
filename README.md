@@ -1,21 +1,23 @@
-# SCU Student Budget MVP
+# SCU Student Budget
 
-A native Qt Widgets and C++ walking skeleton for CSCI 187, built on the [course project template](https://github.com/jadekandel/CSCI-187-Template). Students can enter a budget amount, date range, and spending category, log expenses with a date, then view total budget, total spending, remaining budget, and a list of expenses.
+A CSCI 187 desktop app built with Qt Widgets, C++, and SQLite using the [course project template](https://github.com/jadekandel/CSCI-187-Template). Students can set category budgets, plan for income and bills, log purchases, and check how much they can spend today.
+
+[Watch the silent demo (4:30)](https://drive.google.com/file/d/1WlGkhS7lxB1RaxJ5rOjelh6bBvnI53vG/view) · [Project documents and saved example](docs/README.md)
 
 ## Requirements covered
 
-- Set an initial amount, start date, end date, and category for each budget. To edit a budget, select it: the form fills with its saved values, and **Update budget** saves any changed category, amount, or dates.
+- Set an initial amount, start date, end date, and category for each budget. To edit one, open its card on **Budgets**, choose **Edit budget**, and select **Save changes** after updating its category, amount, or dates.
 - View the combined budget total and each budget's amount per day.
-- View categories in the budget list, with each budget's spending and what is left (shown in red when it is over). Spending counts only expenses in that category and inside the budget's dates. Double-click a budget to see those expenses. When the window is too narrow for every column, the table hides Period and Planned per day instead of scrolling sideways or cutting them off; double-clicking a budget still shows both in its details.
+- Each card on **Budgets** shows spending and the remaining balance for that category and date range. Open the card to see the budget period, planned amount per day, and matching purchases.
 - Reject negative amounts and end dates before start dates in the model.
 - Record expenses with an amount and a date (today by default) in the GUI. From **Home → Recent transactions → View all**, select a transaction and choose **Edit expense** to change its amount, date, or category. Saving updates the affected budgets and spending totals.
 - View total spending, remaining budget (negative when overspent), and a newest-first list of expenses.
-- Delete a budget or an expense: select its row and click **Delete budget** or **Delete expense**. The app asks you to confirm first. **Deletes can't be undone.**
+- To delete a budget, open its card on **Budgets** and choose **Delete budget**. To delete a purchase, select it in expense history and choose **Delete expense**. The app asks you to confirm first. **Deletes can't be undone.**
 
 The planned daily amount includes both the start and end dates.
 
-- **Budget warnings.** A budget with 80% or more spent is near its limit and shows in amber on Home and in the Budgets table; one that is over shows in red. Saving an expense says where its budget now stands, for example "Expense saved. Dining out has used 88% of its budget: $8.85 left." or, in red, "Expense saved. Dining out is $3.15 over budget."
-- **Daily spending allowance.** Home shows, for each active budget, what is left spread over the days left, today and the last day included, and adds those up as "You can spend $X/day across active budgets". Allowances are rounded down to the cent, so following them never overspends. A budget that is used up or over allows $0.00/day. Meal-plan balance imports and charts are later increments.
+- **Budget warnings.** A budget with 80% or more spent is near its limit and shows in amber on Home and on its budget card; one that is over shows in red. Saving an expense says where its budget now stands, for example "Expense saved. Dining out has used 88% of its budget: $8.85 left." or, in red, "Expense saved. Dining out is $3.15 over budget."
+- **Daily spending allowance.** Home shows, for each active budget, what is left spread over the days left, today and the last day included, and adds those up as "You can spend $X/day across active budgets". Allowances are rounded down to the cent, so following them never overspends. A budget that is used up or over allows $0.00/day. The **Weekly spending** chart on Home covers the last four weeks. Select a week to see daily spending.
 
 - **Income and fixed bills.** After a student adds their first budget, a sheet slides up and asks for their monthly income and fixed monthly bills, with Rent, Utilities, and Phone suggested. The Budgets tab then shows a **Monthly plan** card at the top, for example "Income $1,200.00 · Fixed bills $905.00 per month", "$295.00 left after bills" (in red when the bills are more than the income), and what is left this month after spending. Home keeps only the **Remaining budget** card. Both parts are optional: leave the income blank for an allowance, and a bill with no amount is left out. **Skip for now**, Escape, or clicking outside the sheet skips the whole step, and the app does not ask again. **Add income & bills** or **Edit** on the card opens the **Income & bills** page to change them later. Students who already answered are not asked. The plan is saved in two extra tables in the same file, without changing the schema version, so older builds can still open the file and leave the plan alone. **Delete Data** in Settings removes it too, and the next first budget asks again.
 - **Saving.** The app saves budgets and expenses after every successful change and loads them when it starts, so they remain available after the app is closed and reopened. If the saved file can't be loaded, the app says so and doesn't overwrite it.
@@ -29,10 +31,10 @@ The planned daily amount includes both the start and end dates.
 
 ## Design diagrams
 
-- **ER diagram:** [PDF](docs/diagrams/er-diagram.pdf), [editable draw.io file](docs/diagrams/er-diagram.drawio), [online diagram](https://app.diagrams.net/#G16hVoa2NStDSypyUISvJm33lLjafhzmRw).
+- **ER diagram:** [View on GitHub](docs/diagrams/er-diagram.png), [PDF](docs/diagrams/er-diagram.pdf), [editable draw.io file](docs/diagrams/er-diagram.drawio).
 - **CRC diagram:** [PDF](docs/diagrams/crc-diagram.pdf), [editable draw.io file](docs/diagrams/crc-diagram.drawio), [online diagram](https://app.diagrams.net/#G16C2NSdxEqhffuGSfOl3LX41-kJ2pcPgd).
 
-The ER diagram shows Income allocated to Budget, plus Expense. The CRC diagram covers BudgetModel, Budget, and Expense responsibilities.
+The ER diagram shows the four tables in `budget.sqlite`. The app matches expenses to budgets by category and date and reads fixed bills with the monthly income plan. The CRC diagram covers BudgetModel, Budget, and Expense responsibilities.
 
 ## Build and run
 
