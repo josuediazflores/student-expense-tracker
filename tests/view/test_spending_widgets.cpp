@@ -2,6 +2,7 @@
 // a Show all button) and the sideways swipe that moves the period.
 #include "doctest.h"
 
+#include "Charts.h"
 #include "SpendingWidgets.h"
 
 #include <QApplication>
@@ -455,4 +456,83 @@ TEST_CASE("Period swipe: a sideways wheel gesture over a scroll area that can st
     CHECK(spy.size() == 0);
     wheelGesture(f.content, -20, 0, 6);
     CHECK(spy.size() == 0);
+}
+
+TEST_CASE("Period swipe: overflowing bar chart bars scroll, then swipe") {
+    QWidget card;
+    auto *layout = new QVBoxLayout(&card);
+    auto *chart = new BarChart(&card);
+    layout->addWidget(chart);
+    BarChartData data;
+    for (int i = 0; i < 12; ++i) {
+        BarGroup group;
+        group.label = QStringLiteral("M%1").arg(i);
+        BarValue value;
+        value.fraction = 0.1 + 0.07 * i;
+        value.amount = QStringLiteral("$%1.00").arg(10 + i);
+        group.values.append(value);
+        data.groups.append(group);
+    }
+    data.topTick = QStringLiteral("$100");
+    data.middleTick = QStringLiteral("$50");
+    chart->setData(data);
+    chart->setColors({QColor(Qt::blue)}, QColor(Qt::gray), QColor(Qt::gray));
+    card.resize(320, 300);
+    card.show();
+    process();
+    process();
+
+    PeriodSwipe swipe(&card);
+    QVector<int> swipes;
+    QObject::connect(&swipe, &PeriodSwipe::swiped, [&](int m) { swipes.append(m); });
+    QVector<int> selected;
+    QObject::connect(chart, &BarChart::groupSelected, [&](int i) { selected.append(i); });
+
+    auto *scroll = chart->findChild<QScrollArea *>("barChartScroll");
+    REQUIRE(scroll);
+    QScrollBar *bar = scroll->horizontalScrollBar();
+    REQUIRE(bar->maximum() > 0);
+    CHECK(bar->value() == bar->maximum());
+
+    QPushButton *button = chart->groupButton(10);
+    REQUIRE(button);
+    int drags = 0;
+    while (bar->value() > bar->minimum() && drags < 20) {
+        const int before = bar->value();
+        const QPoint from = areaPointOf(&card, button);
+        drag(&card, button, from, from + QPoint(100, 0));
+        ++drags;
+        CHECK(bar->value() < before);
+        CHECK(swipes.isEmpty());
+        CHECK(selected.isEmpty());
+    }
+    REQUIRE(bar->value() == bar->minimum());
+
+    const QPoint from = areaPointOf(&card, button);
+    drag(&card, button, from, from + QPoint(100, 0));
+    REQUIRE(swipes.size() == 1);
+    CHECK(swipes.at(0) == -1);
+    CHECK(selected.isEmpty());
+}
+
+TEST_CASE("Period swipe: a wheel gesture that scrolls the bars to the edge doesn't also swipe") {
+    ScrollFixture f;
+    PeriodSwipe swipe(&f.area);
+    QVector<int> spy;
+    QObject::connect(&swipe, &PeriodSwipe::swiped, [&](int m) { spy.append(m); });
+    QScrollBar *bar = f.scroll->horizontalScrollBar();
+    bar->setValue(30);
+    process();
+    REQUIRE(bar->value() == 30);
+    // The viewport is where a real wheel event lands; the scroll area moves the bar by half
+    // of each 20 px event. 8 events to the right: the first few scroll the area to 0, the
+    // rest arrive in the same gesture with nothing left to scroll.
+    QWidget *viewport = f.scroll->viewport();
+    wheelGesture(viewport, 20, 0, 8);
+    CHECK(bar->value() == bar->minimum());
+    CHECK(spy.size() == 0);
+    // A new gesture over the same area at its edge swipes once.
+    wheelGesture(viewport, 20, 0, 4);  // 80 px
+    REQUIRE(spy.size() == 1);
+    CHECK(spy.at(0) == -1);
 }

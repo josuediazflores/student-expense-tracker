@@ -210,8 +210,13 @@ bool PeriodSwipe::handleWheel(QWidget *target, QWheelEvent *event) {
         wheelSpent_ = false;
     }
     lastWheelTime_ = time;
+    if (sidewaysScroller(target, delta.x())) {
+        // The bars are scrolling; momentum left over once they hit their edge must not
+        // add up to a period change.
+        wheelSpent_ = true;
+        return false;
+    }
     if (wheelSpent_) return true;
-    if (sidewaysScroller(target, delta.x())) return false;
     wheelTotal_ += delta.x();
     if (std::abs(wheelTotal_) >= threshold) {
         wheelSpent_ = true;
