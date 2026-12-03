@@ -31,6 +31,11 @@ const QVector<CategoryRule> &builtInCategoryRules() {
         {QStringLiteral("ChatGPT"), QStringLiteral("Subscriptions")},
         {QStringLiteral("HBO Max"), QStringLiteral("Subscriptions")},
         {QStringLiteral("Uber Eats"), QStringLiteral("Dining out")},
+        // Statement forms of Uber Eats, so the plain "Uber" rule doesn't take them.
+        {QStringLiteral("Uber *Eats"), QStringLiteral("Dining out")},
+        {QStringLiteral("Uber* Eats"), QStringLiteral("Dining out")},
+        {QStringLiteral("Uber*Eats"), QStringLiteral("Dining out")},
+        {QStringLiteral("UberEats"), QStringLiteral("Dining out")},
         {QStringLiteral("DoorDash"), QStringLiteral("Dining out")},
         {QStringLiteral("Grubhub"), QStringLiteral("Dining out")},
         {QStringLiteral("Starbucks"), QStringLiteral("Dining out")},

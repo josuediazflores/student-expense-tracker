@@ -97,7 +97,9 @@ TEST_CASE("Category rules: the built-in table, in order, and every category is a
         {"Apple.com/bill", "Subscriptions"},
         {"iCloud", "Subscriptions"},        {"ChatGPT", "Subscriptions"},
         {"HBO Max", "Subscriptions"},
-        {"Uber Eats", "Dining out"},        {"DoorDash", "Dining out"},
+        {"Uber Eats", "Dining out"},        {"Uber *Eats", "Dining out"},
+        {"Uber* Eats", "Dining out"},       {"Uber*Eats", "Dining out"},
+        {"UberEats", "Dining out"},         {"DoorDash", "Dining out"},
         {"Grubhub", "Dining out"},          {"Starbucks", "Dining out"},
         {"Philz", "Dining out"},            {"Chipotle", "Dining out"},
         {"McDonald's", "Dining out"},       {"Panda Express", "Dining out"},
@@ -152,6 +154,10 @@ TEST_CASE("Category rules: the built-in table, in order, and every category is a
         CHECK(built.at(i).category == expected.at(i).category);
     }
     CHECK(builtInIndex("Uber Eats") < builtInIndex("Uber"));
+    CHECK(builtInIndex("Uber *Eats") < builtInIndex("Uber"));
+    CHECK(builtInIndex("Uber* Eats") < builtInIndex("Uber"));
+    CHECK(builtInIndex("Uber*Eats") < builtInIndex("Uber"));
+    CHECK(builtInIndex("UberEats") < builtInIndex("Uber"));
     CHECK(builtInIndex("Amazon Prime") < builtInIndex("Amazon"));
     CHECK(builtInIndex("Starbucks") < builtInIndex("Target"));
     for (const CategoryRule &r : built) CHECK(ruleCategories().contains(r.category));

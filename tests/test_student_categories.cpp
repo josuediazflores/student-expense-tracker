@@ -48,6 +48,10 @@ const QVector<Example> &examples() {
         {"HBO Max", "HBO Max", "Subscriptions"},
         // 2. Dining out
         {"Uber Eats order", "Uber Eats", "Dining out"},
+        {"UBER *EATS PENDING", "Uber *Eats", "Dining out"},
+        {"UBER* EATS", "Uber* Eats", "Dining out"},
+        {"UBER*EATS 8005928996", "Uber*Eats", "Dining out"},
+        {"UberEats order", "UberEats", "Dining out"},
         {"DoorDash", "DoorDash", "Dining out"},
         {"Grubhub order", "Grubhub", "Dining out"},
         {"Starbucks", "Starbucks", "Dining out"},
@@ -73,6 +77,8 @@ const QVector<Example> &examples() {
         {"Cellar Market", "Cellar Market", "Meal plan"},
         // 5. Transport
         {"Uber ride", "Uber", "Transport"},
+        {"Uber trip", "Uber", "Transport"},
+        {"UBER *TRIP", "Uber", "Transport"},
         {"Lyft to campus", "Lyft", "Transport"},
         {"Shell gas", "Shell", "Transport"},
         {"Chevron", "Chevron", "Transport"},
@@ -215,6 +221,14 @@ TEST_CASE("Student categories: Walmart, Target and Amazon are Shopping, no longe
 TEST_CASE("Student categories: a name that hits several rules takes the first in order") {
     // Review focus 3.
     CHECK(suggested("Uber Eats order") == QStringLiteral("Dining out"));
+    // The statement forms of Uber Eats are Dining out too; a plain Uber trip stays Transport.
+    CHECK(suggested("UBER *EATS") == QStringLiteral("Dining out"));
+    CHECK(suggested("UBER *EATS PENDING") == QStringLiteral("Dining out"));
+    CHECK(suggested("UBER* EATS") == QStringLiteral("Dining out"));
+    CHECK(suggested("UBER*EATS 8005928996") == QStringLiteral("Dining out"));
+    CHECK(suggested("UberEats order") == QStringLiteral("Dining out"));
+    CHECK(suggested("Uber trip") == QStringLiteral("Transport"));
+    CHECK(suggested("UBER *TRIP") == QStringLiteral("Transport"));
     CHECK(suggested("Amazon Prime renewal") == QStringLiteral("Subscriptions"));
     CHECK(suggested("Target Starbucks") == QStringLiteral("Dining out"));
     // The same order shows through when an earlier rule is turned off.
