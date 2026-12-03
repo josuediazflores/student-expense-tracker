@@ -24,6 +24,7 @@ constexpr int kBarHeight = 8;
 // Taller, so the stripes of the other period's bar read as stripes.
 constexpr int kComparedBarHeight = 10;
 constexpr int kStripeGap = 4;
+constexpr qreal kStripeWidth = 1.5;
 constexpr int kSwatchWidth = 22;
 constexpr int kRowSpacing = 10;
 // A pause this long starts a new trackpad gesture; macOS keeps sending momentum events
@@ -31,6 +32,21 @@ constexpr int kRowSpacing = 10;
 constexpr quint64 kWheelGapMs = 200;
 // A tiny but nonzero amount still shows a bar this wide.
 constexpr int kMinimumSliver = 4;
+
+// 45 degree stripes in `color` inside a rounded outline that sits just within `area`.
+void paintStripes(QPainter &painter, const QRectF &area, const QColor &color, qreal radius) {
+    QPainterPath shape;
+    shape.addRoundedRect(area.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    painter.save();
+    painter.setClipPath(shape);
+    painter.setPen(QPen(color, kStripeWidth));
+    for (int x = -int(area.height()); x < area.width(); x += kStripeGap)
+        painter.drawLine(QPointF(x, area.height()), QPointF(x + area.height(), 0));
+    painter.restore();
+    painter.setPen(QPen(color, 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(shape);
+}
 
 // The rounded bar on its faint track. The track color comes from the palette so it works
 // in light and dark. Solid is the whole bar in `color`; striped is 45 degree stripes in the
@@ -62,17 +78,7 @@ protected:
             painter.drawRoundedRect(QRect(0, 0, length, height()), radius, radius);
             return;
         }
-        QPainterPath shape;
-        shape.addRoundedRect(QRectF(0.5, 0.5, length - 1.0, height() - 1.0), radius, radius);
-        painter.save();
-        painter.setClipPath(shape);
-        painter.setPen(QPen(color_, 1.5));
-        for (int x = -height(); x < length; x += kStripeGap)
-            painter.drawLine(QPointF(x, height()), QPointF(x + height(), 0));
-        painter.restore();
-        painter.setPen(QPen(color_, 1));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawPath(shape);
+        paintStripes(painter, QRectF(0, 0, length, height()), color_, radius);
     }
 
 private:
@@ -100,16 +106,7 @@ protected:
             painter.drawRoundedRect(rect(), radius, radius);
             return;
         }
-        QPainterPath shape;
-        shape.addRoundedRect(QRectF(0.5, 0.5, width() - 1.0, height() - 1.0), radius, radius);
-        painter.setClipPath(shape);
-        painter.setPen(QPen(ink, 1.5));
-        for (int x = -height(); x < width(); x += kStripeGap)
-            painter.drawLine(QPointF(x, height()), QPointF(x + height(), 0));
-        painter.setClipping(false);
-        painter.setPen(QPen(ink, 1));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawPath(shape);
+        paintStripes(painter, rect(), ink, radius);
     }
 
 private:
@@ -271,10 +268,11 @@ void CategoryBars::setRows(const QVector<CategoryBarRow> &rows, const CompareKey
     key_->setAccessibleName(
         QStringLiteral("Solid bar: %1, %2. Striped bar: %3, %4.")
             .arg(key.currentName, key.currentTotal, key.otherName, key.otherTotal));
+    constexpr int kKeySlots = 1;  // the compare key sits first
     for (const CategoryBarRow &row : rows) {
         QWidget *widget = makeRow(row, key, this);
         if (row.activatable) widget->installEventFilter(this);
-        layout_->insertWidget(1 + int(rows_.size()), widget);
+        layout_->insertWidget(kKeySlots + int(rows_.size()), widget);
         rows_.append(widget);
     }
     updateRows();

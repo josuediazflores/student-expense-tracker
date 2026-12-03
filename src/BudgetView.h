@@ -85,6 +85,10 @@ private:
     QWidget *makeRecentRow(const TransactionRow &row);
     QPushButton *makeHomeBudgetRow(const BudgetMonthRow &row, bool dark, const QColor &track);
     void showHomeGraphs(const HomeScreen &home, const SpendingScreen &month);
+    void showHomePace(const PaceGraph &pace, bool dark);
+    void showHomeWeekly(const WeeklySpending &weekly);
+    void showHomeRing(const SpendingScreen &month, bool dark);
+    void showHomeMoney(const SpendingScreen &month, bool dark);
     void showHomeLists(const HomeScreen &home, const BudgetScreen &screen);
     QWidget *makeBudgetOverviewPage();
     void openBudgetOverview(int row, QPushButton *source, bool fromBudgets);

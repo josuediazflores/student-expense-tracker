@@ -109,7 +109,7 @@ void DecisionSheet::setDark(bool dark) {
     // The app stylesheet's text, @muted and @fill colors, set here too so the sheet reads the
     // same on its own. A widget's own stylesheet wins over the window's.
     const QString text = dark ? QStringLiteral("#f5f5f7") : QStringLiteral("#1d1d1f");
-    const QString muted = dark ? QStringLiteral("#b5b5bf") : QStringLiteral("#60606b");
+    const QString muted = Theme::mutedColor(dark).name();
     const QString fill = dark ? QStringLiteral("#323237") : QStringLiteral("#ededf2");
     // Qt repolishes for a new stylesheet only once the widget is polished; the labels may be
     // already, from a size query, and would keep the old colors.

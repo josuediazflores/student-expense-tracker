@@ -269,8 +269,6 @@ Theme::Status themeStatus(BudgetStatus status) {
     }
     return Theme::Status::Over;
 }
-
-QColor mutedColor(bool dark) { return QColor(dark ? "#b5b5bf" : "#60606b"); }
 }  // namespace
 
 QWidget *BudgetsPage::makeSummaryCard() {
@@ -377,7 +375,7 @@ void BudgetsPage::refresh() {
     currentMonth_ = thisMonth;
     const BudgetMonthScreen screen = controller_.budgetMonthScreen(month_.year(), month_.month());
     const bool dark = appearanceIsDark();
-    const QColor track(dark ? "#414148" : "#dcdce3");
+    const QColor track = Theme::gridColor(dark);
     title_->setText(screen.title);
     fillSummary(screen, dark, track);
     fillPlan(screen);
@@ -389,7 +387,7 @@ void BudgetsPage::fillSummary(const BudgetMonthScreen &screen, bool dark, const 
     const Theme::Status status = screen.overBudget ? Theme::Status::Over : themeStatus(screen.status);
     ring_->setSlices({{screen.spentFraction, QStringLiteral("Spent"), screen.spent}}, 1.0);
     ring_->setCenter(screen.leftToSpendLabel, screen.leftToSpend);
-    ring_->setColors({Theme::statusColor(status, dark)}, track, mutedColor(dark));
+    ring_->setColors({Theme::statusColor(status, dark)}, track, Theme::mutedColor(dark));
     leftOf_->setText(screen.leftOf);
     pace_->setText(screen.paceLine);
     budgeted_->setText(screen.budgeted);

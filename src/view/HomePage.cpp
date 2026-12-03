@@ -28,9 +28,9 @@ void clearRows(QLayout *rows) {
 void setUnbrokenDate(QLabel *label, const QString &text) {
     QString joined = text;
     joined.replace(QChar(0x2013), QStringLiteral("\u2060\u2013\u2060"));
-    const int separator = joined.lastIndexOf(QStringLiteral(" \u00b7 "));
+    const int separator = joined.lastIndexOf(kHeadingSeparator);
     if (separator >= 0) {
-        const int dateStart = separator + 3;
+        const int dateStart = separator + int(kHeadingSeparator.size());
         QString date = joined.mid(dateStart);
         date.replace(QChar(' '), QChar(0x00A0));
         joined = joined.left(dateStart) + date;
@@ -367,13 +367,7 @@ void BudgetView::showHome(const BudgetScreen &screen) {
     showHomeLists(home, screen);
 }
 
-void BudgetView::showHomeGraphs(const HomeScreen &home, const SpendingScreen &month) {
-    const bool dark = appearanceIsDark();
-    const QVector<QColor> palette = chartCategoryColors(dark);
-    const QColor grid(dark ? "#414148" : "#dcdce3");
-    const QColor muted(dark ? "#b5b5bf" : "#60606b");
-
-    const PaceGraph &pace = home.pace;
+void BudgetView::showHomePace(const PaceGraph &pace, bool dark) {
     LineChartData line;
     line.dayCount = pace.dayCount;
     line.values = pace.spent;
@@ -387,13 +381,15 @@ void BudgetView::showHomeGraphs(const HomeScreen &home, const SpendingScreen &mo
     line.valuesName = QStringLiteral("Spent");
     if (!pace.lastMonth.isEmpty()) line.comparisonName = QStringLiteral("Last month");
     if (pace.target > 0) line.referenceName = pace.targetName + QStringLiteral(" pace");
-    homePace_->setColors(palette.at(0), QColor(dark ? "#77777f" : "#9a9aa3"), grid, muted);
+    homePace_->setColors(chartCategoryColors(dark).at(0), QColor(dark ? "#77777f" : "#9a9aa3"),
+                         Theme::gridColor(dark), Theme::mutedColor(dark));
     homePace_->setData(line);
     homePaceSummary_->setText(pace.paceLine.isEmpty()
                                   ? QStringLiteral("%1 spent").arg(pace.spentSoFar)
                                   : QStringLiteral("%1 spent · %2").arg(pace.spentSoFar, pace.paceLine));
+}
 
-    const WeeklySpending &weekly = home.weeks;
+void BudgetView::showHomeWeekly(const WeeklySpending &weekly) {
     weeklySummary_->setText(QStringLiteral("%1 · %2 total").arg(weekly.period, weekly.total));
     BarChartData weeks;
     weeks.seriesNames = {QStringLiteral("Spent")};
@@ -410,11 +406,13 @@ void BudgetView::showHomeGraphs(const HomeScreen &home, const SpendingScreen &mo
     weekHint_->setVisible(weekly.hasSpending);
     homeGraphs_->setAnimated(navigationSettings().value(kAnimateTabChanges, true).toBool() &&
                              allowsNavigationAnimation(*homeGraphs_));
+}
 
+void BudgetView::showHomeRing(const SpendingScreen &month, bool dark) {
     const RingParts ring = spendingRingParts(month.slices, dark);
     homeRing_->setSlices(ring.slices);
     homeRing_->setCenter(month.breakdownLabel, month.breakdownTotal);
-    homeRing_->setColors(ring.colors, grid, muted);
+    homeRing_->setColors(ring.colors, Theme::gridColor(dark), Theme::mutedColor(dark));
     homeRing_->setVisible(!month.slices.isEmpty());
     QVector<ChartKeyItem> key;
     for (qsizetype i = 0; i < qMin<qsizetype>(3, ring.slices.size()); ++i) {
@@ -426,7 +424,9 @@ void BudgetView::showHomeGraphs(const HomeScreen &home, const SpendingScreen &mo
     homeRingKey_->setVisible(!key.isEmpty());
     homeRingEmpty_->setText(QStringLiteral("Nothing spent in %1 yet.").arg(month.title));
     homeRingEmpty_->setVisible(month.slices.isEmpty());
+}
 
+void BudgetView::showHomeMoney(const SpendingScreen &month, bool dark) {
     const QString moneyId = QStringLiteral("income-vs-spend");
     if (month.hasIncome && !homeMoneyChart_) {
         auto *moneyGraph = new QWidget;
@@ -450,12 +450,22 @@ void BudgetView::showHomeGraphs(const HomeScreen &home, const SpendingScreen &mo
         homeMoneySummary_ = nullptr;
     }
     if (homeMoneyChart_) {
-        homeMoneyChart_->setColors({palette.at(2), palette.at(0)}, grid, muted);
+        const QVector<QColor> palette = chartCategoryColors(dark);
+        homeMoneyChart_->setColors({palette.at(2), palette.at(0)}, Theme::gridColor(dark),
+                                   Theme::mutedColor(dark));
         homeMoneyChart_->setData(spendingBarData(month));
         homeMoneySummary_->setText(
             QStringLiteral("%1 · %2 monthly money, %3 expenses").arg(month.title, month.income, month.spend));
         homeMoneyChart_->setSelectedGroup(-1);
     }
+}
+
+void BudgetView::showHomeGraphs(const HomeScreen &home, const SpendingScreen &month) {
+    const bool dark = appearanceIsDark();
+    showHomePace(home.pace, dark);
+    showHomeWeekly(home.weeks);
+    showHomeRing(month, dark);
+    showHomeMoney(month, dark);
     // Until the window opens, every fill picks the starred graph again: Home is first filled
     // before the saved data loads, and the money graph only exists once monthly money does.
     // After that, the card stays where the student left it.
@@ -465,8 +475,9 @@ void BudgetView::showHomeGraphs(const HomeScreen &home, const SpendingScreen &mo
 void BudgetView::showHomeLists(const HomeScreen &home, const BudgetScreen &screen) {
     clearRows(homeUpcomingRows_);
     for (const UpcomingBillRow &bill : home.upcoming) homeUpcomingRows_->addWidget(makeUpcomingRow(bill));
-    homeUpcomingEmpty_->setText(home.hasBills ? QStringLiteral("Nothing due in the next 14 days.")
-                                              : QStringLiteral("No fixed bills yet."));
+    homeUpcomingEmpty_->setText(home.hasBills
+                                    ? QStringLiteral("Nothing due in the next %1 days.").arg(home.upcomingDays)
+                                    : QStringLiteral("No fixed bills yet."));
     homeUpcomingEmpty_->setVisible(home.upcoming.isEmpty());
 
     clearRows(homeRecentRows_);
@@ -482,10 +493,9 @@ void BudgetView::showHomeLists(const HomeScreen &home, const BudgetScreen &scree
                                                          : recentExpensesAction_->text());
 
     const bool dark = appearanceIsDark();
-    const QColor track(dark ? "#414148" : "#dcdce3");
     clearRows(homeBudgetRows_);
     for (const BudgetMonthRow &budget : home.closestBudgets)
-        homeBudgetRows_->addWidget(makeHomeBudgetRow(budget, dark, track));
+        homeBudgetRows_->addWidget(makeHomeBudgetRow(budget, dark, Theme::gridColor(dark)));
     homeBudgetsEmpty_->setVisible(home.closestBudgets.isEmpty());
     homeBudgetsEmptyTitle_->setText(screen.budgets.isEmpty() ? QStringLiteral("No budgets yet.")
                                                                            : QStringLiteral("No budgets this month."));

@@ -408,6 +408,9 @@ struct PaceGraph {
     QString firstDay, lastDay;  // "Dec 1", "Dec 31"
 };
 
+// Joins a Home heading to its date or month; the view splits a heading at the last one.
+inline const QString kHeadingSeparator = QStringLiteral(" · ");
+
 // Everything Home shows, worked out for one day, so the view does no number logic of its own.
 struct HomeScreen {
     QDate today;
@@ -417,6 +420,7 @@ struct HomeScreen {
     WeeklySpending weeks;             // four Sunday–Saturday weeks, this one last
     PaceGraph pace;
     QVector<UpcomingBillRow> upcoming;
+    int upcomingDays = 14;  // the window's length, today included
     bool hasBills = false;
     QVector<TransactionRow> recent;          // at most 5, newest first, none dated after today
     QVector<BudgetMonthRow> closestBudgets;  // at most 3 of this month's, closest to limit first

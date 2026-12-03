@@ -26,7 +26,7 @@ QLocale usEnglish() { return QLocale(QLocale::English, QLocale::UnitedStates); }
 double dollars(const DecimalCents &cents) { return cents.toDollarsString().toDouble(); }
 
 QString dotted(const QString &heading, const QString &detail) {
-    return heading + QStringLiteral(" · ") + detail;
+    return heading + kHeadingSeparator + detail;
 }
 
 // What the active budgets allow today, and for each day through Saturday.
@@ -242,6 +242,7 @@ HomeScreen BudgetController::homeScreen(const QDate &today) const {
     home.weeks = weeksOf(model_, today);
     home.pace = paceOf(model_, today);
     home.upcoming = upcomingOf(model_, today);
+    home.upcomingDays = kUpcomingDays + 1;
     home.hasBills = model_.incomePlan() && !model_.incomePlan()->bills.isEmpty();
 
     // Recent: the Transactions page's rows, minus anything dated after today.
