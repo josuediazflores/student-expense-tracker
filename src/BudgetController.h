@@ -146,4 +146,24 @@ private:
     BudgetStore *store_ = nullptr;
     std::optional<PendingBudget> pending_;
     std::optional<PendingDelete> pendingDelete_;
+
+public:
+    // The Budgets tab for one calendar month, as of today (or the given day, for tests).
+    BudgetMonthScreen budgetMonthScreen(int year, int month) const;
+    BudgetMonthScreen budgetMonthScreen(int year, int month, const QDate &today) const;
+    // The saved monthly plan, for the Set up your month sheet.
+    MonthPlanForm monthPlanForm() const;
+    // Saves income (Income only), bills and the monthly budget together, or none of them.
+    // Income needs a monthly income; an allowance saves none. Bill lines follow
+    // saveIncomePlan's rules. An empty monthly budget clears it.
+    bool saveMonthPlan(const MonthPlanEntry &entry);
+    // The sheet's live line under the monthly budget: "You'd save $200.00 a month.", or
+    // "That's $50.00 more than you have after bills." Empty unless every typed amount parses
+    // and there is an income and a monthly budget.
+    QString monthPlanSavings(const QString &incomeText, const QVector<BillEntry> &bills,
+                             const QString &monthlyBudgetText) const;
+    // Income minus bills as plain dollars ("550.00") to pre-fill the monthly budget, or empty
+    // when the amounts don't parse or bills take all of it.
+    QString suggestedMonthlyBudget(const QString &incomeText,
+                                   const QVector<BillEntry> &bills) const;
 };

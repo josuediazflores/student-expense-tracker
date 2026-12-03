@@ -164,4 +164,14 @@ private:
     DecimalCents spendingCents_;
     QVector<CategoryRule> rules_;
     QStringList disabledBuiltInRules_;
+
+public:
+    // What the student plans to spend each month, shared by their category budgets. Empty
+    // until they set one; then the monthly budget is the category budgets added up.
+    const std::optional<qint64> &monthlyBudgetCents() const { return monthlyBudgetCents_; }
+    // Rejects an amount of zero or less. std::nullopt clears it.
+    bool setMonthlyBudgetCents(std::optional<qint64> cents, QString *error = nullptr);
+
+private:
+    std::optional<qint64> monthlyBudgetCents_;
 };

@@ -137,3 +137,31 @@ private:
     int selected_ = -1;
     int pressedSlice_ = -1;  // where a tap started, until it is released
 };
+
+// A bullet bar: what is spent, as a filled bar on a track as wide as the budget, with a thin
+// tick at today's pace. Lengths are read against a mark more accurately than ring angles.
+class BulletBar : public QWidget {
+public:
+    explicit BulletBar(QWidget *parent = nullptr);
+
+    // fraction: spent / budget, clamped to 0..1. pace: the tick's position, clamped to 0..1;
+    // a negative pace draws no tick.
+    void setValues(double fraction, double pace);
+    void setColors(const QColor &fill, const QColor &track, const QColor &tick);
+    double fraction() const { return fraction_; }
+    double pace() const { return pace_; }
+    bool hasTick() const { return pace_ >= 0; }
+
+    QSize sizeHint() const override { return {160, 12}; }
+    QSize minimumSizeHint() const override { return {48, 12}; }
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    double fraction_ = 0;
+    double pace_ = -1;
+    QColor fill_;
+    QColor track_;
+    QColor tick_;
+};
