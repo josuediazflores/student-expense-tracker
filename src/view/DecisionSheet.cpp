@@ -35,14 +35,15 @@ DecisionSheet::DecisionSheet(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("decisionSheetForm"));
     // Made in reading order, so a screen reader hears the title, the change and the reason,
     // then the buttons.
-    title_ = makeText(this, QStringLiteral("decisionTitle"), 15, QFont::Bold);
+    title_ = makeText(this, QStringLiteral("decisionTitle"), 17, QFont::DemiBold);
     title_->setWordWrap(true);
     beforeLabel_ = makeText(this, QStringLiteral("decisionBeforeLabel"), 12, QFont::Normal, true);
     beforeLabel_->setWordWrap(true);
-    change_ = makeText(this, QStringLiteral("decisionChange"), 14, QFont::DemiBold);
-    // Rich text, so only the after amount turns red.
+    change_ = makeText(this, QStringLiteral("decisionChange"), 16, QFont::DemiBold);
+    // Rich text, so only the after amount turns red. A line too long for the sheet breaks
+    // at the arrow: showChange keeps each amount whole.
     change_->setTextFormat(Qt::RichText);
-    change_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    change_->setWordWrap(true);
     reason_ = makeText(this, QStringLiteral("decisionReason"), 12, QFont::Normal, true);
     reason_->setWordWrap(true);
     left_ = makeChoice(this, QStringLiteral("decisionLeft"), false);
@@ -59,18 +60,21 @@ DecisionSheet::DecisionSheet(QWidget *parent) : QWidget(parent) {
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(18, 16, 18, 18);
-    layout->setSpacing(12);
+    layout->setSpacing(0);
     auto *heading = new QHBoxLayout;
     heading->setSpacing(8);
     heading->addWidget(title_, 1);
     heading->addWidget(close_, 0, Qt::AlignTop);
     layout->addLayout(heading);
-    auto *changeRow = new QHBoxLayout;
-    changeRow->setSpacing(8);
-    changeRow->addWidget(beforeLabel_, 1);
-    changeRow->addWidget(change_);
-    layout->addLayout(changeRow);
+    // The label sits above the amounts: "Each month" beside "$250.00 left → $100.00 short"
+    // does not fit a phone's width.
+    layout->addSpacing(14);
+    layout->addWidget(beforeLabel_);
+    layout->addSpacing(2);
+    layout->addWidget(change_);
+    layout->addSpacing(12);
     layout->addWidget(reason_);
+    layout->addSpacing(18);
     auto *buttons = new QHBoxLayout;
     buttons->setSpacing(10);
     buttons->addWidget(left_, 1);
@@ -91,6 +95,10 @@ void DecisionSheet::setPrompt(const DecisionPrompt &prompt) {
     left_->setText(prompt.leftLabel);
     right_->setText(prompt.rightLabel);
     showChange();
+    // A changed label invalidates its layout only once the sheet has been shown, and the
+    // panel measures the sheet before it opens. Stale rows would clip the new text.
+    for (QLayout *row : layout()->findChildren<QLayout *>()) row->invalidate();
+    layout()->invalidate();
 }
 
 void DecisionSheet::setDark(bool dark) {
@@ -121,11 +129,16 @@ void DecisionSheet::paintEvent(QPaintEvent *) {
 }
 
 void DecisionSheet::showChange() {
-    QString after = prompt_.after.toHtmlEscaped();
-    if (prompt_.afterIsNegative)
-        after = QStringLiteral("<span style=\"color:%1\">%2</span>")
-                    .arg(Theme::statusColor(Theme::Status::Over, dark_).name(), after);
-    change_->setText(prompt_.before.toHtmlEscaped() + QStringLiteral(" → ") + after);
+    // Each amount stays whole ("$250.00 left"), so a long line breaks only at the arrow.
+    const auto whole = [](const QString &amount, const QString &style = {}) {
+        return QStringLiteral("<span style=\"white-space:nowrap;%1\">%2</span>")
+            .arg(style, amount.toHtmlEscaped());
+    };
+    const QString afterStyle = prompt_.afterIsNegative
+        ? QStringLiteral("color:%1").arg(Theme::statusColor(Theme::Status::Over, dark_).name())
+        : QString();
+    change_->setText(whole(prompt_.before) + QStringLiteral(" → ") +
+                     whole(prompt_.after, afterStyle));
 }
 
 void DecisionSheet::choose(DecisionChoice choice) {

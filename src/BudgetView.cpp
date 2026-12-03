@@ -103,6 +103,11 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     decisionSheet_ = new ExpenseSheet(pages_, decision_, this, QStringLiteral("Decision"));
     decisionSheet_->setObjectName(QStringLiteral("decisionSheet"));
     decisionSheet_->setDismissHandler([this] { answerDecision(DecisionChoice::Dismiss); });
+    // The panel is sized to fit the whole decision. On the first open the scroll area judges
+    // the fit at a stale, narrow width, shows a scrollbar, and the narrower text then needs
+    // it; without a scrollbar the decision lays out at the width it was measured for.
+    decisionSheet_->findChild<QScrollArea *>(QStringLiteral("expenseSheetPanel"))
+        ->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     pages_->installEventFilter(this);
     const QSize startupSize(500, 700);
     updateResponsiveLayout(startupSize.width());
