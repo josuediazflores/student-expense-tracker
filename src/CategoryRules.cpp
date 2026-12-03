@@ -13,8 +13,10 @@ const QStringList &ruleCategories() {
 
 const QVector<CategoryRule> &builtInCategoryRules() {
     // Checked in this order, so the more specific text wins: "Amazon Prime" (Subscriptions)
-    // before "Amazon" (Shopping), "Uber Eats" (Dining out) before "Uber" (Transport).
+    // before "Amazon" (Shopping), "Uber Eats" (Dining out) before "Uber" (Transport),
+    // "Rent-A-Car" (Travel) and "Rent the Runway" (Shopping) before "Rent" (a student's rent).
     static const QVector<CategoryRule> rules = {
+        {QStringLiteral("Prime Day"), QStringLiteral("Shopping")},
         {QStringLiteral("Amazon Prime"), QStringLiteral("Subscriptions")},
         {QStringLiteral("Prime Video"), QStringLiteral("Subscriptions")},
         {QStringLiteral("Spotify"), QStringLiteral("Subscriptions")},
@@ -23,6 +25,7 @@ const QVector<CategoryRule> &builtInCategoryRules() {
         {QStringLiteral("Disney+"), QStringLiteral("Subscriptions")},
         {QStringLiteral("YouTube Premium"), QStringLiteral("Subscriptions")},
         {QStringLiteral("Apple Music"), QStringLiteral("Subscriptions")},
+        {QStringLiteral("Apple.com/bill"), QStringLiteral("Subscriptions")},
         {QStringLiteral("iCloud"), QStringLiteral("Subscriptions")},
         {QStringLiteral("ChatGPT"), QStringLiteral("Subscriptions")},
         {QStringLiteral("HBO Max"), QStringLiteral("Subscriptions")},
@@ -76,10 +79,13 @@ const QVector<CategoryRule> &builtInCategoryRules() {
         {QStringLiteral("Walmart"), QStringLiteral("Shopping")},
         {QStringLiteral("Target"), QStringLiteral("Shopping")},
         {QStringLiteral("Amazon"), QStringLiteral("Shopping")},
+        {QStringLiteral("Apple Store"), QStringLiteral("Shopping")},
         {QStringLiteral("Best Buy"), QStringLiteral("Shopping")},
         {QStringLiteral("IKEA"), QStringLiteral("Shopping")},
         {QStringLiteral("Uniqlo"), QStringLiteral("Shopping")},
         {QStringLiteral("Valley Fair"), QStringLiteral("Shopping")},
+        {QStringLiteral("Rent-A-Car"), QStringLiteral("Travel")},
+        {QStringLiteral("Rent the Runway"), QStringLiteral("Shopping")},
         {QStringLiteral("Rent"), QStringLiteral("Rent & utilities")},
         {QStringLiteral("PG&E"), QStringLiteral("Rent & utilities")},
         {QStringLiteral("Silicon Valley Power"), QStringLiteral("Rent & utilities")},

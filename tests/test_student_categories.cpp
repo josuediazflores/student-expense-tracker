@@ -33,6 +33,7 @@ struct Example {
 const QVector<Example> &examples() {
     static const QVector<Example> table = {
         // 1. Subscriptions
+        {"Amazon Prime Day", "Prime Day", "Shopping"},
         {"Amazon Prime renewal", "Amazon Prime", "Subscriptions"},
         {"Prime Video rental", "Prime Video", "Subscriptions"},
         {"Spotify Premium", "Spotify", "Subscriptions"},
@@ -41,6 +42,7 @@ const QVector<Example> &examples() {
         {"Disney+ annual", "Disney+", "Subscriptions"},
         {"YouTube Premium family", "YouTube Premium", "Subscriptions"},
         {"Apple Music student", "Apple Music", "Subscriptions"},
+        {"APPLE.COM/BILL", "Apple.com/bill", "Subscriptions"},
         {"iCloud storage", "iCloud", "Subscriptions"},
         {"ChatGPT Plus", "ChatGPT", "Subscriptions"},
         {"HBO Max", "HBO Max", "Subscriptions"},
@@ -101,11 +103,14 @@ const QVector<Example> &examples() {
         {"Walmart Supercenter", "Walmart", "Shopping"},
         {"Target run", "Target", "Shopping"},
         {"Amazon.com order", "Amazon", "Shopping"},
+        {"Apple Store Valley Fair", "Apple Store", "Shopping"},
         {"Best Buy", "Best Buy", "Shopping"},
         {"IKEA", "IKEA", "Shopping"},
         {"Uniqlo", "Uniqlo", "Shopping"},
         {"Valley Fair mall", "Valley Fair", "Shopping"},
         // 9. Rent & utilities
+        {"Enterprise Rent-A-Car", "Rent-A-Car", "Travel"},
+        {"Rent the Runway", "Rent the Runway", "Shopping"},
         {"Rent December", "Rent", "Rent & utilities"},
         {"PG&E", "PG&E", "Rent & utilities"},
         {"Silicon Valley Power bill", "Silicon Valley Power", "Rent & utilities"},
@@ -213,6 +218,14 @@ TEST_CASE("Student categories: a name that hits several rules takes the first in
     CHECK(suggested("Amazon Prime renewal", {}, {"Amazon Prime"}) == QStringLiteral("Shopping"));
     // Subscriptions come before Shopping, Groceries before Shopping, Transport before Travel.
     CHECK(suggested("Prime Video via Amazon") == QStringLiteral("Subscriptions"));
+    // Prime Day is Shopping even though Amazon Prime is a subscription.
+    CHECK(suggested("Amazon Prime Day") == QStringLiteral("Shopping"));
+    CHECK(suggested("Amazon Prime membership") == QStringLiteral("Subscriptions"));
+    // Rent-A-Car and Rent the Runway come before a student's Rent.
+    CHECK(suggested("Enterprise Rent-A-Car") == QStringLiteral("Travel"));
+    CHECK(suggested("Rent the Runway") == QStringLiteral("Shopping"));
+    CHECK(suggested("Rent") == QStringLiteral("Rent & utilities"));
+    CHECK(suggested("September rent") == QStringLiteral("Rent & utilities"));
     CHECK(suggested("Costco Target") == QStringLiteral("Groceries"));
     CHECK(suggested("BART to SFO") == QStringLiteral("Transport"));
     CHECK(suggested("Shell station near SJC") == QStringLiteral("Transport"));

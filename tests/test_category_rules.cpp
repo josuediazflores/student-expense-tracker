@@ -89,10 +89,12 @@ TEST_CASE("Category rules: Uber Eats is Dining out and Uber is Transport") {
 TEST_CASE("Category rules: the built-in table, in order, and every category is allowed") {
     // The plan's table (docs/plans/more-categories.md), rule by rule, in its checking order.
     const QVector<CategoryRule> expected{
+        {"Prime Day", "Shopping"},
         {"Amazon Prime", "Subscriptions"},  {"Prime Video", "Subscriptions"},
         {"Spotify", "Subscriptions"},       {"Netflix", "Subscriptions"},
         {"Hulu", "Subscriptions"},          {"Disney+", "Subscriptions"},
         {"YouTube Premium", "Subscriptions"}, {"Apple Music", "Subscriptions"},
+        {"Apple.com/bill", "Subscriptions"},
         {"iCloud", "Subscriptions"},        {"ChatGPT", "Subscriptions"},
         {"HBO Max", "Subscriptions"},
         {"Uber Eats", "Dining out"},        {"DoorDash", "Dining out"},
@@ -121,9 +123,11 @@ TEST_CASE("Category rules: the built-in table, in order, and every category is a
         {"Office Depot", "School supplies"}, {"Chegg", "School supplies"},
         {"Pearson", "School supplies"},
         {"Walmart", "Shopping"},            {"Target", "Shopping"},
-        {"Amazon", "Shopping"},             {"Best Buy", "Shopping"},
+        {"Amazon", "Shopping"},             {"Apple Store", "Shopping"},
+        {"Best Buy", "Shopping"},
         {"IKEA", "Shopping"},               {"Uniqlo", "Shopping"},
         {"Valley Fair", "Shopping"},
+        {"Rent-A-Car", "Travel"},           {"Rent the Runway", "Shopping"},
         {"Rent", "Rent & utilities"},       {"PG&E", "Rent & utilities"},
         {"Silicon Valley Power", "Rent & utilities"}, {"Comcast", "Rent & utilities"},
         {"Xfinity", "Rent & utilities"},    {"AT&T", "Rent & utilities"},

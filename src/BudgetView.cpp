@@ -109,6 +109,8 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     decisionSheet_->findChild<QScrollArea *>(QStringLiteral("expenseSheetPanel"))
         ->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     pages_->installEventFilter(this);
+    // Narrower than this the Budgets rows and status badges clip (they need about 386 px).
+    setMinimumWidth(390);
     const QSize startupSize(500, 700);
     updateResponsiveLayout(startupSize.width());
     applyAppearance();
