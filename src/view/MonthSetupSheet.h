@@ -19,7 +19,7 @@ public:
     QVector<BillEntry> bills() const;
     // Runs after any bill is added, removed or typed in.
     void setChangeHandler(std::function<void()> handler) { changed_ = std::move(handler); }
-    // Add bill, then each row's name, amount and remove, in the order they show.
+    // Add bill, then each row's name, amount, due day and remove, in the order they show.
     QList<QWidget *> focusChain() const;
 
 private:
@@ -27,6 +27,7 @@ private:
         QWidget *container;
         QLineEdit *name;
         QLineEdit *amount;
+        QLineEdit *dueDay;
         QPushButton *remove;
     };
 
@@ -42,6 +43,7 @@ private:
 };
 
 class MonthSetupSheet : public QWidget {
+    Q_OBJECT
 public:
     // The sheet covers background below the window's header; parent is the window, which
     // also shows any decision a save asks. A save or skip that worked moves its message to

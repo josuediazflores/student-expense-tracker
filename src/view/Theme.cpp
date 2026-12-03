@@ -247,15 +247,14 @@ void BudgetView::applyAppearance() {
         QPushButton[primary="true"]:pressed { background: @pressed; }
         QPushButton[primary="true"]:focus { border: 2px solid @onAccent; }
         QPushButton:disabled { color: @disabled; background: @fill; border-color: @fill; }
-        QPushButton#recentExpensesAction, QPushButton#homeBudgetLink, QPushButton#budgetOverviewBack,
+        QPushButton#recentExpensesAction, QPushButton#budgetOverviewBack,
         QPushButton[pageBack="true"], QPushButton#cancelExpense {
             min-height: 28px; color: @link; background: none; border: 1px solid transparent; padding: 0 2px;
         }
-        QPushButton#homeBudgetLink { font-size: 13pt; font-weight: 600; text-align: left; }
-        QPushButton#recentExpensesAction:hover, QPushButton#homeBudgetLink:hover,
+        QPushButton#recentExpensesAction:hover,
         QPushButton#budgetOverviewBack:hover, QPushButton[pageBack="true"]:hover,
         QPushButton#cancelExpense:hover { text-decoration: underline; }
-        QPushButton#recentExpensesAction:focus, QPushButton#homeBudgetLink:focus,
+        QPushButton#recentExpensesAction:focus,
         QPushButton#budgetOverviewBack:focus, QPushButton[pageBack="true"]:focus,
         QPushButton#cancelExpense:focus { border-color: @accent; }
         QFrame#settingsDivider { background: @grid; border: none; }

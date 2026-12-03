@@ -18,7 +18,6 @@ class BudgetsPage;
 class CategoryGlyph;
 class DecisionSheet;
 class ExpenseSheet;
-class ExpenseTagStrip;
 class MonthSetupSheet;
 class QButtonGroup;
 class QComboBox;
@@ -37,6 +36,8 @@ class QVBoxLayout;
 class BarChart;
 class CategoryBars;
 class ChartCarousel;
+class ChartKey;
+class LineChart;
 class RingChart;
 class TransactionsPage;
 
@@ -73,22 +74,18 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
-    struct RecentExpenseRow {
-        QWidget *container;
-        CategoryGlyph *glyph;
-        QLabel *category;
-        QLabel *date;
-        QLabel *amount;
-        ExpenseTagStrip *tags;
-    };
-
     QWidget *makeHomePage();
     QWidget *makeSpendingPage();
     // Fills the Spending page for its period, selected bar, and bills switch.
     void refreshSpending();
     void refreshSpendingBreakdown(const SpendingScreen &screen, bool dark, const QColor &grid,
                                   const QColor &muted);
-    QWidget *makeActiveBudgetRow(const ActiveBudgetRow &budget);
+    // Home's rows. Each is rebuilt with the screen; the budget row is the Budgets tab's own.
+    QWidget *makeUpcomingRow(const UpcomingBillRow &bill);
+    QWidget *makeRecentRow(const TransactionRow &row);
+    QPushButton *makeHomeBudgetRow(const BudgetMonthRow &row, bool dark, const QColor &track);
+    void showHomeGraphs(const HomeScreen &home, const SpendingScreen &month);
+    void showHomeLists(const HomeScreen &home, const BudgetScreen &screen);
     QWidget *makeBudgetOverviewPage();
     void openBudgetOverview(int row, QPushButton *source, bool fromBudgets);
     void closeBudgetOverview();
@@ -164,30 +161,41 @@ private:
     QHBoxLayout *expenseTagsLayout_;
     QStringList pendingExpenseTags_;
     CategoryAutofill expenseAutofill_;
-    QLabel *allowanceHeading_;
+    QLabel *heroHeading_;
     QLabel *heroAmount_;
     QLabel *heroDetail_;
+    QLabel *weekHeading_;
+    QLabel *weekAmount_;
     QHBoxLayout *homeColumns_ = nullptr;
-    QVBoxLayout *activeBudgetRows_;
-    QWidget *activeBudgetsEmpty_;
-    QLabel *activeBudgetsEmptyTitle_;
+    QVBoxLayout *homeBudgetRows_;
+    QWidget *homeBudgetsEmpty_;
+    QLabel *homeBudgetsEmptyTitle_;
     QPushButton *addBudgetAction_;
-    // The graph card: one graph at a time, swiped sideways. Its weekly graph opens the
-    // daily breakdown card in its place.
-    QWidget *graphCard_;
+    QVBoxLayout *homeUpcomingRows_;
+    QLabel *homeUpcomingEmpty_;
+    QVBoxLayout *homeRecentRows_;
+    QLabel *recentExpensesEmpty_;
+    QPushButton *recentExpensesAction_;
+    // The graph card: one graph at a time, swiped sideways, each opening Spending when tapped.
     ChartCarousel *homeGraphs_;
+    LineChart *homePace_;
+    QLabel *homePaceSummary_;
     QLabel *weeklySummary_;
     BarChart *weeklyChart_;
     QLabel *weeklySpendingEmpty_;
     QLabel *weekHint_;
     RingChart *homeRing_ = nullptr;
+    ChartKey *homeRingKey_ = nullptr;
     QLabel *homeRingEmpty_ = nullptr;
-    BarChart *homeIncomeChart_ = nullptr;  // only while the student has an income plan
-    QLabel *homeIncomeSummary_ = nullptr;
+    BarChart *homeMoneyChart_ = nullptr;  // only while the student has monthly money saved
+    QLabel *homeMoneySummary_ = nullptr;
+    // The Sunday each weekly bar starts, and today, as of the last Home fill.
+    std::array<QDate, WeeklySpending::weekCount> homeWeekStarts_;
+    QDate homeToday_;
     // Opens the Spending tab on this month, with one bar selected or -1 for all of it.
     void openSpendingMonth(int selected);
-    QWidget *dailyCard_;
-    QPushButton *backToWeeks_;
+    // Opens the Spending tab on the Sunday-Saturday week that starts on this day.
+    void openSpendingWeek(const QDate &start);
 
     // The Spending page.
     int spendingTab_ = -1;
@@ -222,23 +230,6 @@ private:
     RingChart *spendingRing_ = nullptr;
     CategoryBars *spendingBars_ = nullptr;
     QLabel *spendingEmpty_ = nullptr;
-    struct DailyRowWidgets {
-        QLabel *day;
-        QProgressBar *bar;
-        QLabel *amount;
-    };
-    std::array<DailyRowWidgets, 7> dailyRows_;
-    QLabel *dailyTotal_;
-    QLabel *dailyPeriod_;
-    QPushButton *earlierWeek_;
-    QPushButton *laterWeek_;
-    QDate dailyAsOf_;
-    int dailyWeekOffset_ = 0;
-    QWidget *makeDailySpendingCard();
-    void refreshDailyWeek();
-    std::array<RecentExpenseRow, 5> recentExpenses_;
-    QLabel *recentExpensesEmpty_;
-    QPushButton *recentExpensesAction_;
     QLabel *feedback_;
     QLabel *expenseFeedback_;
     QPalette appearancePalette_;

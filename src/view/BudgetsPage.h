@@ -8,6 +8,10 @@
 
 class RingChart;
 
+// One budget's row: its glyph, name, status badge, bullet bar and amounts, drawn like a list
+// row. The Budgets tab and Home share it; the caller connects clicked.
+QPushButton *makeBudgetRow(const BudgetMonthRow &row, const QIcon &icon, bool dark, const QColor &track);
+
 // What the page asks the window to do.
 struct BudgetsPageActions {
     std::function<void(int shownRow, QPushButton *source)> openBudget;
@@ -27,7 +31,6 @@ private:
     QWidget *makeSummaryCard();
     QWidget *makePlanCard();
     QWidget *makeCategoriesCard();
-    QPushButton *makeCategoryRow(const BudgetMonthRow &row, bool dark, const QColor &track);
     void fillSummary(const BudgetMonthScreen &screen, bool dark, const QColor &track);
     void fillPlan(const BudgetMonthScreen &screen);
     void fillCategories(const BudgetMonthScreen &screen, bool dark, const QColor &track);

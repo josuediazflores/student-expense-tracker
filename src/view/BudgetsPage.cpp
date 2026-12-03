@@ -427,12 +427,16 @@ void BudgetsPage::fillCategories(const BudgetMonthScreen &screen, bool dark, con
         delete item->widget();
         delete item;
     }
-    for (const BudgetMonthRow &row : screen.categories)
-        rows_->addWidget(makeCategoryRow(row, dark, track));
+    for (const BudgetMonthRow &row : screen.categories) {
+        QPushButton *button = makeBudgetRow(row, categoryIcon(icons_, row.category), dark, track);
+        connect(button, &QPushButton::clicked, this,
+                [this, button, shownRow = row.shownRow] { actions_.openBudget(shownRow, button); });
+        rows_->addWidget(button);
+    }
     empty_->setVisible(screen.categories.isEmpty());
 }
 
-QPushButton *BudgetsPage::makeCategoryRow(const BudgetMonthRow &row, bool dark, const QColor &track) {
+QPushButton *makeBudgetRow(const BudgetMonthRow &row, const QIcon &icon, bool dark, const QColor &track) {
     const Theme::Status status = themeStatus(row.status);
     auto *button = new BudgetCard;
     button->setObjectName(QStringLiteral("budgetCategoryRow"));
@@ -455,7 +459,7 @@ QPushButton *BudgetsPage::makeCategoryRow(const BudgetMonthRow &row, bool dark, 
     auto *heading = new QHBoxLayout;
     heading->setSpacing(10);
     auto *glyph = new CategoryGlyph;
-    glyph->setIcon(categoryIcon(icons_, row.category));
+    glyph->setIcon(icon);
     heading->addWidget(glyph, 0, Qt::AlignTop);
     auto *names = new QVBoxLayout;
     names->setSpacing(1);
@@ -494,8 +498,6 @@ QPushButton *BudgetsPage::makeCategoryRow(const BudgetMonthRow &row, bool dark, 
 
     for (auto *child : button->findChildren<QWidget *>())
         child->setAttribute(Qt::WA_TransparentForMouseEvents);
-    connect(button, &QPushButton::clicked, this,
-            [this, button, shownRow = row.shownRow] { actions_.openBudget(shownRow, button); });
     return button;
 }
 

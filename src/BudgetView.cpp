@@ -136,6 +136,10 @@ void BudgetView::changeEvent(QEvent *event) {
 }
 
 bool BudgetView::eventFilter(QObject *watched, QEvent *event) {
+    // A tap on Home's pace graph opens Spending; the line has no parts of its own to select.
+    if (watched == homePace_ && event->type() == QEvent::MouseButtonRelease &&
+        static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton)
+        openSpendingMonth(-1);
     // Each sheet enables the pages when it closes, so the decision sheet closing over an
     // editor sheet would free the pages under that editor. They stay disabled while any
     // sheet takes input.

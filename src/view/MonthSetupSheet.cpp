@@ -4,6 +4,8 @@
 #include "ExpenseSheet.h"
 #include "TransactionsPage.h"
 
+#include <QIntValidator>
+
 namespace {
 // A large "$ 0.00" field on a gray card, like the expense sheet's amount.
 QWidget *makeAmountCard(const QString &cardName, const QString &title, QLineEdit *field) {
@@ -69,21 +71,28 @@ void BillRows::setBills(const QVector<BillEntry> &bills) {
 
 QVector<BillEntry> BillRows::bills() const {
     QVector<BillEntry> entries;
-    for (const BillRowFields &row : rows_) entries.append({row.name->text(), row.amount->text()});
+    for (const BillRowFields &row : rows_)
+        entries.append({row.name->text(), row.amount->text(), row.dueDay->text()});
     return entries;
 }
 
 QList<QWidget *> BillRows::focusChain() const {
     QList<QWidget *> chain{addBill_};
-    for (const BillRowFields &row : rows_) chain << row.name << row.amount << row.remove;
+    for (const BillRowFields &row : rows_) chain << row.name << row.amount << row.dueDay << row.remove;
     return chain;
 }
 
 void BillRows::addRow(const BillEntry &bill) {
+    // Two lines, so the due day fits next to the amount on the narrowest window: the name and
+    // remove, then the amount and the day of the month it is due.
     auto *container = new QWidget;
-    auto *row = new QHBoxLayout(container);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(8);
+    auto *lines = new QVBoxLayout(container);
+    lines->setContentsMargins(0, 0, 0, 0);
+    lines->setSpacing(8);
+    auto *nameLine = new QHBoxLayout;
+    nameLine->setSpacing(8);
+    auto *amountLine = new QHBoxLayout;
+    amountLine->setSpacing(8);
     auto *name = new QLineEdit(bill.name);
     name->setProperty("formField", true);
     name->setPlaceholderText(QStringLiteral("Bill name"));
@@ -95,16 +104,26 @@ void BillRows::addRow(const BillEntry &bill) {
     amount->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     amount->setMinimumHeight(44);
     amount->setFixedWidth(112);
+    auto *dueDay = new QLineEdit(bill.dueDay);
+    dueDay->setObjectName(QStringLiteral("billDueDay"));
+    dueDay->setProperty("formField", true);
+    dueDay->setPlaceholderText(QStringLiteral("Due day"));
+    dueDay->setValidator(new QIntValidator(1, 31, dueDay));
+    dueDay->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    dueDay->setMinimumHeight(44);
+    dueDay->setFixedWidth(112);
     auto *remove = new QPushButton(QStringLiteral("✕"));
     remove->setObjectName(QStringLiteral("removeBill"));
     remove->setFixedSize(44, 44);
     remove->setAutoDefault(false);
     remove->setToolTip(QStringLiteral("Remove bill"));
-    // The amount and remove buttons say which bill they belong to.
-    const auto nameFields = [amount, remove](const QString &text) {
+    // The amount, due day and remove buttons say which bill they belong to.
+    const auto nameFields = [amount, dueDay, remove](const QString &text) {
         const QString billName = text.trimmed();
         amount->setAccessibleName(billName.isEmpty() ? QStringLiteral("Bill amount ($)")
                                                      : QStringLiteral("%1 amount ($)").arg(billName));
+        dueDay->setAccessibleName(billName.isEmpty() ? QStringLiteral("Due day of the month")
+                                                     : QStringLiteral("Due day of the month for %1").arg(billName));
         remove->setAccessibleName(billName.isEmpty() ? QStringLiteral("Remove bill")
                                                      : QStringLiteral("Remove %1").arg(billName));
     };
@@ -118,11 +137,15 @@ void BillRows::addRow(const BillEntry &bill) {
         removeRow(container);
         addBill_->setFocus();
     });
-    row->addWidget(name, 1);
-    row->addWidget(amount);
-    row->addWidget(remove);
+    nameLine->addWidget(name, 1);
+    nameLine->addWidget(remove);
+    amountLine->addWidget(amount);
+    amountLine->addWidget(dueDay);
+    amountLine->addStretch(1);
+    lines->addLayout(nameLine);
+    lines->addLayout(amountLine);
     rowsLayout_->addWidget(container);
-    rows_.append({container, name, amount, remove});
+    rows_.append({container, name, amount, dueDay, remove});
     noBills_->setVisible(false);
     updateGeometry();
     notifyChanged();
@@ -152,6 +175,7 @@ MonthSetupSheet::MonthSetupSheet(BudgetController &controller, QWidget *backgrou
     : controller_(controller), view_(parent), pageFeedback_(pageFeedback) {
     const SheetForm form = makeSheetForm(this, QStringLiteral("monthSetupForm"),
                                          QStringLiteral("Set up your month"));
+    setObjectName(QStringLiteral("monthSetupSheet"));
     QVBoxLayout *layout = form.layout;
     cancel_ = form.cancel;
     connect(cancel_, &QPushButton::clicked, this, [this] { sheet_->dismiss(); });
