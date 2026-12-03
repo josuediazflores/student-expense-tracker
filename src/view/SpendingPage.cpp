@@ -1,6 +1,7 @@
 // Spending: income and spend over a week, month, quarter, or year, and where the money went.
 #include "BudgetView.h"
 
+#include "MonthSetupSheet.h"
 #include "SpendingPage.h"
 #include "SpendingWidgets.h"
 #include "Theme.h"
@@ -190,7 +191,9 @@ QWidget *BudgetView::makeSpendingPage() {
     spendingAddIncome_ = new QPushButton(QStringLiteral("Add your income to see this"));
     spendingAddIncome_->setProperty("pageBack", true);
     spendingAddIncome_->setFlat(true);
-    connect(spendingAddIncome_, &QPushButton::clicked, this, [this] { openIncomeSetup(); });
+    connect(spendingAddIncome_, &QPushButton::clicked, this, [this] {
+        monthSetup_->open(spendingAddIncome_, false, MoneySource::Income);
+    });
     totals->addWidget(spendingAddIncome_, 3, 1, Qt::AlignRight);
     layout->addWidget(totalsCard);
 

@@ -3,6 +3,7 @@
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
 #include "ExpenseSheet.h"
+#include "MonthSetupSheet.h"
 #include "SpendingPage.h"
 #include "TransactionsPage.h"
 #include "Theme.h"
@@ -28,8 +29,6 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     pages_->addWidget(budgetOverviewPage_);
     budgetEditorPage_ = makeBudgetEditor();
     pages_->addWidget(budgetEditorPage_);
-    recurringPage_ = makeRecurringPage();
-    pages_->addWidget(recurringPage_);
     layout->addWidget(pages_, 1);
 
     auto *navigation = new NavigationTabs;
@@ -97,9 +96,7 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     mainLayout->addWidget(feedback_);
     mainLayout->addWidget(tabs_, 1);
     expenseSheet_ = new ExpenseSheet(pages_, makeExpenseForm(), this);
-    incomeSetupSheet_ = new ExpenseSheet(pages_, makeIncomeSetupForm(), this,
-                                         QStringLiteral("Set up your month"));
-    incomeSetupSheet_->setDismissHandler([this] { skipIncomeSetup(); });
+    monthSetup_ = new MonthSetupSheet(controller_, pages_, this, feedback_);
     const QSize startupSize(500, 700);
     updateResponsiveLayout(startupSize.width());
     applyAppearance();
@@ -139,7 +136,7 @@ void BudgetView::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
     updateResponsiveLayout(event->size().width());
     const QList<ExpenseSheet *> sheets =
-        QList<ExpenseSheet *>{expenseSheet_, incomeSetupSheet_} + transactionsPage_->sheets();
+        QList<ExpenseSheet *>{expenseSheet_, monthSetup_->sheet()} + transactionsPage_->sheets();
     for (ExpenseSheet *sheet : sheets) {
         if (sheet && sheet->isVisible()) sheet->dock();
     }
@@ -167,20 +164,9 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
     budgetOverviewSource_.clear();
     showHome(screen);
     refreshSpending();
-    while (auto *item = budgetCards_->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
-    QHash<QString, int> categoryCounts;
-    for (const auto &budget : screen.budgets) ++categoryCounts[budget.category.toCaseFolded()];
-    for (int row = 0; row < screen.budgets.size(); ++row) {
-        const auto &budget = screen.budgets.at(row);
-        const bool repeatedCategory = categoryCounts.value(budget.category.toCaseFolded()) > 1;
-        budgetCards_->addWidget(makeBudgetCard(budget, row, repeatedCategory));
-    }
+    budgetsPage_->refresh();
     // Also closes the detail page unless its own save caused this refresh.
     transactionsPage_->refresh();
-    budgetsEmpty_->setVisible(screen.budgets.isEmpty());
 }
 
 void BudgetView::showMessage(const QString &text, bool isError) {
@@ -188,17 +174,14 @@ void BudgetView::showMessage(const QString &text, bool isError) {
     if (expenseSheet_->acceptsInput()) {
         setInlineMessage(expenseFeedback_, text, isError);
         expenseSheet_->positionPanel();
-    } else if (incomeSetupSheet_->acceptsInput()) {
-        setInlineMessage(incomeSetupFeedback_, text, isError);
-        incomeSetupSheet_->positionPanel();
+    } else if (monthSetup_->showMessage(text, isError)) {
+        return;
     } else if (transactionsPage_->showMessage(text, isError)) {
         return;
     } else if (pages_->currentWidget() == budgetEditorPage_) {
         setInlineMessage(editorFeedback_, text, isError);
     } else if (pages_->currentWidget() == budgetOverviewPage_) {
         setInlineMessage(overviewFeedback_, text, isError);
-    } else if (pages_->currentWidget() == recurringPage_) {
-        setInlineMessage(recurringFeedback_, text, isError);
     } else {
         setInlineMessage(feedback_, text, isError);
     }

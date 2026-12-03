@@ -13,10 +13,11 @@
 #include <array>
 
 class BudgetPageStack;
+class BudgetsPage;
 class CategoryGlyph;
 class ExpenseSheet;
-class IncomePlanForm;
 class ExpenseTagStrip;
+class MonthSetupSheet;
 class QButtonGroup;
 class QComboBox;
 class QCheckBox;
@@ -50,7 +51,8 @@ public:
     // Opens the question after the controller call that raised it has returned.
     void askBudgetConflict(const QString &message) override;
     void askDeleteConfirmation(const QString &message) override;
-    // Opens the first-run income sheet after the event loop starts, so the window is shown.
+    // Opens the first-run Set up your month sheet after the event loop starts, so the window
+    // is shown.
     void askIncomeSetup() override;
     // Switches to the Transactions tab and shows it with this filter.
     void openTransactions(const TransactionFilter &filter);
@@ -81,7 +83,6 @@ private:
     void openBudgetOverview(int row, QPushButton *source, bool fromBudgets);
     void closeBudgetOverview();
     QWidget *makeBudgetsPage();
-    QPushButton *makeBudgetCard(const BudgetRow &budget, int row, bool showPeriod);
     QWidget *makeBudgetEditor();
     void openBudgetEditor(int row);
     void cancelBudgetEditor();
@@ -97,15 +98,6 @@ private:
     void addExpenseTag();
     void refreshExpenseTags();
     void showBudgetConflict(const QString &message);
-    QWidget *makeMonthlyMoneyCard();
-    QWidget *makeIncomeSetupForm();
-    void openIncomeSetup();
-    void saveIncomeSetup();
-    void skipIncomeSetup();
-    QWidget *makeRecurringPage();
-    void openRecurringPage();
-    void closeRecurringPage();
-    void saveRecurring();
     void showDeleteConfirmation(const QString &message);
 
     BudgetController &controller_;
@@ -122,21 +114,11 @@ private:
     QLabel *editorFeedback_;
     QLabel *overviewFeedback_;
     QPushButton *saveBudgetAction_;
-    QVBoxLayout *budgetCards_;
     TransactionsPage *transactionsPage_;
     int transactionsTab_ = -1;
     ExpenseSheet *expenseSheet_ = nullptr;
-    ExpenseSheet *incomeSetupSheet_ = nullptr;
-    IncomePlanForm *incomeSetupForm_;
-    QLabel *incomeSetupFeedback_;
-    QWidget *recurringPage_;
-    IncomePlanForm *recurringForm_;
-    QLabel *recurringFeedback_;
-    QLabel *monthlyTotals_;
-    QLabel *leftAfterBills_;
-    QLabel *leftThisMonth_;
-    QLabel *monthlyMoneyHint_;
-    QPushButton *monthlyMoneyAction_;
+    MonthSetupSheet *monthSetup_ = nullptr;
+    BudgetsPage *budgetsPage_ = nullptr;
     QPushButton *budgetOverviewBack_;
     QPointer<QPushButton> budgetOverviewSource_;
     QLabel *budgetOverviewTitle_;
@@ -231,6 +213,5 @@ private:
     QPushButton *recentExpensesAction_;
     QLabel *feedback_;
     QLabel *expenseFeedback_;
-    QWidget *budgetsEmpty_;
     QPalette appearancePalette_;
 };

@@ -313,27 +313,6 @@ void BudgetView::showHome(const BudgetScreen &screen) {
     heroDetail_->setText(hasAllowance ? QStringLiteral("%1 remaining across all budgets").arg(screen.remaining)
                                       : QStringLiteral("No active budgets today"));
 
-    const bool hasPlan = !screen.monthlyIncome.isEmpty() || !screen.monthlyBills.isEmpty();
-    QStringList totals;
-    if (!screen.monthlyIncome.isEmpty())
-        totals << QStringLiteral("Income %1").arg(screen.monthlyIncome);
-    if (!screen.monthlyBills.isEmpty())
-        totals << QStringLiteral("Fixed bills %1").arg(screen.monthlyBills);
-    monthlyTotals_->setText(totals.join(QStringLiteral(" · ")) + QStringLiteral(" per month"));
-    monthlyTotals_->setVisible(hasPlan);
-    leftAfterBills_->setText(QStringLiteral("%1 left after bills").arg(screen.leftAfterBills));
-    leftAfterBills_->setVisible(!screen.leftAfterBills.isEmpty());
-    leftAfterBills_->setProperty("negative", screen.billsExceedIncome);
-    leftAfterBills_->style()->unpolish(leftAfterBills_);
-    leftAfterBills_->style()->polish(leftAfterBills_);
-    leftThisMonth_->setText(QStringLiteral("This month: %1 left after %2 spent")
-                                .arg(screen.leftThisMonth, screen.monthSpending));
-    leftThisMonth_->setVisible(!screen.leftThisMonth.isEmpty());
-    monthlyMoneyHint_->setVisible(!hasPlan);
-    monthlyMoneyAction_->setText(hasPlan ? QStringLiteral("Edit") : QStringLiteral("Add income && bills"));
-    monthlyMoneyAction_->setAccessibleName(hasPlan ? QStringLiteral("Edit income and bills")
-                                                   : QStringLiteral("Add income and bills"));
-
     while (auto *item = activeBudgetRows_->takeAt(0)) {
         delete item->widget();
         delete item;
