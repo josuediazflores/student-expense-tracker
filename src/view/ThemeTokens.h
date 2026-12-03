@@ -14,6 +14,7 @@
 // categoryColor as each page is rebuilt, so the old palette can then be removed.
 
 #include <QColor>
+#include <QHash>
 #include <QLabel>
 #include <QPalette>
 #include <QString>
@@ -122,24 +123,63 @@ inline QLabel *statusBadge(Status status) {
     return badge;
 }
 
-// The picker's categories, then Bills. Every other category, "Other" and "Uncategorized"
-// share the gray.
-inline const QStringList &paletteCategories() {
+// The categories the pickers offer, in picker order. The view may not include the model, so
+// this repeats ruleCategories(); a view test compares the two.
+inline const QStringList &pickerCategories() {
     static const QStringList categories{
-        QStringLiteral("Meal plan"), QStringLiteral("Groceries"), QStringLiteral("Dining out"),
-        QStringLiteral("Transport"), QStringLiteral("School supplies"), QStringLiteral("Bills"),
+        QStringLiteral("Meal plan"),         QStringLiteral("Groceries"),
+        QStringLiteral("Dining out"),        QStringLiteral("Rent & utilities"),
+        QStringLiteral("Transport"),         QStringLiteral("Travel"),
+        QStringLiteral("School supplies"),   QStringLiteral("Shopping"),
+        QStringLiteral("Subscriptions"),     QStringLiteral("Entertainment"),
+        QStringLiteral("Health & wellness"), QStringLiteral("Other"),
     };
     return categories;
 }
 
-// The Okabe-Ito colors, made for colorblind readers. In light mode the orange, pink, sky
-// blue and gray are darkened just enough to reach 3:1 on white and on the canvas; dark
-// mode uses the same hues lightened.
+// The SF Symbol a category shows next to its name; "tag" for Other and any unknown name.
+inline QString categoryIconName(const QString &category) {
+    static const QHash<QString, QString> icons{
+        {QStringLiteral("Meal plan"), QStringLiteral("fork.knife")},
+        {QStringLiteral("Groceries"), QStringLiteral("basket")},
+        {QStringLiteral("Dining out"), QStringLiteral("takeoutbag.and.cup.and.straw")},
+        {QStringLiteral("Rent & utilities"), QStringLiteral("house")},
+        {QStringLiteral("Transport"), QStringLiteral("bus")},
+        {QStringLiteral("Travel"), QStringLiteral("airplane")},
+        {QStringLiteral("School supplies"), QStringLiteral("pencil.and.ruler")},
+        {QStringLiteral("Shopping"), QStringLiteral("bag")},
+        {QStringLiteral("Subscriptions"), QStringLiteral("repeat")},
+        {QStringLiteral("Entertainment"), QStringLiteral("film")},
+        {QStringLiteral("Health & wellness"), QStringLiteral("heart")},
+    };
+    return icons.value(category, QStringLiteral("tag"));
+}
+
+// The categories with a color of their own: the picker's named ones, then Bills. "Other",
+// "Uncategorized" and any unknown name share the gray.
+inline const QStringList &paletteCategories() {
+    static const QStringList categories{
+        QStringLiteral("Meal plan"),         QStringLiteral("Groceries"),
+        QStringLiteral("Dining out"),        QStringLiteral("Rent & utilities"),
+        QStringLiteral("Transport"),         QStringLiteral("Travel"),
+        QStringLiteral("School supplies"),   QStringLiteral("Shopping"),
+        QStringLiteral("Subscriptions"),     QStringLiteral("Entertainment"),
+        QStringLiteral("Health & wellness"), QStringLiteral("Bills"),
+    };
+    return categories;
+}
+
+// The first six colors are the Okabe-Ito set, made for colorblind readers; the new ones were
+// picked to stay at least 12 apart from every other color in Lab distance. In light mode each
+// reaches 3:1 on white and on the canvas; dark mode uses the same hues lightened. Names and
+// icons stay next to the colors, so color is never the only cue.
 inline QColor categoryColor(const QString &category, bool dark) {
-    static const std::array<const char *, 6> light{"#0072B2", "#BB8100", "#009E73",
-                                                   "#C86EA0", "#1C93D7", "#D55E00"};
-    static const std::array<const char *, 6> darkHues{"#3B9AD9", "#F0B84D", "#33C29A",
-                                                      "#DDA0C4", "#8CCDF2", "#F08A3E"};
+    static const std::array<const char *, 12> light{
+        "#0072B2", "#BB8100", "#009E73", "#8B5E3C", "#C86EA0", "#00838F",
+        "#1C93D7", "#7B4FD6", "#B0305C", "#A1309B", "#5E8C00", "#D55E00"};
+    static const std::array<const char *, 12> darkHues{
+        "#3B9AD9", "#F0B84D", "#33C29A", "#C49A6C", "#DDA0C4", "#4DC3CC",
+        "#8CCDF2", "#A98BF0", "#F07098", "#E27AD8", "#9CCB3C", "#F08A3E"};
     const int slot = int(paletteCategories().indexOf(category));
     if (slot < 0) return QColor(dark ? "#64748B" : "#7A8DA7");
     return QColor(dark ? darkHues.at(slot) : light.at(slot));

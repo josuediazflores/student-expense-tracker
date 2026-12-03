@@ -90,3 +90,8 @@ if(BUILD_TESTING)
              COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
                      -P ${CMAKE_SOURCE_DIR}/tests/CheckLayering.cmake)
 endif()
+
+if(BUILD_TESTING)
+    # The palette test compares the view's category list with the model's.
+    target_link_libraries(view_tests PRIVATE budget_model)
+endif()

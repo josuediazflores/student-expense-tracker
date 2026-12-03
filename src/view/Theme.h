@@ -735,12 +735,8 @@ inline QLineEdit *makeExpenseNameEdit() {
 // Both pickers share named categories; expenses can also be left uncategorized.
 inline QComboBox *makeCategoryPicker() {
     auto *picker = new QComboBox;
-    picker->addItem(QIcon::fromTheme(QStringLiteral("fork.knife")), QStringLiteral("Meal plan"));
-    picker->addItem(QIcon::fromTheme(QStringLiteral("basket")), QStringLiteral("Groceries"));
-    picker->addItem(QIcon::fromTheme(QStringLiteral("takeoutbag.and.cup.and.straw")), QStringLiteral("Dining out"));
-    picker->addItem(QIcon::fromTheme(QStringLiteral("bus")), QStringLiteral("Transport"));
-    picker->addItem(QIcon::fromTheme(QStringLiteral("pencil.and.ruler")), QStringLiteral("School supplies"));
-    picker->addItem(QIcon::fromTheme(QStringLiteral("tag")), QStringLiteral("Other"));
+    for (const QString &category : Theme::pickerCategories())
+        picker->addItem(QIcon::fromTheme(Theme::categoryIconName(category)), category);
     return picker;
 }
 
