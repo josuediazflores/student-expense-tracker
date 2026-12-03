@@ -65,7 +65,7 @@ public:
     bool needsIncomeSetup() const;
     // The saved income and bills for editing; empty fields when there are none.
     IncomeForm incomeForm() const;
-    // Empty income text means no regular income. A bill line with no amount is left out, so
+    // Empty income text means no monthly money. A bill line with no amount is left out, so
     // a suggested name the student did not use costs nothing; an amount needs a name.
     bool saveIncomePlan(const QString &incomeText, const QVector<BillEntry> &bills);
     // Records that the setup was answered without income or bills, so it is not asked again.
@@ -172,17 +172,13 @@ public:
     BudgetMonthScreen budgetMonthScreen(int year, int month, const QDate &today) const;
     // The saved monthly plan, for the Set up your month sheet.
     MonthPlanForm monthPlanForm() const;
-    // Saves income (Income only), bills and the monthly budget together, or none of them.
-    // Income needs a monthly income; an allowance saves none. Bill lines follow
-    // saveIncomePlan's rules. An empty monthly budget clears it.
+    // Saves the monthly money and bills together, or neither. Empty money text saves none;
+    // bill lines follow saveIncomePlan's rules.
     bool saveMonthPlan(const MonthPlanEntry &entry);
-    // The sheet's live line under the monthly budget: "You'd save $200.00 a month.", or
-    // "That's $50.00 more than you have after bills." Empty unless every typed amount parses
-    // and there is an income and a monthly budget.
-    QString monthPlanSavings(const QString &incomeText, const QVector<BillEntry> &bills,
-                             const QString &monthlyBudgetText) const;
-    // Income minus bills as plain dollars ("550.00") to pre-fill the monthly budget, or empty
-    // when the amounts don't parse or bills take all of it.
-    QString suggestedMonthlyBudget(const QString &incomeText,
-                                   const QVector<BillEntry> &bills) const;
+    // The sheet's live left-to-budget line for the typed amounts, against the category budgets
+    // counted in year/month. Bill lines follow the save rules. Empty when the money is empty
+    // or any typed amount does not parse.
+    LeftToBudgetPreview previewLeftToBudget(const QString &moneyText,
+                                            const QVector<BillEntry> &bills, int year,
+                                            int month) const;
 };

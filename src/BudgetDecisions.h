@@ -8,6 +8,7 @@
 #include "BudgetModel.h"
 #include "DecimalCents.h"
 
+#include <QDate>
 #include <QSet>
 #include <QString>
 #include <QVector>
@@ -26,16 +27,17 @@ struct BudgetDecision {
     QString askedOn;        // the model's fingerprint when asked
 };
 
-// A new or changed category budget at `index` in `after`: past the monthly budget, spending
-// more than you earn, or lowered below what it has spent. An index
-// past the end of `before` is a new budget.
+// A new or changed category budget at `index` in `after`: lowered below what it has spent, or
+// taking the worst month it touches further below zero left to budget. An index past the end
+// of `before` is a new budget.
 std::optional<BudgetDecision> decideBudgetChange(const BudgetModel &before,
                                                  const BudgetModel &after, qsizetype index,
                                                  const QString &savedMessage);
-// A change to income, bills or the monthly budget: raising the monthly budget, spending more
-// than you earn, a new or higher bill, or income lowered below bills and budget.
+// A change to the monthly money or bills that leaves today's month below zero left to budget,
+// and lower than before (or before had no monthly money).
 std::optional<BudgetDecision> decidePlanChange(const BudgetModel &before, const BudgetModel &after,
-                                               const QString &savedMessage);
+                                               const QString &savedMessage,
+                                               const QDate &today = QDate::currentDate());
 // A new or edited expense at `index` in `after` taking a category over. A budget whose key is in
 // `alreadyAsked` is not asked about again.
 std::optional<BudgetDecision> decideExpenseChange(const BudgetModel &before,

@@ -94,7 +94,7 @@ SpendingReport buildSpendingReport(const BudgetModel &model, PeriodKind kind, co
 
     const auto &plan = model.incomePlan();
     const std::optional<qint64> income =
-        plan ? plan->monthlyIncomeCents : std::optional<qint64>();
+        plan ? plan->monthlyMoneyCents : std::optional<qint64>();
     for (SpendingStep &step : report.steps) {
         step.spend = spendBetween(model.expenses(), step.start, step.end);
         if (income) step.incomeCents = spreadMonthly(*income, step.start, step.end);

@@ -9,6 +9,8 @@
 #include <QDate>
 #include <QVector>
 
+#include <optional>
+
 // One budget whose dates overlap the month. A budget longer than a month counts in full in
 // every month it touches.
 struct BudgetMonthCategory {
@@ -26,15 +28,16 @@ struct BudgetMonthSummary {
     QDate firstDay;
     QDate lastDay;
     MonthTiming timing = MonthTiming::Current;
-    bool hasMonthlyBudget = false;
-    qint64 monthlyBudgetCents = 0;  // the saved one, or the counted budgets added up
     DecimalCents spentCents;        // every expense dated in the month
-    DecimalCents remainingCents;    // monthlyBudgetCents - spentCents; may be negative
     qint64 assignedCents = 0;       // the counted budgets added up
-    qint64 notAssignedCents = 0;    // monthly budget - assigned; 0 without a saved one
+    DecimalCents remainingCents;    // assignedCents - spentCents; may be negative
     double paceFraction = 0;        // the month's days through today, 0 to 1
-    BudgetStatus status = BudgetStatus::OnTrack;
+    BudgetStatus status = BudgetStatus::OnTrack;  // spent against assignedCents
     QVector<BudgetMonthCategory> categories;  // in model order
+    qint64 billsCents = 0;                    // the plan's bills, 0 without a plan
+    std::optional<qint64> monthlyMoneyCents;  // the plan's amount; empty without one
+    // Money - bills - assigned, exact so it cannot overflow; empty without money.
+    std::optional<DecimalCents> leftToBudgetCents;
 };
 
 // Over: spent past the budget. Watch: at least 85% spent, or more than budget * pace.

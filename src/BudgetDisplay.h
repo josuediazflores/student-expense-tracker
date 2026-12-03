@@ -34,9 +34,9 @@ struct BillEntry {
     QString amount;
 };
 
-// The saved income and bills, ready to fill the form again.
+// The saved monthly money and bills, ready to fill the form again.
 struct IncomeForm {
-    QString monthlyIncome;  // plain dollars such as "1200.00"; empty when none was given
+    QString monthlyMoney;  // plain dollars such as "1200.00"; empty when none was given
     QVector<BillEntry> bills;
 };
 
@@ -190,16 +190,21 @@ struct BudgetScreen {
     WeeklySpending weeklySpending;
     QDate asOf;
 
-    // From the income-and-bills setup, per month. Each is empty when the student left it out.
-    QString monthlyIncome;
+    // From the monthly plan. Each is empty when the student left it out.
+    QString monthlyMoney;
     QString monthlyBills;     // fixed bills added up
     QVector<BillRow> bills;   // in the order they were entered
-    QString leftAfterBills;   // income minus fixed bills; needs an income
-    bool billsExceedIncome = false;
-    // This calendar month, measured against income minus bills. Empty without an income.
+    QString leftAfterBills;   // monthly money minus fixed bills; needs monthly money
+    bool billsExceedMoney = false;
+    // This calendar month, measured against monthly money minus bills. Empty without money.
     QString monthSpending;      // every expense dated this month
-    QString leftThisMonth;      // income minus bills minus monthSpending; may be negative
+    QString leftThisMonth;      // money minus bills minus monthSpending; may be negative
     int monthSpendingPercent = 0;
+    // Monthly money minus bills minus this calendar month's category budgets. Empty without
+    // monthly money.
+    QString leftToBudget;      // "$50.00" or "-$40.00"
+    QString leftToBudgetLine;  // "$50.00 left to budget this month" or "$40.00 over your monthly money"
+    bool leftToBudgetNegative = false;
 };
 
 // The user's answer to a duplicate-budget question.
@@ -211,7 +216,7 @@ enum class DeleteChoice { Delete, Cancel };
 // A change that would quietly cost the student something, explained before it is saved.
 struct DecisionPrompt {
     QString title;
-    QString beforeLabel;  // "Monthly savings", "Monthly budget", "Each month", "Groceries left"
+    QString beforeLabel;  // "Left to budget", "Groceries left"
     QString before;       // "$300.00"
     QString after;        // "$250.00", "-$12.40", "$50.00 short"
     QString reason;       // one or two short lines
@@ -237,7 +242,7 @@ public:
     // Asks the user to confirm deleting the item the message names. The answer comes back
     // later through BudgetController::resolveDelete.
     virtual void askDeleteConfirmation(const QString &message) = 0;
-    // Asks for monthly income and fixed bills, right after the student's first budget is
+    // Asks for monthly money and fixed bills, right after the student's first budget is
     // added, unless they already answered. The answer comes back
     // later through BudgetController::saveIncomePlan or skipIncomeSetup.
     virtual void askIncomeSetup() = 0;
@@ -326,9 +331,6 @@ struct BudgetMonthRow {
     BudgetStatus status = BudgetStatus::OnTrack;
 };
 
-// Where a student's money comes from each month.
-enum class MoneySource { Income, Allowance };
-
 // The Budgets tab for one calendar month.
 struct BudgetMonthScreen {
     int year = 0;
@@ -338,45 +340,45 @@ struct BudgetMonthScreen {
     bool isPast = false;
     bool isFuture = false;
 
-    // Summary card.
-    bool hasMonthlyBudget = false;  // false: the monthly budget is the categories added up
-    QString monthlyBudget;          // "$700.00"
-    QString spent;                  // every expense dated in the month, categorized or not
-    QString remaining;              // monthly budget minus spent; "-$20.00" when over
-    QString leftToSpend;            // the ring's center: "$667.50", or "$20.00" when over
-    QString leftToSpendLabel;       // "Left to spend", or "Over budget"
-    QString leftOf;                 // "of $700.00"
-    QString paceLine;  // "That's $41.53/day for the next 16 days.", "Final", "Starts Jan 1"
-    double spentFraction = 0;  // spent / monthly budget, 0 to 1: the ring's slice
-    bool overBudget = false;
+    // Summary card: spending against the month's category budgets added up.
+    QString budgeted;          // "$500.00": the month's category budgets added up
+    QString spent;             // every expense dated in the month, categorized or not
+    QString leftToSpend;       // the ring's center: "$467.50", or "$20.00" when over
+    QString leftToSpendLabel;  // "Left to spend", or "Over budget"
+    QString leftOf;            // "of $500.00 budgeted"
+    QString paceLine;  // "That's $29.21/day for the next 16 days.", "Final", "Starts Jan 1"
+    double spentFraction = 0;  // spent / budgeted, 0 to 1: the ring's slice
+    bool overBudget = false;   // spent is more than budgeted
     BudgetStatus status = BudgetStatus::OnTrack;
+    // Monthly money minus bills minus budgeted. Each is empty without monthly money.
+    QString leftToBudget;      // "$50.00" or "-$40.00"
+    QString leftToBudgetLine;  // "$50.00 left to budget" or "$40.00 over your monthly money"
+    bool leftToBudgetNegative = false;
 
     // Monthly plan card. Empty texts are left out.
-    bool hasPlan = false;  // income, bills or a monthly budget saved
-    MoneySource source = MoneySource::Allowance;  // Income when a monthly income is saved
-    QString income;          // "$1,200.00"
-    QString fixedBills;      // "$650.00"; empty without bills
-    QString leftForSavings;  // income minus bills minus monthly budget; needs income and a monthly budget
-    bool savingsNegative = false;
+    bool hasPlan = false;  // monthly money or bills saved
+    QString monthlyMoney;  // "$1,200.00"
+    QString fixedBills;    // "$650.00"; empty without bills
 
     // Categories card.
     QVector<BudgetMonthRow> categories;  // in the order the budgets were added
-    QString notAssigned;    // "$40.00": the monthly budget no category has; empty without one
-    bool overAssigned = false;  // the categories add up to more than the monthly budget
 };
 
 // The Set up your month sheet's values, ready to fill it again.
 struct MonthPlanForm {
-    MoneySource source = MoneySource::Allowance;
-    QString monthlyIncome;  // plain dollars such as "1200.00"; empty when none was given
+    QString monthlyMoney;  // plain dollars such as "1200.00"; empty when none was given
     QVector<BillEntry> bills;
-    QString monthlyBudget;  // plain dollars; empty when none was set
 };
 
 // What the Set up your month sheet sends, exactly as typed.
 struct MonthPlanEntry {
-    MoneySource source = MoneySource::Allowance;
-    QString incomeText;  // ignored for an allowance
+    QString moneyText;  // empty saves no monthly money
     QVector<BillEntry> bills;
-    QString monthlyBudgetText;  // empty clears the monthly budget
+};
+
+// The month sheet's live line, for the month it was opened for.
+struct LeftToBudgetPreview {
+    QString line;    // "$50.00 left to budget" or "$40.00 over your monthly money"; empty when the amount is empty or does not parse
+    QString detail;  // "$1,200.00 − $650.00 in bills − $500.00 in December budgets"; bills part left out without bills
+    bool negative = false;
 };

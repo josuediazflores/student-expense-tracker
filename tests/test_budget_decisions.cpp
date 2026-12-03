@@ -150,7 +150,7 @@ TEST_CASE("scenario 1: a new category budget past the monthly money asks before 
     CHECK(p.after == S("-$50.00"));
     CHECK(p.afterIsNegative);
     CHECK(p.reason == S("Groceries would be $50 more than your monthly money has room for."));
-    CHECK(p.fitAmount.isEmpty());  // only set once Go back is answered? no: it is on the prompt
+    CHECK(p.fitAmount == S("950.00"));
     CHECK(p.leftLabel == S("Go back"));
     CHECK(p.rightLabel == S("Budget it anyway"));
     // Nothing was saved while the question is open.

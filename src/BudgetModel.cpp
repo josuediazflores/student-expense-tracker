@@ -196,9 +196,9 @@ bool BudgetModel::setIncomePlan(const IncomePlan &plan, QString *error) {
         if (error) *error = message;
         return false;
     };
-    if (plan.monthlyIncomeCents && *plan.monthlyIncomeCents < 0)
-        return reject(QStringLiteral("Monthly income cannot be negative."));
-    IncomePlan cleaned{plan.monthlyIncomeCents, {}};
+    if (plan.monthlyMoneyCents && *plan.monthlyMoneyCents < 0)
+        return reject(QStringLiteral("Monthly money cannot be negative."));
+    IncomePlan cleaned{plan.monthlyMoneyCents, {}};
     qint64 total = 0;
     for (const FixedBill &bill : plan.bills) {
         const QString name = bill.name.trimmed();
@@ -417,16 +417,6 @@ bool BudgetModel::setBuiltInRuleEnabled(const QString &matchText, bool enabled, 
     }
     disabledBuiltInRules_.removeAll(spelled);
     if (!enabled) disabledBuiltInRules_.append(spelled);
-    if (error) error->clear();
-    return true;
-}
-
-bool BudgetModel::setMonthlyBudgetCents(std::optional<qint64> cents, QString *error) {
-    if (cents && *cents <= 0) {
-        if (error) *error = QStringLiteral("Monthly budget must be more than $0.00.");
-        return false;
-    }
-    monthlyBudgetCents_ = cents;
     if (error) error->clear();
     return true;
 }

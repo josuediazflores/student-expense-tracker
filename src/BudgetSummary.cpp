@@ -78,12 +78,16 @@ BudgetMonthSummary buildBudgetMonth(const BudgetModel &model, int year, int mont
         summary.categories.append(category);
     }
 
-    summary.hasMonthlyBudget = model.monthlyBudgetCents().has_value();
-    summary.monthlyBudgetCents =
-        summary.hasMonthlyBudget ? *model.monthlyBudgetCents() : summary.assignedCents;
-    summary.notAssignedCents =
-        summary.hasMonthlyBudget ? summary.monthlyBudgetCents - summary.assignedCents : 0;
-    summary.remainingCents = DecimalCents(summary.monthlyBudgetCents) - summary.spentCents;
-    summary.status = budgetStatus(summary.spentCents, summary.monthlyBudgetCents, summary.paceFraction);
+    summary.remainingCents = DecimalCents(summary.assignedCents) - summary.spentCents;
+    summary.status = budgetStatus(summary.spentCents, summary.assignedCents, summary.paceFraction);
+
+    if (const std::optional<IncomePlan> &plan = model.incomePlan()) {
+        summary.billsCents = plan->billsCents();
+        summary.monthlyMoneyCents = plan->monthlyMoneyCents;
+    }
+    if (summary.monthlyMoneyCents)
+        summary.leftToBudgetCents = DecimalCents(*summary.monthlyMoneyCents) -
+                                    DecimalCents(summary.billsCents) -
+                                    DecimalCents(summary.assignedCents);
     return summary;
 }

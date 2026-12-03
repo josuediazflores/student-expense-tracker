@@ -27,10 +27,11 @@ struct FixedBill {
     qint64 amountCents;
 };
 
-// What the student told the first-run setup, per month. Both parts are optional: a student
-// on an irregular allowance has no monthly income, and some students have no fixed bills.
+// What the student told the first-run setup, per month. Both parts are optional: some
+// students give no amount, and some have no fixed bills.
 struct IncomePlan {
-    std::optional<qint64> monthlyIncomeCents;
+    // Income, allowance, or the most the student wants to spend each month; empty when not given.
+    std::optional<qint64> monthlyMoneyCents;
     QVector<FixedBill> bills;
 
     qint64 billsCents() const;
@@ -68,12 +69,12 @@ public:
     static std::optional<qint64> parseBudgetAmount(const QString &amountDollars,
                                                    QString *error = nullptr);
     // The same parsing for any whole-cent amount; `label` names it in error messages, such
-    // as "Monthly income".
+    // as "Monthly money".
     static std::optional<qint64> parseWholeCents(const QString &amountDollars,
                                                  const QString &label, QString *error = nullptr);
 
-    // Empty until the first-run setup is answered. A skipped setup is a plan with no income
-    // and no bills, so the app knows not to ask again.
+    // Empty until the first-run setup is answered. A skipped setup is a plan with no monthly
+    // money and no bills, so the app knows not to ask again.
     const std::optional<IncomePlan> &incomePlan() const { return incomePlan_; }
     // Rejects a negative amount, a bill without a name, and bills that add up past qint64.
     bool setIncomePlan(const IncomePlan &plan, QString *error = nullptr);
@@ -164,14 +165,4 @@ private:
     DecimalCents spendingCents_;
     QVector<CategoryRule> rules_;
     QStringList disabledBuiltInRules_;
-
-public:
-    // What the student plans to spend each month, shared by their category budgets. Empty
-    // until they set one; then the monthly budget is the category budgets added up.
-    const std::optional<qint64> &monthlyBudgetCents() const { return monthlyBudgetCents_; }
-    // Rejects an amount of zero or less. std::nullopt clears it.
-    bool setMonthlyBudgetCents(std::optional<qint64> cents, QString *error = nullptr);
-
-private:
-    std::optional<qint64> monthlyBudgetCents_;
 };
