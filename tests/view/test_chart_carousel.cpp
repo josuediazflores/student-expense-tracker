@@ -444,7 +444,9 @@ TEST_CASE("Graph card: a long title wraps instead of widening the card") {
     CHECK(title->text() == full);
     CHECK(title->wordWrap());
     CHECK(title->width() <= carousel.width());
-    CHECK(title->height() <= 2 * title->fontMetrics().lineSpacing() + 4);
+    // Nothing is clipped: the label is tall enough for the whole wrapped title, and it did wrap.
+    CHECK(title->height() >= title->heightForWidth(title->width()));
+    CHECK(title->height() > title->fontMetrics().lineSpacing());
     CHECK(title->accessibleName() == full);
 }
 

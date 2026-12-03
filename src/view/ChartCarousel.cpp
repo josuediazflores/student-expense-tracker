@@ -117,8 +117,10 @@ ChartCarousel::ChartCarousel(QWidget *parent) : QWidget(parent) {
     titleFont.setPointSize(17);
     titleFont.setBold(true);
     title_->setFont(titleFont);
-    // A long title is shortened with "…" rather than widening the card past the phone.
-    title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    // A long title wraps onto a second line rather than widening the card past the phone.
+    title_->setWordWrap(true);
+    title_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
     title_->setMinimumWidth(0);
     title_->installEventFilter(this);
     header->addWidget(title_, 1);
@@ -330,7 +332,7 @@ void ChartCarousel::updateChrome() {
     const bool any = current_ >= 0;
     const bool several = pages_.size() > 1;
     title_->setAccessibleName(any ? pages_.at(current_).title : QString());
-    elideTitle();
+    title_->setText(title_->accessibleName());
     const bool isDefault = any && !defaultId_.isEmpty() && currentId() == defaultId_;
     picker_->setVisible(several);
     star_->setVisible(several);
@@ -387,6 +389,15 @@ void ChartCarousel::fitHeight() {
     for (const Page &page : pages_)
         tallest = std::max({tallest, page.chart->sizeHint().height(), page.chart->minimumHeight()});
     viewport_->setFixedHeight(tallest);
+    // Reserve room for the longest title at this width, so the graphs and dots stay put
+    // when a swipe lands on a title that wraps differently.
+    int titleHeight = 0;
+    for (const Page &page : pages_)
+        titleHeight = std::max(titleHeight, title_->fontMetrics()
+                                                .boundingRect(0, 0, title_->width(), 0,
+                                                              Qt::TextWordWrap, page.title)
+                                                .height());
+    title_->setFixedHeight(titleHeight);
 }
 
 void ChartCarousel::watch(QObject *object) {
@@ -405,12 +416,6 @@ QScrollBar *ChartCarousel::sidewaysScroller(QObject *target, int dx) const {
             return bar;
     }
     return nullptr;
-}
-
-void ChartCarousel::elideTitle() {
-    const QString full = title_->accessibleName();
-    title_->setText(title_->fontMetrics().elidedText(full, Qt::ElideRight, title_->width()));
-    title_->setToolTip(title_->text() == full ? QString() : full);
 }
 
 bool ChartCarousel::handleWheel(QObject *target, QWheelEvent *event) {
@@ -465,7 +470,7 @@ bool ChartCarousel::eventFilter(QObject *watched, QEvent *event) {
         break;
     case QEvent::Resize:
         if (watched == viewport_) layoutStrip();
-        if (watched == title_) elideTitle();
+        if (watched == title_) fitHeight();
         break;
     case QEvent::Wheel:
         return handleWheel(watched, static_cast<QWheelEvent *>(event));

@@ -87,7 +87,7 @@ private:
     // Makes index current and slides there, starting at velocity.
     void changeTo(int index, double velocity);
     void layoutStrip();
-    // Sizes the card to its tallest graph.
+    // Sizes the card to its tallest graph and longest title.
     void fitHeight();
     // Slides to a graph on a spring that starts at velocity (pixels per second), so a
     // flick carries on at the finger's speed.
@@ -101,7 +101,6 @@ private:
     // A sideways move of dx over target: the scroll bar of a graph that can still scroll that
     // way (it takes the move before the card does), or null.
     QScrollBar *sidewaysScroller(QObject *target, int dx) const;
-    void elideTitle();
     bool handleWheel(QObject *target, QWheelEvent *event);
 
     QVector<Page> pages_;
