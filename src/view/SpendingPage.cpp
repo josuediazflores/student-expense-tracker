@@ -188,13 +188,12 @@ QWidget *BudgetView::makeSpendingPage() {
     totalRow(1, QStringLiteral("Income"), &spendingIncomeLabel_, &spendingIncome_);
     totalRow(2, QStringLiteral("Total spend"), &spendingSpendLabel_, &spendingSpend_);
     totalRow(3, QStringLiteral("Net income"), &spendingNetLabel_, &spendingNet_);
-    spendingAddIncome_ = new QPushButton(QStringLiteral("Add your income to see this"));
+    spendingAddIncome_ = new QPushButton(QStringLiteral("Add your monthly money"));
     spendingAddIncome_->setProperty("pageBack", true);
     spendingAddIncome_->setFlat(true);
     connect(spendingAddIncome_, &QPushButton::clicked, this, [this] {
-        // A saved income hides this button, so the focus goes to the period choice after.
-        monthSetup_->open(spendingAddIncome_, false, MoneySource::Income,
-                          spendingPeriods_->checkedButton());
+        // A saved amount hides this button, so the focus goes to the period choice after.
+        monthSetup_->open(spendingAddIncome_, false, spendingPeriods_->checkedButton());
     });
     totals->addWidget(spendingAddIncome_, 3, 1, Qt::AlignRight);
     layout->addWidget(totalsCard);

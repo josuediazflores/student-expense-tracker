@@ -111,14 +111,14 @@ void BudgetView::applyAppearance() {
         QWidget#balanceCard QLabel[negative="true"], QWidget#budgetOverviewSummary QLabel[negative="true"] {
             color: #ffa8a3;
         }
-        QWidget#quickExpenseAmountCard, QWidget#incomeAmountCard, QWidget#budgetAmountCard {
+        QWidget#quickExpenseAmountCard, QWidget#monthlyMoneyCard {
             background: @fill; border-radius: 12px;
         }
-        QLineEdit#monthlyIncome, QLineEdit#monthlyBudgetField {
+        QLineEdit#monthlyMoney {
             background: @fill; color: palette(text); border: 1px solid @fill;
             border-radius: 6px; padding: 0 3px;
         }
-        QLineEdit#monthlyIncome:focus, QLineEdit#monthlyBudgetField:focus { border-color: @accent; }
+        QLineEdit#monthlyMoney:focus { border-color: @accent; }
         QLineEdit {
             background: @fill; color: palette(text);
             border: 1px solid @fill; border-radius: 9px; padding: 0 10px;

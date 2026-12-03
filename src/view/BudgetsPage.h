@@ -12,7 +12,7 @@ class RingChart;
 struct BudgetsPageActions {
     std::function<void(int shownRow, QPushButton *source)> openBudget;
     std::function<void()> addBudget;
-    std::function<void(QWidget *source)> editPlan;
+    std::function<void(QWidget *source, const QDate &month)> editPlan;  // month: the first day of the shown month
 };
 
 class BudgetsPage : public QWidget {
@@ -42,23 +42,20 @@ private:
     RingChart *ring_;
     QLabel *leftOf_;
     QLabel *pace_;
-    QLabel *monthlyBudget_;
+    QLabel *budgeted_;
     QLabel *spent_;
-    QLabel *remaining_;
+    QLabel *leftToBudgetLabel_;
+    QLabel *leftToBudget_;
+    QLabel *leftToBudgetLine_;
     QHBoxLayout *statusSlot_;
 
     QPushButton *planEdit_;
     QWidget *planPrompt_;
-    QLabel *planIncomeLabel_;
-    QLabel *planIncome_;
+    QLabel *planMoneyLabel_;
+    QLabel *planMoney_;
     QLabel *planBillsLabel_;
     QLabel *planBills_;
-    QLabel *planBudgetLabel_;
-    QLabel *planBudget_;
-    QLabel *planSavingsLabel_;
-    QLabel *planSavings_;
 
     QVBoxLayout *rows_;
-    QLabel *notAssigned_;
     QWidget *empty_;
 };

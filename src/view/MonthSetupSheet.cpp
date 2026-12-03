@@ -4,8 +4,6 @@
 #include "ExpenseSheet.h"
 #include "TransactionsPage.h"
 
-#include <QButtonGroup>
-
 namespace {
 // A large "$ 0.00" field on a gray card, like the expense sheet's amount.
 QWidget *makeAmountCard(const QString &cardName, const QString &title, QLineEdit *field) {
@@ -154,131 +152,81 @@ MonthSetupSheet::MonthSetupSheet(BudgetController &controller, QWidget *backgrou
     : controller_(controller), view_(parent), pageFeedback_(pageFeedback) {
     const SheetForm form = makeSheetForm(this, QStringLiteral("monthSetupForm"),
                                          QStringLiteral("Set up your month"));
-    layout_ = form.layout;
+    QVBoxLayout *layout = form.layout;
     cancel_ = form.cancel;
     connect(cancel_, &QPushButton::clicked, this, [this] { sheet_->dismiss(); });
-    layout_->addWidget(makeHint(QStringLiteral("Choose what you plan to spend each month. Your "
-                                               "category budgets share it.")));
 
-    auto *question = makeLabel(QStringLiteral("How do you get money each month?"), 13, true);
-    question->setWordWrap(true);
-    layout_->addWidget(question);
-    auto *choices = new QWidget;
-    choices->setObjectName(QStringLiteral("monthSourceChoices"));
-    auto *choiceRow = new QHBoxLayout(choices);
-    choiceRow->setContentsMargins(3, 3, 3, 3);
-    choiceRow->setSpacing(2);
-    auto *group = new QButtonGroup(choices);
-    const auto makeChoice = [&](const QString &name, const QString &text, const QString &meaning) {
-        auto *button = new QPushButton(text);
-        button->setObjectName(name);
-        button->setProperty("periodSegment", true);
-        button->setCheckable(true);
-        button->setAutoDefault(false);
-        button->setMinimumHeight(40);
-        button->setAccessibleName(QStringLiteral("%1: %2").arg(text, meaning));
-        group->addButton(button);
-        choiceRow->addWidget(button, 1);
-        return button;
-    };
-    sourceIncome_ = makeChoice(QStringLiteral("monthSourceIncome"), QStringLiteral("Income"),
-                               QStringLiteral("a job or paycheck"));
-    sourceAllowance_ = makeChoice(QStringLiteral("monthSourceAllowance"), QStringLiteral("Allowance"),
-                                  QStringLiteral("family, aid or savings"));
-    connect(sourceIncome_, &QPushButton::clicked, this, [this] { setSource(MoneySource::Income); });
-    connect(sourceAllowance_, &QPushButton::clicked, this,
-            [this] { setSource(MoneySource::Allowance); });
-    layout_->addWidget(choices);
-    sourceHint_ = makeHint();
-    layout_->addWidget(sourceHint_);
-
-    income_ = new QLineEdit;
-    income_->setObjectName(QStringLiteral("monthlyIncome"));
-    incomeSection_ = makeAmountCard(QStringLiteral("incomeAmountCard"),
-                                    QStringLiteral("Monthly income"), income_);
-    layout_->addWidget(incomeSection_);
-    connect(income_, &QLineEdit::textChanged, this, [this] {
-        updateBudgetSuggestion();
-        updateSavings();
-    });
+    money_ = new QLineEdit;
+    money_->setObjectName(QStringLiteral("monthlyMoney"));
+    layout->addWidget(makeAmountCard(QStringLiteral("monthlyMoneyCard"),
+                                     QStringLiteral("Monthly money"), money_));
+    auto *help = makeHint(QStringLiteral("This can be your income, your allowance, or the most you "
+                                         "want to spend this month."));
+    help->setObjectName(QStringLiteral("monthlyMoneyHelp"));
+    layout->addWidget(help);
+    connect(money_, &QLineEdit::textChanged, this, &MonthSetupSheet::updatePreview);
 
     bills_ = new BillRows;
     bills_->setChangeHandler([this] {
-        updateBudgetSuggestion();
-        updateSavings();
+        updatePreview();
         updateTabOrder();
-        sheet_->positionPanel();
     });
-    layout_->addWidget(bills_);
+    layout->addWidget(bills_);
 
-    budgetSection_ = new QWidget;
-    auto *budgetLayout = new QVBoxLayout(budgetSection_);
-    budgetLayout->setContentsMargins(0, 0, 0, 0);
-    budgetLayout->setSpacing(6);
-    budget_ = new QLineEdit;
-    budget_->setObjectName(QStringLiteral("monthlyBudgetField"));
-    budgetLayout->addWidget(makeAmountCard(QStringLiteral("budgetAmountCard"),
-                                           QStringLiteral("Monthly budget"), budget_));
-    budgetHint_ = makeHint();
-    budgetLayout->addWidget(budgetHint_);
-    savings_ = makeLabel(QString(), 12, true);
-    savings_->setObjectName(QStringLiteral("monthSavingsLine"));
-    savings_->setTextFormat(Qt::PlainText);
-    savings_->setWordWrap(true);
-    budgetLayout->addWidget(savings_);
-    layout_->addWidget(budgetSection_);
-    connect(budget_, &QLineEdit::textChanged, this, &MonthSetupSheet::updateSavings);
-    // Clearing the field hands it back to the suggestion.
-    connect(budget_, &QLineEdit::textEdited, this,
-            [this](const QString &text) { budgetEdited_ = !text.isEmpty(); });
+    leftToBudget_ = makeLabel(QString(), 12, true);
+    leftToBudget_->setObjectName(QStringLiteral("monthLeftToBudget"));
+    leftToBudget_->setTextFormat(Qt::PlainText);
+    leftToBudget_->setWordWrap(true);
+    leftToBudget_->hide();
+    layout->addWidget(leftToBudget_);
+    leftToBudgetDetail_ = makeHint();
+    leftToBudgetDetail_->setObjectName(QStringLiteral("monthLeftToBudgetDetail"));
+    leftToBudgetDetail_->setTextFormat(Qt::PlainText);
+    leftToBudgetDetail_->hide();
+    layout->addWidget(leftToBudgetDetail_);
 
     feedback_ = makeFeedbackLabel(QStringLiteral("monthSetupFeedback"));
-    layout_->addWidget(feedback_);
+    layout->addWidget(feedback_);
     save_ = makeButton(QStringLiteral("Save"), true);
     save_->setObjectName(QStringLiteral("saveMonthSetup"));
     save_->setMinimumHeight(44);
     connect(save_, &QPushButton::clicked, this, &MonthSetupSheet::save);
-    connect(income_, &QLineEdit::returnPressed, this, &MonthSetupSheet::save);
-    connect(budget_, &QLineEdit::returnPressed, this, &MonthSetupSheet::save);
-    layout_->addWidget(save_);
+    connect(money_, &QLineEdit::returnPressed, this, &MonthSetupSheet::save);
+    layout->addWidget(save_);
     skip_ = makeButton(QStringLiteral("Skip for now"));
     skip_->setObjectName(QStringLiteral("skipMonthSetup"));
     skip_->setProperty("pageBack", true);
     skip_->setFlat(true);
     skip_->setAutoDefault(false);
     connect(skip_, &QPushButton::clicked, this, &MonthSetupSheet::skip);
-    layout_->addWidget(skip_, 0, Qt::AlignHCenter);
+    layout->addWidget(skip_, 0, Qt::AlignHCenter);
 
     sheet_ = new ExpenseSheet(background, this, parent, QStringLiteral("Set up your month"));
     sheet_->setDismissHandler([this] {
         if (firstRun_) skip();
         else sheet_->dismiss();
     });
-    setSource(MoneySource::Allowance);
 }
 
-void MonthSetupSheet::open(QWidget *source, bool firstRun, std::optional<MoneySource> choose,
-                           QWidget *afterSave) {
+void MonthSetupSheet::open(QWidget *source, bool firstRun, QWidget *afterSave, const QDate &month) {
     if (sheet_->isVisible()) return;
     firstRun_ = firstRun;
     afterSave_ = afterSave;
+    month_ = month.isValid() ? month : QDate::currentDate();
     const MonthPlanForm form = controller_.monthPlanForm();
-    income_->setText(form.monthlyIncome);
+    money_->setText(form.monthlyMoney);
     // Suggested names cost nothing: a bill left without an amount is not saved.
     bills_->setBills(firstRun && form.bills.isEmpty()
                          ? QVector<BillEntry>{{QStringLiteral("Rent"), QString()},
                                               {QStringLiteral("Utilities"), QString()},
                                               {QStringLiteral("Phone"), QString()}}
                          : form.bills);
-    budget_->setText(form.monthlyBudget);
-    budgetEdited_ = !form.monthlyBudget.isEmpty();
-    setSource(choose.value_or(form.source));
     cancel_->setVisible(!firstRun);
     skip_->setVisible(firstRun);
     setInlineMessage(feedback_, {}, false);
-    QWidget *firstField = this->source() == MoneySource::Income ? static_cast<QWidget *>(income_)
-                                                                 : sourceAllowance_;
-    sheet_->open(source, firstField);
+    updatePreview();
+    updateTabOrder();
+    sheet_->open(source, money_);
 }
 
 bool MonthSetupSheet::showMessage(const QString &text, bool isError) {
@@ -288,67 +236,41 @@ bool MonthSetupSheet::showMessage(const QString &text, bool isError) {
     return true;
 }
 
-MoneySource MonthSetupSheet::source() const {
-    return sourceIncome_->isChecked() ? MoneySource::Income : MoneySource::Allowance;
-}
-
-void MonthSetupSheet::setSource(MoneySource source) {
-    const bool income = source == MoneySource::Income;
-    (income ? sourceIncome_ : sourceAllowance_)->setChecked(true);
-    sourceHint_->setText(income ? QStringLiteral("Money from a job or paycheck.")
-                                : QStringLiteral("Money from family, financial aid or savings."));
-    incomeSection_->setVisible(income);
-    budgetHint_->setText(income ? QStringLiteral("What you plan to spend. It starts at your income "
-                                                 "minus bills.")
-                                : QStringLiteral("Your allowance: what you can spend each month."));
-    // Income: income, bills, then the budget they leave. Allowance: the budget comes first
-    // and the bills are optional.
-    layout_->removeWidget(budgetSection_);
-    layout_->insertWidget(layout_->indexOf(income ? static_cast<QWidget *>(bills_) : incomeSection_) + 1,
-                          budgetSection_);
-    updateBudgetSuggestion();
-    updateSavings();
-    updateTabOrder();
-    sheet_->positionPanel();
-}
-
-void MonthSetupSheet::updateBudgetSuggestion() {
-    if (source() != MoneySource::Income || budgetEdited_) return;
-    budget_->setText(controller_.suggestedMonthlyBudget(income_->text(), bills_->bills()));
-}
-
-void MonthSetupSheet::updateSavings() {
-    // An allowance has no income to save from.
-    const QString incomeText = source() == MoneySource::Income ? income_->text() : QString();
-    savings_->setText(controller_.monthPlanSavings(incomeText, bills_->bills(), budget_->text()));
-    if (savings_->isHidden() == savings_->text().isEmpty()) return;
-    savings_->setVisible(!savings_->text().isEmpty());
-    // The panel fits its form, so it grows or shrinks with the line.
+void MonthSetupSheet::updatePreview() {
+    // Empty while the amount is empty or does not parse, which hides both lines.
+    const LeftToBudgetPreview preview = controller_.previewLeftToBudget(
+        money_->text(), bills_->bills(), month_.year(), month_.month());
+    leftToBudget_->setText(preview.line);
+    leftToBudget_->setProperty("negative", preview.negative);
+    leftToBudget_->style()->unpolish(leftToBudget_);
+    leftToBudget_->style()->polish(leftToBudget_);
+    leftToBudgetDetail_->setText(preview.detail);
+    leftToBudget_->setVisible(!preview.line.isEmpty());
+    leftToBudgetDetail_->setVisible(!preview.detail.isEmpty());
+    // The panel fits its form, so it grows or shrinks with the lines.
     sheet_->positionPanel();
 }
 
 void MonthSetupSheet::updateTabOrder() {
-    // Tab follows what shows on screen, which changes when the budget moves or a bill is added.
-    QList<QWidget *> chain{cancel_, sourceIncome_, sourceAllowance_, income_};
-    if (source() == MoneySource::Income) chain << bills_->focusChain() << budget_;
-    else chain << budget_ << bills_->focusChain();
-    chain << save_ << skip_;
+    // Tab follows what shows on screen, which changes when a bill is added.
+    QList<QWidget *> chain{cancel_, money_};
+    chain << bills_->focusChain() << save_ << skip_;
     for (qsizetype i = 1; i < chain.size(); ++i) QWidget::setTabOrder(chain.at(i - 1), chain.at(i));
 }
 
 void MonthSetupSheet::save() {
     if (!sheet_->acceptsInput()) return;
-    // A decision that keeps the plan returns to the monthly budget, the amount it is about.
-    view_->expectDecision(budget_, [this](DecisionChoice choice) {
+    // A decision that keeps the plan returns to the monthly money, the amount it is about.
+    view_->expectDecision(money_, [this](DecisionChoice choice) {
         const bool saved = controller_.resolveDecision(choice);
         if (saved) closeAfterSave();
         return saved;
     });
-    if (controller_.saveMonthPlan({source(), income_->text(), bills_->bills(), budget_->text()})) {
+    if (controller_.saveMonthPlan({money_->text(), bills_->bills()})) {
         closeAfterSave();
     } else {
-        // Back to the path's first field, with the error showing below the form.
-        (source() == MoneySource::Income ? income_ : budget_)->setFocus();
+        // Back to the money field, with the error showing below the form.
+        money_->setFocus();
     }
 }
 

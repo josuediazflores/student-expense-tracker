@@ -115,6 +115,7 @@ QWidget *BudgetView::makeHomePage() {
     allowanceHeading_ = makeLabel({}, 13, true);
     heroAmount_ = makeLabel({}, 42, true);
     heroDetail_ = makeLabel({}, 12, false, true);
+    heroDetail_->setObjectName(QStringLiteral("homeHeroDetail"));
     heroDetail_->setWordWrap(true);
     balance->addWidget(allowanceHeading_);
     balance->addWidget(heroAmount_);
@@ -310,11 +311,26 @@ QWidget *BudgetView::makeActiveBudgetRow(const ActiveBudgetRow &budget) {
 
 void BudgetView::showHome(const BudgetScreen &screen) {
     const bool hasAllowance = !screen.dailyAllowance.isEmpty();
+    const bool hasMoney = !screen.leftToBudget.isEmpty();
+    // With no active budgets there is no daily allowance, so the hero shows what is left to
+    // budget instead.
+    const bool showLeftToBudget = hasMoney && !hasAllowance;
     allowanceHeading_->setText(hasAllowance ? QStringLiteral("Available to spend today")
-                                           : QStringLiteral("Remaining budget"));
-    heroAmount_->setText(hasAllowance ? screen.dailyAllowance : screen.remaining);
-    heroDetail_->setText(hasAllowance ? QStringLiteral("%1 remaining across all budgets").arg(screen.remaining)
-                                      : QStringLiteral("No active budgets today"));
+                               : showLeftToBudget ? QStringLiteral("Left to budget")
+                                                  : QStringLiteral("Remaining budget"));
+    heroAmount_->setText(hasAllowance ? screen.dailyAllowance
+                         : showLeftToBudget ? screen.leftToBudget
+                                            : screen.remaining);
+    heroDetail_->setText(!hasAllowance ? QStringLiteral("No active budgets today")
+                         : hasMoney ? screen.leftToBudgetLine
+                                    : QStringLiteral("%1 remaining across all budgets").arg(screen.remaining));
+    const auto setNegative = [](QLabel *label, bool negative) {
+        label->setProperty("negative", negative);
+        label->style()->unpolish(label);
+        label->style()->polish(label);
+    };
+    setNegative(heroAmount_, showLeftToBudget && screen.leftToBudgetNegative);
+    setNegative(heroDetail_, hasAllowance && hasMoney && screen.leftToBudgetNegative);
 
     while (auto *item = activeBudgetRows_->takeAt(0)) {
         delete item->widget();

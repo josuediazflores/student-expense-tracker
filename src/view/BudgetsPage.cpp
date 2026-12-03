@@ -160,7 +160,9 @@ QWidget *BudgetView::makeBudgetsPage() {
         controller_,
         {[this](int row, QPushButton *source) { openBudgetOverview(row, source, true); },
          [this] { openBudgetEditor(-1); },
-         [this](QWidget *source) { monthSetup_->open(source, false); }});
+         [this](QWidget *source, const QDate &month) {
+             monthSetup_->open(source, false, nullptr, month);
+         }});
     scroll->setWidget(budgetsPage_);
     return scroll;
 }
@@ -277,7 +279,7 @@ QWidget *BudgetsPage::makeSummaryCard() {
     layout->addWidget(makeLabel(QStringLiteral("Summary"), 17, true));
     ring_ = new RingChart;
     ring_->setObjectName(QStringLiteral("budgetSummaryRing"));
-    ring_->setAccessibleName(QStringLiteral("Monthly budget used"));
+    ring_->setAccessibleName(QStringLiteral("Budgets used"));
     ring_->setFixedSize(176, 176);
     layout->addWidget(ring_, 0, Qt::AlignHCenter);
     leftOf_ = makeLabel(QString(), 12, false, true);
@@ -293,14 +295,22 @@ QWidget *BudgetsPage::makeSummaryCard() {
     layout->addSpacing(4);
 
     auto *grid = makeAmountGrid();
-    addAmountRow(grid, 0, QStringLiteral("Monthly budget"), nullptr, &monthlyBudget_);
+    addAmountRow(grid, 0, QStringLiteral("Budgeted"), nullptr, &budgeted_);
     addAmountRow(grid, 1, QStringLiteral("Spent"), nullptr, &spent_);
-    addAmountRow(grid, 2, QStringLiteral("Remaining"), nullptr, &remaining_);
+    addAmountRow(grid, 2, QStringLiteral("Left to budget"), &leftToBudgetLabel_, &leftToBudget_);
+    leftToBudget_->setObjectName(QStringLiteral("budgetLeftToBudget"));
     // The badge is rebuilt with each status, so it sits in a slot of its own.
     statusSlot_ = new QHBoxLayout;
     statusSlot_->setContentsMargins(0, 0, 0, 0);
-    grid->addLayout(statusSlot_, 2, 1, Qt::AlignLeft | Qt::AlignVCenter);
+    grid->addLayout(statusSlot_, 1, 1, Qt::AlignLeft | Qt::AlignVCenter);
     layout->addLayout(grid);
+    leftToBudgetLine_ = makeLabel(QString(), 12, true);
+    leftToBudgetLine_->setObjectName(QStringLiteral("budgetLeftToBudgetLine"));
+    leftToBudgetLine_->setTextFormat(Qt::PlainText);
+    leftToBudgetLine_->setWordWrap(true);
+    // Shown only when the month is over its money, so it is always red.
+    leftToBudgetLine_->setProperty("negative", true);
+    layout->addWidget(leftToBudgetLine_);
     return card;
 }
 
@@ -308,12 +318,12 @@ QWidget *BudgetsPage::makePlanCard() {
     auto *card = new QWidget;
     auto *layout = makeCardLayout(card, QStringLiteral("monthlyPlanCard"));
     auto *heading = new QHBoxLayout;
-    heading->addWidget(makeLabel(QStringLiteral("Monthly plan"), 17, true), 1);
+    heading->addWidget(makeLabel(QStringLiteral("Monthly money"), 17, true), 1);
     planEdit_ = new QPushButton;
     planEdit_->setObjectName(QStringLiteral("monthlyPlanEdit"));
     planEdit_->setProperty("pageBack", true);
     planEdit_->setFlat(true);
-    connect(planEdit_, &QPushButton::clicked, this, [this] { actions_.editPlan(planEdit_); });
+    connect(planEdit_, &QPushButton::clicked, this, [this] { actions_.editPlan(planEdit_, month_); });
     heading->addWidget(planEdit_);
     layout->addLayout(heading);
 
@@ -321,18 +331,17 @@ QWidget *BudgetsPage::makePlanCard() {
     auto *prompt = new QVBoxLayout(planPrompt_);
     prompt->setContentsMargins(0, 0, 0, 0);
     prompt->setSpacing(2);
-    prompt->addWidget(makeLabel(QStringLiteral("Set a monthly budget"), 13, true));
-    auto *hint = makeLabel(QStringLiteral("Say how you get money each month and how much you plan "
-                                          "to spend. Your categories share it."), 12, false, true);
+    prompt->addWidget(makeLabel(QStringLiteral("Add your monthly money"), 13, true));
+    auto *hint = makeLabel(QStringLiteral("Your income, your allowance, or the most you want to "
+                                          "spend this month. Bills and budgets come out of it."),
+                           12, false, true);
     hint->setWordWrap(true);
     prompt->addWidget(hint);
     layout->addWidget(planPrompt_);
 
     auto *grid = makeAmountGrid();
-    addAmountRow(grid, 0, QStringLiteral("Income"), &planIncomeLabel_, &planIncome_);
+    addAmountRow(grid, 0, QStringLiteral("Monthly money"), &planMoneyLabel_, &planMoney_);
     addAmountRow(grid, 1, QStringLiteral("Fixed bills"), &planBillsLabel_, &planBills_);
-    addAmountRow(grid, 2, QStringLiteral("Monthly budget"), &planBudgetLabel_, &planBudget_);
-    addAmountRow(grid, 3, QStringLiteral("Left for savings"), &planSavingsLabel_, &planSavings_);
     layout->addLayout(grid);
     return card;
 }
@@ -357,12 +366,6 @@ QWidget *BudgetsPage::makeCategoriesCard() {
     hint->setWordWrap(true);
     empty->addWidget(hint);
     layout->addWidget(empty_);
-
-    notAssigned_ = makeLabel(QString(), 12, false, true);
-    notAssigned_->setObjectName(QStringLiteral("budgetNotAssigned"));
-    notAssigned_->setTextFormat(Qt::PlainText);
-    notAssigned_->setWordWrap(true);
-    layout->addWidget(notAssigned_);
     return card;
 }
 
@@ -389,10 +392,15 @@ void BudgetsPage::fillSummary(const BudgetMonthScreen &screen, bool dark, const 
     ring_->setColors({Theme::statusColor(status, dark)}, track, mutedColor(dark));
     leftOf_->setText(screen.leftOf);
     pace_->setText(screen.paceLine);
-    monthlyBudget_->setText(screen.monthlyBudget);
+    budgeted_->setText(screen.budgeted);
     spent_->setText(screen.spent);
-    remaining_->setText(screen.remaining);
-    setNegative(remaining_, screen.overBudget);
+    leftToBudgetLabel_->setVisible(!screen.leftToBudget.isEmpty());
+    leftToBudget_->setVisible(!screen.leftToBudget.isEmpty());
+    leftToBudget_->setText(screen.leftToBudget);
+    setNegative(leftToBudget_, screen.leftToBudgetNegative);
+    // Only an over-budgeted month needs the sentence; the row above shows the amount.
+    leftToBudgetLine_->setText(screen.leftToBudgetNegative ? screen.leftToBudgetLine : QString());
+    leftToBudgetLine_->setVisible(screen.leftToBudgetNegative && !screen.leftToBudgetLine.isEmpty());
     while (auto *item = statusSlot_->takeAt(0)) {
         delete item->widget();
         delete item;
@@ -404,17 +412,14 @@ void BudgetsPage::fillPlan(const BudgetMonthScreen &screen) {
     planEdit_->setText(screen.hasPlan ? QStringLiteral("Edit") : QStringLiteral("Set up"));
     planEdit_->setAccessibleName(screen.hasPlan ? QStringLiteral("Edit monthly plan")
                                                 : QStringLiteral("Set up your month"));
-    planPrompt_->setVisible(!screen.hasMonthlyBudget);
+    planPrompt_->setVisible(screen.monthlyMoney.isEmpty());
     const auto showRow = [](QLabel *label, QLabel *amount, const QString &text) {
         amount->setText(text);
         label->setVisible(!text.isEmpty());
         amount->setVisible(!text.isEmpty());
     };
-    showRow(planIncomeLabel_, planIncome_, screen.income);
+    showRow(planMoneyLabel_, planMoney_, screen.monthlyMoney);
     showRow(planBillsLabel_, planBills_, screen.fixedBills);
-    showRow(planBudgetLabel_, planBudget_, screen.hasMonthlyBudget ? screen.monthlyBudget : QString());
-    showRow(planSavingsLabel_, planSavings_, screen.leftForSavings);
-    setNegative(planSavings_, screen.savingsNegative);
 }
 
 void BudgetsPage::fillCategories(const BudgetMonthScreen &screen, bool dark, const QColor &track) {
@@ -425,12 +430,6 @@ void BudgetsPage::fillCategories(const BudgetMonthScreen &screen, bool dark, con
     for (const BudgetMonthRow &row : screen.categories)
         rows_->addWidget(makeCategoryRow(row, dark, track));
     empty_->setVisible(screen.categories.isEmpty());
-    notAssigned_->setText(screen.overAssigned
-                              ? QStringLiteral("Categories are %1 over the monthly budget")
-                                    .arg(screen.notAssigned)
-                              : QStringLiteral("Not assigned yet: %1").arg(screen.notAssigned));
-    setNegative(notAssigned_, screen.overAssigned);
-    notAssigned_->setVisible(!screen.notAssigned.isEmpty());
 }
 
 QPushButton *BudgetsPage::makeCategoryRow(const BudgetMonthRow &row, bool dark, const QColor &track) {
