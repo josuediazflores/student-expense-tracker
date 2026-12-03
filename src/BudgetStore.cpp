@@ -122,18 +122,27 @@ bool upgradeSchema(QSqlDatabase &db, int fromVersion, QString *error) {
 // older builds never read or delete these tables, so they can still open and save the file
 // and leave the plan in place. IF NOT EXISTS because every load runs this.
 bool ensureIncomeTables(QSqlDatabase &db, QString *error) {
-    return run(db,
-               QStringLiteral("CREATE TABLE IF NOT EXISTS income_plan("
-                              "id INTEGER PRIMARY KEY CHECK(id = 1),"
-                              " monthly_income_cents INTEGER"
-                              " CHECK(monthly_income_cents IS NULL OR monthly_income_cents >= 0))"),
-               error) &&
-           run(db,
-               QStringLiteral("CREATE TABLE IF NOT EXISTS fixed_bills("
-                              "position INTEGER PRIMARY KEY,"
-                              " name TEXT NOT NULL CHECK(length(name) > 0),"
-                              " amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0))"),
-               error);
+    if (!run(db,
+             QStringLiteral("CREATE TABLE IF NOT EXISTS income_plan("
+                            "id INTEGER PRIMARY KEY CHECK(id = 1),"
+                            " monthly_income_cents INTEGER"
+                            " CHECK(monthly_income_cents IS NULL OR monthly_income_cents >= 0))"),
+             error) ||
+        !run(db,
+             QStringLiteral("CREATE TABLE IF NOT EXISTS fixed_bills("
+                            "position INTEGER PRIMARY KEY,"
+                            " name TEXT NOT NULL CHECK(length(name) > 0),"
+                            " amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0))"),
+             error))
+        return false;
+
+    // Due days came later, so every file gets the column here, with no due days in old rows.
+    QSqlQuery columns(db);
+    if (!columns.exec(QStringLiteral("PRAGMA table_info(fixed_bills)")))
+        return fail(error, columns.lastError().text());
+    while (columns.next())
+        if (columns.value(1).toString() == QLatin1String("due_day")) return true;
+    return run(db, QStringLiteral("ALTER TABLE fixed_bills ADD COLUMN due_day INTEGER"), error);
 }
 
 // The first free backup name: the plain one, else one stamped with the time, else that
@@ -296,13 +305,22 @@ bool readIncomePlan(QSqlDatabase &db, BudgetModel &model,
         }
         QSqlQuery bills(db);
         if (!bills.exec(
-                QStringLiteral("SELECT name, amount_cents FROM fixed_bills ORDER BY position")))
+                QStringLiteral(
+                    "SELECT name, amount_cents, due_day FROM fixed_bills ORDER BY position")))
             return fail(error, bills.lastError().text());
         while (bills.next()) {
             const QVariant cents = bills.value(1);
             if (cents.typeId() != QMetaType::LongLong)
                 return fail(error, rejected + QStringLiteral("A bill is not whole cents."));
-            plan.bills.append({bills.value(0).toString(), cents.toLongLong()});
+            std::optional<int> dueDay;
+            const QVariant day = bills.value(2);
+            if (!day.isNull()) {
+                if (day.typeId() != QMetaType::LongLong || day.toLongLong() < 1 ||
+                    day.toLongLong() > 31)
+                    return fail(error, rejected + QStringLiteral("A due day is not from 1 to 31."));
+                dueDay = day.toInt();
+            }
+            plan.bills.append({bills.value(0).toString(), cents.toLongLong(), dueDay});
         }
         if (bills.lastError().isValid()) return fail(error, bills.lastError().text());
     }
@@ -325,12 +343,15 @@ bool writeIncomePlan(QSqlDatabase &db, const std::optional<IncomePlan> &plan, QS
     if (!insertPlan.exec()) return fail(error, insertPlan.lastError().text());
     QSqlQuery insertBill(db);
     if (!insertBill.prepare(QStringLiteral(
-            "INSERT INTO fixed_bills(position, name, amount_cents) VALUES(?, ?, ?)")))
+            "INSERT INTO fixed_bills(position, name, amount_cents, due_day) VALUES(?, ?, ?, ?)")))
         return fail(error, insertBill.lastError().text());
     for (qsizetype i = 0; i < plan->bills.size(); ++i) {
         insertBill.bindValue(0, static_cast<qint64>(i));
         insertBill.bindValue(1, plan->bills.at(i).name);
         insertBill.bindValue(2, plan->bills.at(i).amountCents);
+        // A null QVariant binds as SQL NULL: no due day.
+        insertBill.bindValue(3, plan->bills.at(i).dueDay ? QVariant(*plan->bills.at(i).dueDay)
+                                                         : QVariant(QMetaType(QMetaType::Int)));
         if (!insertBill.exec()) return fail(error, insertBill.lastError().text());
     }
     return true;

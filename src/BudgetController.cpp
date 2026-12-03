@@ -5,6 +5,7 @@
 #include "BudgetStore.h"
 #include "BudgetSummary.h"
 #include "CategoryRules.h"
+#include "ControllerFormat.h"
 #include "DecimalCents.h"
 #include "ExpenseAmountFilter.h"
 #include "SpendingReport.h"
@@ -25,7 +26,7 @@
 static_assert(kExpenseNameMaxLength == maxExpenseNameLength,
               "the expense name field must allow exactly what the Model accepts");
 
-namespace {
+namespace ControllerFormat {
 QString formatDate(const QDate &date) {
     return date.toString(QStringLiteral("MMM d, yyyy"));
 }
@@ -39,21 +40,6 @@ QString shortPeriod(const QDate &start, const QDate &end) {
                                              ? QStringLiteral("d") : QStringLiteral("MMM d"));
     return QStringLiteral("%1–%2").arg(startLabel, endLabel);
 }
-
-int scaledBarPercent(const DecimalCents &total, const DecimalCents &largest) {
-    if (total == 0) return 0;
-    if (total == largest) return 100;
-    const double share = total.toString().toDouble() / largest.toString().toDouble();
-    return std::isfinite(share) ? qBound(1, static_cast<int>(100.0 * share), 99) : 1;
-}
-
-// A chart's top tick and its half, rounded to 1, 2, 2.5, or 5 times a power of ten so the
-// tallest bar sits in the upper half.
-struct ChartScale {
-    double top = 0;
-    QString topTick;
-    QString middleTick;
-};
 
 ChartScale chartScale(double peakDollars, const QLocale &currency) {
     const double half = qMax(0.01, peakDollars / 2.0);
@@ -70,47 +56,11 @@ ChartScale chartScale(double peakDollars, const QLocale &currency) {
     };
     return {2 * midpoint, tick(2 * midpoint), tick(midpoint)};
 }
+}  // namespace ControllerFormat
 
-WeeklySpending summarizeWeeklySpending(const QVector<Expense> &expenses, const QDate &today,
-                                       const QLocale &currency) {
-    constexpr int daysInWeek = 7;
-    constexpr int dayCount = WeeklySpending::weekCount * daysInWeek;
-    const QDate firstDay = today.addDays(1 - dayCount);
-    std::array<DecimalCents, WeeklySpending::weekCount> totals;
-    DecimalCents total;
-    for (const Expense &expense : expenses) {
-        const qint64 day = firstDay.daysTo(expense.date);
-        if (day < 0 || day >= dayCount) continue;
-        auto &week = totals.at(day / daysInWeek);
-        week = week + expense.amountCents;
-        total = total + expense.amountCents;
-    }
+using namespace ControllerFormat;
 
-    WeeklySpending chart;
-    chart.period = shortPeriod(firstDay, today);
-    chart.total = formatMoney(total);
-    chart.hasSpending = total != 0;
-
-    // Only the grid and bar heights use approximate values. Currency labels stay exact.
-    const auto peak = std::max_element(totals.cbegin(), totals.cend());
-    const ChartScale scale = chartScale(peak->toDollarsString().toDouble(), currency);
-    const double ceiling = scale.top;
-    chart.middleTick = scale.middleTick;
-    chart.topTick = scale.topTick;
-
-    for (int index = 0; index < WeeklySpending::weekCount; ++index) {
-        const QDate start = firstDay.addDays(index * daysInWeek);
-        const auto &amount = totals.at(index);
-        chart.weeks.at(index) = {
-            start.toString(QStringLiteral("MMM d")),
-            QStringLiteral("%1 to %2").arg(formatDate(start), formatDate(start.addDays(daysInWeek - 1))),
-            formatMoney(amount),
-            qMin(1.0, amount.toDollarsString().toDouble() / ceiling),
-        };
-    }
-    return chart;
-}
-
+namespace {
 QString formatPeriod(const Budget &budget) {
     return formatDate(budget.startDate) + QStringLiteral(" to ") + formatDate(budget.endDate);
 }
@@ -156,17 +106,25 @@ QString perDay(qint64 cents) {
     return QStringLiteral("%1/day").arg(formatMoney(DecimalCents(cents)));
 }
 
-// How a budget stands against its matching spending, as view-ready text.
-struct BudgetStanding {
-    DecimalCents spent;
-    QString spending;  // "$71.15 of $80.00 spent"
-    QString balance;   // "$8.85 left" or "$4.00 over"
-    bool overBudget;
-    int percent;       // of the amount spent, capped at 100
-    bool nearLimit;    // at least kNearLimitPercent spent but not over
-};
+// A bill's typed due day: empty is none, otherwise a whole number from 1 to 31. False, with
+// the error set, for anything else.
+bool parseDueDay(const QString &text, const QString &billName, std::optional<int> *dueDay,
+                 QString *error) {
+    const QString trimmed = text.trimmed();
+    dueDay->reset();
+    if (trimmed.isEmpty()) return true;
+    bool isNumber = false;
+    const int day = trimmed.toInt(&isNumber);
+    if (!isNumber || day < 1 || day > 31) {
+        *error = QStringLiteral("Enter a due day from 1 to 31 for %1.").arg(billName);
+        return false;
+    }
+    *dueDay = day;
+    return true;
+}
+}  // namespace
 
-// "$50.00 left to budget" plus `suffix`, or "$40.00 over your monthly money".
+namespace ControllerFormat {
 QString leftToBudgetLine(const DecimalCents &left, const QString &suffix) {
     if (left.isNegative())
         return QStringLiteral("%1 over your monthly money").arg(formatMoney(DecimalCents() - left));
@@ -186,8 +144,6 @@ BudgetStanding standingOf(const Budget &budget, const QVector<Expense> &expenses
             overBudget, percent, !overBudget && percent >= kNearLimitPercent};
 }
 
-// What can be spent each day from today through the budget's last day, both included,
-// without going over. Rounded down to whole cents so following it never overspends.
 qint64 dailyAllowanceCents(const BudgetStanding &standing, const Budget &budget,
                            const QDate &today) {
     const DecimalCents left = DecimalCents(budget.amountCents) - standing.spent;
@@ -199,7 +155,7 @@ qint64 dailyAllowanceCents(const BudgetStanding &standing, const Budget &budget,
     if (point >= 0) cents.truncate(point);
     return cents.toLongLong() / daysLeft;
 }
-}
+}  // namespace ControllerFormat
 
 BudgetController::BudgetController(BudgetModel &model) : model_(model) {}
 
@@ -284,31 +240,6 @@ bool BudgetController::deleteAllData(QString *error) {
     return true;
 }
 
-DailySpendingWeek BudgetController::dailySpending(const QDate &ending) const {
-    const QDate first = ending.addDays(-6);
-    DailySpendingWeek week;
-    week.period = shortPeriod(first, ending);
-    if (first.year() == ending.year()) week.period += ending.toString(QStringLiteral(", yyyy"));
-    std::array<DecimalCents, 7> totals;
-    DecimalCents sum;
-    for (const Expense &expense : model_.expenses()) {
-        if (expense.date < first) {
-            week.hasEarlier = true;
-        } else if (expense.date <= ending) {
-            auto &day = totals.at(first.daysTo(expense.date));
-            day = day + expense.amountCents;
-            sum = sum + expense.amountCents;
-        }
-    }
-    week.total = formatMoney(sum);
-    const auto peak = *std::max_element(totals.begin(), totals.end());
-    for (int i = 0; i < 7; ++i) {
-        week.days[i] = {first.addDays(i).toString(QStringLiteral("ddd d")),
-                        formatMoney(totals[i]), scaledBarPercent(totals[i], peak)};
-    }
-    return week;
-}
-
 BudgetScreen BudgetController::screen() const {
     BudgetScreen result;
     const qint64 totalBudget = model_.totalCents();
@@ -321,7 +252,6 @@ BudgetScreen BudgetController::screen() const {
     // Per day is display-only and keeps the existing rounded-currency behaviour.
     const QLocale usEnglish(QLocale::English, QLocale::UnitedStates);
     const QDate today = QDate::currentDate();
-    result.weeklySpending = summarizeWeeklySpending(model_.expenses(), today, usEnglish);
     result.asOf = today;
     const auto budgetOrder = shownBudgetOrder();
     const auto &budgets = model_.budgets();
@@ -637,7 +567,8 @@ IncomeForm BudgetController::incomeForm() const {
     if (!plan) return form;
     if (plan->monthlyMoneyCents) form.monthlyMoney = plainDollars(*plan->monthlyMoneyCents);
     for (const FixedBill &bill : plan->bills)
-        form.bills.append({bill.name, plainDollars(bill.amountCents)});
+        form.bills.append({bill.name, plainDollars(bill.amountCents),
+                           bill.dueDay ? QString::number(*bill.dueDay) : QString()});
     return form;
 }
 
@@ -662,8 +593,9 @@ bool BudgetController::saveIncomePlan(const QString &incomeText,
             break;
         }
         const auto cents = BudgetModel::parseWholeCents(entry.amount, name, &error);
-        parsed = cents.has_value();
-        if (cents) plan.bills.append({name, *cents});
+        std::optional<int> dueDay;
+        parsed = cents.has_value() && parseDueDay(entry.dueDay, name, &dueDay, &error);
+        if (parsed) plan.bills.append({name, *cents, dueDay});
     }
     BudgetModel next = model_;
     if (!parsed || !next.setIncomePlan(plan, &error)) return commitAndShow(false, error, {});
@@ -1387,8 +1319,9 @@ std::optional<IncomePlan> parseMonthPlan(const MonthPlanEntry &entry, QString *e
             return std::nullopt;
         }
         const auto cents = BudgetModel::parseWholeCents(bill.amount, name, error);
-        if (!cents) return std::nullopt;
-        plan.bills.append({name, *cents});
+        std::optional<int> dueDay;
+        if (!cents || !parseDueDay(bill.dueDay, name, &dueDay, error)) return std::nullopt;
+        plan.bills.append({name, *cents, dueDay});
     }
     return plan;
 }

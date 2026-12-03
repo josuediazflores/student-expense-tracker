@@ -25,7 +25,12 @@ struct Budget {
 struct FixedBill {
     QString name;  // trimmed, never empty
     qint64 amountCents;
+    std::optional<int> dueDay;  // day of the month, 1 to 31; empty when the student gave none
 };
+
+// The next date a bill with this due day falls due, counting today: the due day in today's
+// month, or in the next month once it has passed. A day past a month's end means its last day.
+QDate nextDueDate(int dueDay, const QDate &today);
 
 // What the student told the first-run setup, per month. Both parts are optional: some
 // students give no amount, and some have no fixed bills.

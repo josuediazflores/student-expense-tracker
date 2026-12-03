@@ -191,6 +191,15 @@ qint64 IncomePlan::billsCents() const {
     return total;
 }
 
+QDate nextDueDate(int dueDay, const QDate &today) {
+    const auto inMonth = [dueDay](const QDate &anyDayOfMonth) {
+        return QDate(anyDayOfMonth.year(), anyDayOfMonth.month(),
+                     qMin(dueDay, anyDayOfMonth.daysInMonth()));
+    };
+    const QDate thisMonth = inMonth(today);
+    return thisMonth >= today ? thisMonth : inMonth(today.addMonths(1));
+}
+
 bool BudgetModel::setIncomePlan(const IncomePlan &plan, QString *error) {
     auto reject = [error](const QString &message) {
         if (error) *error = message;
@@ -205,10 +214,12 @@ bool BudgetModel::setIncomePlan(const IncomePlan &plan, QString *error) {
         if (name.isEmpty()) return reject(QStringLiteral("Give each bill a name."));
         if (bill.amountCents < 0)
             return reject(QStringLiteral("%1 cannot be negative.").arg(name));
+        if (bill.dueDay && (*bill.dueDay < 1 || *bill.dueDay > 31))
+            return reject(QStringLiteral("%1's due day must be from 1 to 31.").arg(name));
         if (bill.amountCents > std::numeric_limits<qint64>::max() - total)
             return reject(QStringLiteral("Fixed bills add up to too much."));
         total += bill.amountCents;
-        cleaned.bills.append({name, bill.amountCents});
+        cleaned.bills.append({name, bill.amountCents, bill.dueDay});
     }
     incomePlan_ = cleaned;
     if (error) error->clear();

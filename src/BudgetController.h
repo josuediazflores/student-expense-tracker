@@ -31,7 +31,8 @@ public:
     // Saves the empty budget before clearing the screen or discarding pending actions.
     bool deleteAllData(QString *error = nullptr);
     BudgetScreen screen() const;
-    DailySpendingWeek dailySpending(const QDate &ending) const;
+    // Everything Home shows for the given day: hero, weeks, pace, Upcoming, Recent, Budgets.
+    HomeScreen homeScreen(const QDate &today) const;
     // The first day of the same kind of period, moves steps earlier (moves < 0) or later.
     QDate shiftSpendingPeriod(SpendingPeriod period, const QDate &anchor, int moves) const;
     // The Spending page for the period of this kind that holds anchor. selected picks one

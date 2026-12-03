@@ -95,3 +95,5 @@ if(BUILD_TESTING)
     # The palette test compares the view's category list with the model's.
     target_link_libraries(view_tests PRIVATE budget_model)
 endif()
+target_sources(budget_charts PRIVATE src/view/HomeCharts.cpp)
+target_sources(budget_controller PRIVATE src/HomeScreen.cpp)

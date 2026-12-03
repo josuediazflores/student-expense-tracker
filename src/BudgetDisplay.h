@@ -32,6 +32,7 @@ struct BudgetForm {
 struct BillEntry {
     QString name;
     QString amount;
+    QString dueDay;  // "5"; empty means no due day
 };
 
 // The saved monthly money and bills, ready to fill the form again.
@@ -92,24 +93,13 @@ struct ActiveBudgetRow {
     bool nearLimit = false;  // at least 80% spent but not over
 };
 
-struct DailySpendingRow {
-    QString day;
-    QString amount;
-    int percentOfPeak = 0;
-};
-
-struct DailySpendingWeek {
-    QString period;
-    QString total;
-    bool hasEarlier = false;
-    std::array<DailySpendingRow, 7> days;
-};
-
 struct WeeklySpendingBar {
     QString startLabel;
     QString period;
     QString amount;
     double fraction = 0;
+    QDate start;    // the Sunday the week begins
+    QString title;  // the Spending page's Week title, "Nov 29–Dec 5"
 };
 
 struct WeeklySpending {
@@ -199,7 +189,6 @@ struct BudgetScreen {
     int spendingPercent = 0;
     QVector<ActiveBudgetRow> activeBudgets;  // soonest end date first
     QString dailyAllowance;  // the active budgets' allowances added up; empty when none
-    WeeklySpending weeklySpending;
     QDate asOf;
 
     // From the monthly plan. Each is empty when the student left it out.
@@ -393,4 +382,42 @@ struct LeftToBudgetPreview {
     QString line;    // "$50.00 left to budget" or "$40.00 over your monthly money"; empty when the amount is empty or does not parse
     QString detail;  // "$1,200.00 − $650.00 in bills − $500.00 in December budgets"; bills part left out without bills
     bool negative = false;
+};
+
+// A fixed bill on Home's Upcoming card.
+struct UpcomingBillRow {
+    QString name;
+    QString amount;  // "$650.00"
+    QString due;     // "Due today", "Due tomorrow", "Due Fri, Dec 5", or "Monthly, no due date set"
+    QDate dueDate;   // invalid without a due day
+};
+
+// Home's burn-up graph for the calendar month that holds today.
+struct PaceGraph {
+    QString title;              // "December 2026"
+    int dayCount = 0;           // days in the month
+    QVector<double> spent;      // running total in dollars, one per day from day 1 to today
+    QVector<double> lastMonth;  // running total for every day of last month; empty if it had no spending
+    double target = 0;          // the month's plan in dollars; 0 when there is none
+    QString targetName;         // "$500.00 budgeted" or "$550.00 monthly money after bills"; empty without a target
+    QString spentSoFar;         // "$412.30"
+    QString paceLine;           // "$87.50 under pace", "$12.00 over pace", "On pace"; empty without a target
+    bool overPace = false;
+    double top = 0;             // the chart's top gridline in dollars
+    QString topTick, middleTick;
+    QString firstDay, lastDay;  // "Dec 1", "Dec 31"
+};
+
+// Everything Home shows, worked out for one day, so the view does no number logic of its own.
+struct HomeScreen {
+    QDate today;
+    QString heroHeading, heroAmount, heroDetail;
+    bool heroNegative = false, detailNegative = false;
+    QString weekHeading, weekAmount;  // empty without active budgets
+    WeeklySpending weeks;             // four Sunday–Saturday weeks, this one last
+    PaceGraph pace;
+    QVector<UpcomingBillRow> upcoming;
+    bool hasBills = false;
+    QVector<TransactionRow> recent;          // at most 5, newest first, none dated after today
+    QVector<BudgetMonthRow> closestBudgets;  // at most 3 of this month's, closest to limit first
 };
