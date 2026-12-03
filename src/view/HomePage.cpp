@@ -24,11 +24,17 @@ void clearRows(QLayout *rows) {
     }
 }
 
-// Word joiners around an en dash stop a date range from wrapping inside itself; a screen reader
-// still gets the plain text.
-void setUnbrokenDash(QLabel *label, const QString &text) {
+// Joiners and no-break spaces keep a date like "Nov 29\u2013Dec 5" on one line; screen readers get plain text.
+void setUnbrokenDate(QLabel *label, const QString &text) {
     QString joined = text;
     joined.replace(QChar(0x2013), QStringLiteral("\u2060\u2013\u2060"));
+    const int separator = joined.lastIndexOf(QStringLiteral(" \u00b7 "));
+    if (separator >= 0) {
+        const int dateStart = separator + 3;
+        QString date = joined.mid(dateStart);
+        date.replace(QChar(' '), QChar(0x00A0));
+        joined = joined.left(dateStart) + date;
+    }
     label->setText(joined);
     label->setAccessibleName(text);
 }
@@ -345,12 +351,12 @@ QPushButton *BudgetView::makeHomeBudgetRow(const BudgetMonthRow &row, bool dark,
 void BudgetView::showHome(const BudgetScreen &screen) {
     const HomeScreen home = controller_.homeScreen(screen.asOf);
     homeToday_ = home.today;
-    setUnbrokenDash(heroHeading_, home.heroHeading);
+    setUnbrokenDate(heroHeading_, home.heroHeading);
     heroAmount_->setText(home.heroAmount);
     heroDetail_->setText(home.heroDetail);
     setNegative(heroAmount_, home.heroNegative);
     setNegative(heroDetail_, home.detailNegative);
-    setUnbrokenDash(weekHeading_, home.weekHeading);
+    setUnbrokenDate(weekHeading_, home.weekHeading);
     weekAmount_->setText(home.weekAmount);
     weekHeading_->setVisible(!home.weekHeading.isEmpty());
     weekAmount_->setVisible(!home.weekHeading.isEmpty());
