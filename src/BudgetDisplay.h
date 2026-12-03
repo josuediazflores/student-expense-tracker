@@ -208,6 +208,23 @@ enum class ConflictChoice { UpdateExisting, ChooseAnotherCategory, Cancel };
 // The user's answer to a delete confirmation.
 enum class DeleteChoice { Delete, Cancel };
 
+// A change that would quietly cost the student something, explained before it is saved.
+struct DecisionPrompt {
+    QString title;
+    QString beforeLabel;  // "Monthly savings", "Monthly budget", "Each month", "Groceries left"
+    QString before;       // "$300.00"
+    QString after;        // "$250.00", "-$12.40", "$50.00 short"
+    QString reason;       // one or two short lines
+    QString leftLabel;
+    QString rightLabel;   // applies the change
+    bool afterIsNegative = false;
+    QString fitAmount;            // plain dollars Left puts back in the editor; empty otherwise
+    bool leftOpensBudget = false; // Left also opens the Budgets tab
+};
+
+// The answer to a decision. Dismiss is closing the sheet: nothing changes.
+enum class DecisionChoice { Left, Right, Dismiss };
+
 // The controller pushes updates through this interface; the Model never sees it.
 class BudgetDisplay {
 public:
@@ -224,6 +241,9 @@ public:
     // added, unless they already answered. The answer comes back
     // later through BudgetController::saveIncomePlan or skipIncomeSetup.
     virtual void askIncomeSetup() = 0;
+    // Explains a change before it is saved. Nothing is saved until the answer comes back
+    // through BudgetController::resolveDecision.
+    virtual void askDecision(const DecisionPrompt &prompt) = 0;
 };
 
 // What the Transactions page shows. Every part is optional; an empty filter shows everything.

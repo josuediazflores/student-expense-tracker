@@ -54,7 +54,8 @@ TEST_CASE("a budget that is used up or over allows nothing more per day") {
     REQUIRE(controller.createBudget("Dining out", "20", kToday, kToday.addDays(9)));
     REQUIRE(controller.createBudget("Groceries", "20", kToday, kToday.addDays(9)));
     REQUIRE(controller.addExpense("20", kToday, "Dining out"));
-    REQUIRE(controller.addExpense("25.50", kToday, "Groceries"));
+    CHECK_FALSE(controller.addExpense("25.50", kToday, "Groceries"));  // takes it over: asks
+    REQUIRE(controller.resolveDecision(DecisionChoice::Left));
 
     const BudgetScreen screen = controller.screen();
     CHECK(activeRow(screen, "Dining out").dailyAllowance == "$0.00/day");
@@ -70,7 +71,8 @@ TEST_CASE("Home adds up the active budgets' allowances and leaves out the rest")
     REQUIRE(controller.createBudget("Dining out", "5", kToday, kToday.addDays(9)));   // over
     REQUIRE(controller.createBudget("Meal plan", "900", kToday.addDays(1), kToday.addDays(30)));
     REQUIRE(controller.createBudget("Other", "70", kToday.addDays(-30), kToday.addDays(-1)));
-    REQUIRE(controller.addExpense("6", kToday, "Dining out"));
+    CHECK_FALSE(controller.addExpense("6", kToday, "Dining out"));  // takes it over: asks
+    REQUIRE(controller.resolveDecision(DecisionChoice::Left));
 
     const BudgetScreen screen = controller.screen();
     CHECK(screen.activeBudgets.size() == 3);

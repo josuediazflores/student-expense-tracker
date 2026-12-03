@@ -177,7 +177,8 @@ TEST_CASE("Home shows currently active budgets by end date and their matching sp
     REQUIRE(controller.createBudget("Transport", "10", yesterday, today));
     REQUIRE(controller.createBudget("Dining out", "40", tomorrow, tomorrow));
     REQUIRE(controller.addExpense("18.125", today, " groceries "));
-    REQUIRE(controller.addExpense("12.25", today, "TRANSPORT"));
+    CHECK_FALSE(controller.addExpense("12.25", today, "TRANSPORT"));  // takes it over: asks
+    REQUIRE(controller.resolveDecision(DecisionChoice::Left));
     REQUIRE(controller.addExpense("3", yesterday, "Groceries"));
     REQUIRE(controller.addExpense("6", today));
 

@@ -1,5 +1,6 @@
 #include "BudgetController.h"
 
+#include "BudgetDecisions.h"
 #include "BudgetModel.h"
 #include "BudgetStore.h"
 #include "CategoryRules.h"
@@ -24,27 +25,6 @@ static_assert(kExpenseNameMaxLength == maxExpenseNameLength,
               "the expense name field must allow exactly what the Model accepts");
 
 namespace {
-// Exact dollars from exact cents: "$1,234.50", "$12.345", "-$0.005". Shifting the
-// decimal point in digits keeps fractions of a cent that a double would round.
-QString formatMoney(const DecimalCents &cents) {
-    QString dollars = cents.toDollarsString();
-    const bool negative = dollars.startsWith(QLatin1Char('-'));
-    if (negative) dollars.remove(0, 1);
-
-    const qsizetype point = dollars.indexOf(QLatin1Char('.'));
-    QString whole = point < 0 ? dollars : dollars.left(point);
-    const QString fraction = point < 0 ? QString() : dollars.mid(point + 1);
-    for (qsizetype i = whole.size() - 3; i > 0; i -= 3) whole.insert(i, QLatin1Char(','));
-
-    return (negative ? QStringLiteral("-$") : QStringLiteral("$")) + whole + QLatin1Char('.') +
-           fraction.leftJustified(2, QLatin1Char('0'));
-}
-
-// Whole, non-negative cents as plain dollars that can be typed back: 12050 is "120.50".
-QString plainDollars(qint64 cents) {
-    return QStringLiteral("%1.%2").arg(cents / 100).arg(cents % 100, 2, 10, QLatin1Char('0'));
-}
-
 QString formatDate(const QDate &date) {
     return date.toString(QStringLiteral("MMM d, yyyy"));
 }
@@ -140,19 +120,6 @@ ExpenseRow formatExpense(const Expense &expense) {
             expense.tags, expense.date, expense.amountCents.toDollarsString(), expense.name};
 }
 
-bool matchesBudget(const Expense &expense, const Budget &budget) {
-    return expense.date >= budget.startDate && expense.date <= budget.endDate &&
-           expense.category.compare(budget.category, Qt::CaseInsensitive) == 0;
-}
-
-DecimalCents spentOn(const Budget &budget, const QVector<Expense> &expenses) {
-    DecimalCents spent;
-    for (const Expense &expense : expenses) {
-        if (matchesBudget(expense, budget)) spent = spent + expense.amountCents;
-    }
-    return spent;
-}
-
 int spendingPercent(const DecimalCents &spent, qint64 limit) {
     if (spent == 0) return 0;
     if (spent >= DecimalCents(limit)) return 100;
@@ -228,6 +195,8 @@ qint64 dailyAllowanceCents(const BudgetStanding &standing, const Budget &budget,
 
 BudgetController::BudgetController(BudgetModel &model) : model_(model) {}
 
+BudgetController::~BudgetController() = default;
+
 void BudgetController::setDisplay(BudgetDisplay *display) {
     display_ = display;
     if (display_) display_->showScreen(screen());
@@ -239,6 +208,7 @@ bool BudgetController::loadSaved() {
     // The pending indices point into the model this load replaces.
     pending_.reset();
     pendingDelete_.reset();
+    pendingDecision_.reset();
     if (!store_) return true;
     QString error;
     if (!store_->load(model_, &error)) {
@@ -295,6 +265,7 @@ bool BudgetController::deleteAllData(QString *error) {
     model_ = std::move(empty);
     pending_.reset();
     pendingDelete_.reset();
+    pendingDecision_.reset();
     if (display_) {
         display_->showScreen(screen());
         display_->showMessage(QString(), false);
@@ -462,10 +433,17 @@ bool BudgetController::createBudget(const QString &category, const QString &amou
     QString error;
     qsizetype conflictIndex = -1;
     const std::optional<qint64> cents = BudgetModel::parseBudgetAmount(amountText, &error);
+    const QString message = QStringLiteral("Budget added.");
+    BudgetModel next = model_;
     const bool added =
-        cents && model_.addBudget({category, *cents, startDate, endDate}, &error, &conflictIndex);
+        cents && next.addBudget({category, *cents, startDate, endDate}, &error, &conflictIndex);
+    if (added) {
+        if (auto decision = decideBudgetChange(model_, next, next.budgets().size() - 1, message))
+            return askDecision(std::move(*decision));
+        model_ = std::move(next);
+    }
     if (conflictIndex < 0) {
-        const bool shown = commitAndShow(added, error, QStringLiteral("Budget added."));
+        const bool shown = commitAndShow(added, error, message);
         // The monthly plan belongs with budgets, so it is offered with the first one.
         if (shown && display_ && needsIncomeSetup() && model_.budgets().size() == 1)
             display_->askIncomeSetup();
@@ -473,8 +451,9 @@ bool BudgetController::createBudget(const QString &category, const QString &amou
     }
 
     // Nothing changed, so nothing is saved; the display's answer decides what happens next.
-    // Only one question is open at a time, so this one replaces a pending delete.
+    // Only one question is open at a time, so this one replaces a pending delete or decision.
     pendingDelete_.reset();
+    pendingDecision_.reset();
     pending_ = PendingBudget{conflictIndex, category, *cents, startDate, endDate};
     const Budget &existing = model_.budgets().at(conflictIndex);
     if (display_) {
@@ -513,8 +492,14 @@ bool BudgetController::resolveBudgetConflict(ConflictChoice choice) {
 bool BudgetController::updateBudgetAmount(int row, const QString &amountText) {
     QString error;
     const std::optional<qint64> cents = BudgetModel::parseBudgetAmount(amountText, &error);
-    const bool updated = cents && model_.updateBudgetAmount(row, *cents, &error);
-    return commitAndShow(updated, error, QStringLiteral("Budget amount updated."));
+    BudgetModel next = model_;
+    if (!cents || !next.updateBudgetAmount(row, *cents, &error))
+        return commitAndShow(false, error, {});
+    const QString message = QStringLiteral("Budget amount updated.");
+    if (auto decision = decideBudgetChange(model_, next, row, message))
+        return askDecision(std::move(*decision));
+    model_ = std::move(next);
+    return commitAndShow(true, {}, message);
 }
 
 bool BudgetController::updateBudget(int shownRow, const QString &category,
@@ -524,18 +509,25 @@ bool BudgetController::updateBudget(int shownRow, const QString &category,
     const std::optional<qint64> cents = BudgetModel::parseBudgetAmount(amountText, &error);
     const auto order = shownBudgetOrder();
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
-    const bool updated =
-        cents && model_.replaceBudget(index, {category, *cents, startDate, endDate}, &error);
-    return commitAndShow(updated, error, QStringLiteral("Budget updated."));
+    BudgetModel next = model_;
+    if (!cents || !next.replaceBudget(index, {category, *cents, startDate, endDate}, &error))
+        return commitAndShow(false, error, {});
+    const QString message = QStringLiteral("Budget updated.");
+    if (auto decision = decideBudgetChange(model_, next, index, message))
+        return askDecision(std::move(*decision));
+    model_ = std::move(next);
+    return commitAndShow(true, {}, message);
 }
 
 bool BudgetController::addExpense(const QString &amountText, const QDate &date,
                                   const QString &category, const QStringList &tags,
                                   const QString &name) {
     QString error;
-    if (!model_.addExpense(amountText, date, category, tags, name, QString(), &error))
+    BudgetModel next = model_;
+    if (!next.addExpense(amountText, date, category, tags, name, QString(), &error))
         return commitAndShow(false, error, {});
-    return showSavedExpense(model_.expenses().size() - 1, QStringLiteral("Expense saved."));
+    const qsizetype index = next.expenses().size() - 1;
+    return saveExpenseChange(std::move(next), index, QStringLiteral("Expense saved."));
 }
 
 std::optional<ExpenseForm> BudgetController::expenseForm(int shownRow) const {
@@ -557,9 +549,10 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     const auto order = shownExpenseOrder();
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
     QString error;
-    if (!model_.replaceExpense(index, amountText, date, category, tags, &error))
+    BudgetModel next = model_;
+    if (!next.replaceExpense(index, amountText, date, category, tags, &error))
         return commitAndShow(false, error, {});
-    return showSavedExpense(index, QStringLiteral("Expense updated."));
+    return saveExpenseChange(std::move(next), index, QStringLiteral("Expense updated."));
 }
 
 bool BudgetController::updateExpense(int shownRow, const QString &amountText, const QDate &date,
@@ -569,9 +562,10 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
     const QString note = index >= 0 ? model_.expenses().at(index).note : QString();
     QString error;
-    if (!model_.replaceExpense(index, amountText, date, category, tags, name, note, &error))
+    BudgetModel next = model_;
+    if (!next.replaceExpense(index, amountText, date, category, tags, name, note, &error))
         return commitAndShow(false, error, {});
-    return showSavedExpense(index, QStringLiteral("Expense updated."));
+    return saveExpenseChange(std::move(next), index, QStringLiteral("Expense updated."));
 }
 
 bool BudgetController::updateExpense(int shownRow, const QString &amountText, const QDate &date,
@@ -580,9 +574,18 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     const auto order = shownExpenseOrder();
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
     QString error;
-    if (!model_.replaceExpense(index, amountText, date, category, tags, name, note, &error))
+    BudgetModel next = model_;
+    if (!next.replaceExpense(index, amountText, date, category, tags, name, note, &error))
         return commitAndShow(false, error, {});
-    return showSavedExpense(index, QStringLiteral("Expense updated."));
+    return saveExpenseChange(std::move(next), index, QStringLiteral("Expense updated."));
+}
+
+bool BudgetController::saveExpenseChange(BudgetModel next, qsizetype index,
+                                         const QString &message) {
+    if (auto decision = decideExpenseChange(model_, next, index, message))
+        return askDecision(std::move(*decision));
+    model_ = std::move(next);
+    return showSavedExpense(index, message);
 }
 
 bool BudgetController::showSavedExpense(qsizetype index, QString message) {
@@ -640,8 +643,13 @@ bool BudgetController::saveIncomePlan(const QString &incomeText,
         parsed = cents.has_value();
         if (cents) plan.bills.append({name, *cents});
     }
-    const bool saved = parsed && model_.setIncomePlan(plan, &error);
-    return commitAndShow(saved, error, QStringLiteral("Income and bills saved."));
+    BudgetModel next = model_;
+    if (!parsed || !next.setIncomePlan(plan, &error)) return commitAndShow(false, error, {});
+    const QString message = QStringLiteral("Income and bills saved.");
+    if (auto decision = decidePlanChange(model_, next, message))
+        return askDecision(std::move(*decision));
+    model_ = std::move(next);
+    return commitAndShow(true, {}, message);
 }
 
 bool BudgetController::skipIncomeSetup() {
@@ -723,11 +731,43 @@ BudgetController::deleteCandidate(PendingDelete::Kind kind, qsizetype index) con
 
 // Nothing changes until the display's answer comes back through resolveDelete.
 bool BudgetController::askDelete(const PendingDelete &candidate, const QString &question) {
-    // Only one question is open at a time, so this one replaces a pending duplicate question.
+    // Only one question is open at a time, so this one replaces a pending duplicate question
+    // or decision.
     pending_.reset();
+    pendingDecision_.reset();
     pendingDelete_ = candidate;
     if (display_) display_->askDeleteConfirmation(question);
     return true;
+}
+
+bool BudgetController::askDecision(BudgetDecision decision) {
+    // Only one question is open at a time, so this one replaces any other.
+    pending_.reset();
+    pendingDelete_.reset();
+    pendingDecision_ = std::make_unique<BudgetDecision>(std::move(decision));
+    if (display_) display_->askDecision(pendingDecision_->prompt);
+    return false;
+}
+
+bool BudgetController::resolveDecision(DecisionChoice choice) {
+    const std::unique_ptr<BudgetDecision> decision = std::move(pendingDecision_);
+    if (!decision || choice == DecisionChoice::Dismiss) return false;
+    // Saving the copy made when asking would undo whatever changed since.
+    if (!stillCurrent(*decision, model_)) {
+        if (display_) display_->showMessage(QStringLiteral("Nothing was changed."), false);
+        return false;
+    }
+    std::optional<BudgetModel> &chosen =
+        choice == DecisionChoice::Left ? decision->left : decision->right;
+    if (!chosen) {
+        if (display_ && !decision->leftMessage.isEmpty())
+            display_->showMessage(decision->leftMessage, false);
+        return false;
+    }
+    model_ = std::move(*chosen);
+    if (decision->expenseIndex >= 0)
+        return showSavedExpense(decision->expenseIndex, decision->savedMessage);
+    return commitAndShow(true, {}, decision->savedMessage);
 }
 
 // On success, saves the change, then shows the new screen and a confirmation, or the save
@@ -738,6 +778,7 @@ bool BudgetController::commitAndShow(bool succeeded, const QString &error,
     // Every action ends here, and any action ends a pending question.
     pending_.reset();
     pendingDelete_.reset();
+    pendingDecision_.reset();
     if (!succeeded) {
         if (display_) display_->showMessage(error, true);
         return false;
@@ -1382,8 +1423,12 @@ bool BudgetController::saveMonthPlan(const MonthPlanEntry &entry) {
     BudgetModel next = model_;
     const bool saved = parsed && next.setIncomePlan(parsed->plan, &error) &&
                        next.setMonthlyBudgetCents(parsed->monthlyBudgetCents, &error);
-    if (saved) model_ = std::move(next);
-    return commitAndShow(saved, error, QStringLiteral("Monthly plan saved."));
+    if (!saved) return commitAndShow(false, error, {});
+    const QString message = QStringLiteral("Monthly plan saved.");
+    if (auto decision = decidePlanChange(model_, next, message))
+        return askDecision(std::move(*decision));
+    model_ = std::move(next);
+    return commitAndShow(true, {}, message);
 }
 
 QString BudgetController::monthPlanSavings(const QString &incomeText,

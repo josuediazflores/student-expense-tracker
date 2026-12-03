@@ -54,6 +54,7 @@ public:
     // Opens the first-run Set up your month sheet after the event loop starts, so the window
     // is shown.
     void askIncomeSetup() override;
+    void askDecision(const DecisionPrompt &) override {}
     // Switches to the Transactions tab and shows it with this filter.
     void openTransactions(const TransactionFilter &filter);
 

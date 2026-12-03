@@ -7,15 +7,18 @@
 #include <QStringList>
 #include <QVector>
 
+#include <memory>
 #include <optional>
 
 // Forward-declared so the View, which includes this header, cannot reach Model types.
 class BudgetModel;
 class BudgetStore;
+struct BudgetDecision;
 
 class BudgetController {
 public:
     explicit BudgetController(BudgetModel &model);
+    ~BudgetController();
     // Non-owning. A non-null display is shown the current screen at once.
     void setDisplay(BudgetDisplay *display);
     // Non-owning and nullable. With a store set, every successful action is saved.
@@ -83,6 +86,10 @@ public:
     // Carries out the answer to the pending delete question. True when the choice was carried
     // out; false when nothing was pending or the named item is no longer where it was.
     bool resolveDelete(DeleteChoice choice);
+    // Carries out the answer to the pending decision question. True when the change was saved;
+    // false when it was dismissed, nothing was saved, nothing was pending, or the data changed
+    // after the question was asked.
+    bool resolveDecision(DecisionChoice choice);
 
     // Sets every field of the expense, including its note.
     bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
@@ -140,12 +147,17 @@ private:
     // The item at a Model index, or nothing when the index is out of range.
     std::optional<PendingDelete> deleteCandidate(PendingDelete::Kind kind, qsizetype index) const;
     bool askDelete(const PendingDelete &candidate, const QString &question);
+    // Keeps the change and asks the display about it. Always false: nothing was saved yet.
+    bool askDecision(BudgetDecision decision);
+    // Saves an expense change made on `next`, unless it takes a category over and asks first.
+    bool saveExpenseChange(BudgetModel next, qsizetype index, const QString &message);
 
     BudgetModel &model_;
     BudgetDisplay *display_ = nullptr;
     BudgetStore *store_ = nullptr;
     std::optional<PendingBudget> pending_;
     std::optional<PendingDelete> pendingDelete_;
+    std::unique_ptr<BudgetDecision> pendingDecision_;
 
 public:
     // The Budgets tab for one calendar month, as of today (or the given day, for tests).
