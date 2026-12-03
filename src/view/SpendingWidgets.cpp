@@ -1,5 +1,6 @@
 #include "SpendingWidgets.h"
 
+#include <QAbstractButton>
 #include <QApplication>
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -11,6 +12,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cstdlib>
@@ -18,6 +20,9 @@
 namespace {
 constexpr int kBarHeight = 8;
 constexpr int kRowSpacing = 10;
+// A pause this long starts a new trackpad gesture; macOS keeps sending momentum events
+// after the fingers lift, so a gesture can't be ended by its phase alone.
+constexpr quint64 kWheelGapMs = 200;
 // A tiny but nonzero amount still shows a bar this wide.
 constexpr int kMinimumSliver = 4;
 
@@ -155,10 +160,12 @@ PeriodSwipe::PeriodSwipe(QWidget *area) : QObject(area), area_(area) {
 
 bool PeriodSwipe::eventFilter(QObject *watched, QEvent *event) {
     const QEvent::Type type = event->type();
-    if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease)
+    if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease &&
+        type != QEvent::Wheel)
         return false;
     auto *widget = qobject_cast<QWidget *>(watched);
     if (!widget || (widget != area_ && !area_->isAncestorOf(widget))) return false;
+    if (type == QEvent::Wheel) return handleWheel(widget, static_cast<QWheelEvent *>(event));
     auto *mouse = static_cast<QMouseEvent *>(event);
     if (mouse->button() != Qt::LeftButton) return false;
 
@@ -178,22 +185,50 @@ bool PeriodSwipe::eventFilter(QObject *watched, QEvent *event) {
     pressed_.clear();
     const QPoint delta = mouse->globalPosition().toPoint() - pressGlobal_;
     const int dx = delta.x();
-    if (std::abs(dx) < threshold || std::abs(dx) <= 2 * std::abs(delta.y())) return false;
-    if (scrollAreaWantsDrag(start, dx)) return false;
+    if (std::abs(dx) < threshold || std::abs(dx) <= sidewaysRatio * std::abs(delta.y()))
+        return false;
 
-    // The button saw the press but not a release, so it would stay drawn as pressed.
-    if (auto *button = qobject_cast<QPushButton *>(start)) button->setDown(false);
+    // The widget saw the press but not a release, so a button would stay drawn as pressed.
+    if (auto *button = qobject_cast<QAbstractButton *>(start)) button->setDown(false);
+    // Scroll areas here have no drag scrolling of their own, so the drag moves them.
+    if (QScrollArea *scroller = sidewaysScroller(start, dx)) {
+        QScrollBar *bar = scroller->horizontalScrollBar();
+        bar->setValue(std::clamp(bar->value() - dx, bar->minimum(), bar->maximum()));
+        return true;
+    }
     emit swiped(dx < 0 ? 1 : -1);
     return true;
 }
 
-bool PeriodSwipe::scrollAreaWantsDrag(const QWidget *from, int dx) const {
+bool PeriodSwipe::handleWheel(QWidget *target, QWheelEvent *event) {
+    const QPoint delta =
+        event->pixelDelta().isNull() ? event->angleDelta() / 2 : event->pixelDelta();
+    if (std::abs(delta.x()) <= std::abs(delta.y())) return false;
+    const quint64 time = event->timestamp();
+    if (event->phase() == Qt::ScrollBegin || time - lastWheelTime_ > kWheelGapMs) {
+        wheelTotal_ = 0;
+        wheelSpent_ = false;
+    }
+    lastWheelTime_ = time;
+    if (wheelSpent_) return true;
+    if (sidewaysScroller(target, delta.x())) return false;
+    wheelTotal_ += delta.x();
+    if (std::abs(wheelTotal_) >= threshold) {
+        wheelSpent_ = true;
+        emit swiped(wheelTotal_ < 0 ? 1 : -1);
+        wheelTotal_ = 0;
+    }
+    return true;
+}
+
+QScrollArea *PeriodSwipe::sidewaysScroller(const QWidget *from, int dx) const {
     for (const QWidget *w = from; w && w != area_; w = w->parentWidget()) {
-        const auto *scroll = qobject_cast<const QScrollArea *>(w);
+        auto *scroll = const_cast<QScrollArea *>(qobject_cast<const QScrollArea *>(w));
         if (!scroll) continue;
         const QScrollBar *bar = scroll->horizontalScrollBar();
         // Dragging left pulls the content left, which moves the bar toward its maximum.
-        if (dx < 0 ? bar->value() < bar->maximum() : bar->value() > bar->minimum()) return true;
+        if (dx < 0 ? bar->value() < bar->maximum() : bar->value() > bar->minimum())
+            return scroll;
     }
-    return false;
+    return nullptr;
 }

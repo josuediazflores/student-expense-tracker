@@ -12,6 +12,8 @@
 #include <QWidget>
 
 class QPushButton;
+class QScrollArea;
+class QWheelEvent;
 class QVBoxLayout;
 
 struct CategoryBarRow {
@@ -62,17 +64,25 @@ public:
 
     // Shorter drags are taps and pass through untouched.
     static constexpr int threshold = 48;
+    // A drag counts as sideways when its width is more than this times its height.
+    static constexpr int sidewaysRatio = 2;
 
 signals:
     void swiped(int moves);
 
 private:
     bool eventFilter(QObject *watched, QEvent *event) override;
-    // True when a scroll area between the pressed widget and `area` can still scroll in the
-    // drag's direction, so the drag belongs to it.
-    bool scrollAreaWantsDrag(const QWidget *from, int dx) const;
+    bool handleWheel(QWidget *target, QWheelEvent *event);
+    // The scroll area between `from` and `area` that can still scroll in the direction a
+    // drag or wheel of `dx` moves it, or null when the swipe is free to change the period.
+    QScrollArea *sidewaysScroller(const QWidget *from, int dx) const;
 
     QWidget *area_;
     QPointer<QWidget> pressed_;
     QPoint pressGlobal_;
+    // The current trackpad gesture: its summed sideways travel, whether it already swiped,
+    // and when its last event came.
+    int wheelTotal_ = 0;
+    bool wheelSpent_ = false;
+    quint64 lastWheelTime_ = 0;
 };

@@ -11,6 +11,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 namespace {
 QVector<CategoryBarRow> sampleRows(int count) {
@@ -305,10 +306,13 @@ TEST_CASE("Period swipe: a drag in a scroll area that can still scroll that way 
     f.scroll->horizontalScrollBar()->setValue(f.scroll->horizontalScrollBar()->maximum() / 2);
     process();
     const QPoint from = f.center();
+    const int mid = f.scroll->horizontalScrollBar()->value();
     drag(&f.area, f.content, from, from + QPoint(-100, 0));  // can scroll further right
     CHECK(spy.size() == 0);
+    CHECK(f.scroll->horizontalScrollBar()->value() == mid + 100);
     drag(&f.area, f.content, f.center(), f.center() + QPoint(100, 0));  // and back left
     CHECK(spy.size() == 0);
+    CHECK(f.scroll->horizontalScrollBar()->value() == mid);
 }
 
 TEST_CASE("Period swipe: a drag in a scroll area already at that edge swipes") {
@@ -328,4 +332,127 @@ TEST_CASE("Period swipe: a drag in a scroll area already at that edge swipes") {
     drag(&f.area, f.content, f.center(), f.center() + QPoint(-100, 0));  // at the right edge
     REQUIRE(spy.size() == 2);
     CHECK(spy.at(1) == 1);
+}
+
+namespace {
+QPoint areaPointOf(const QWidget *area, QWidget *w) {
+    return area->mapFromGlobal(w->mapToGlobal(w->rect().center()));
+}
+
+// One trackpad wheel event with a pixel delta, sent to `target`; returns whether it was accepted.
+bool sendWheel(QWidget *target, int dx, int dy, Qt::ScrollPhase phase) {
+    const QPointF local = target->rect().center();
+    const QPointF global = target->mapToGlobal(target->rect().center());
+    QWheelEvent event(local, global, QPoint(dx, dy), QPoint(dx, dy), Qt::NoButton,
+                      Qt::NoModifier, phase, false);
+    event.setAccepted(false);
+    QApplication::sendEvent(target, &event);
+    return event.isAccepted();
+}
+
+void wheelGesture(QWidget *target, int dx, int dy, int events) {
+    for (int i = 0; i < events; ++i) {
+        const Qt::ScrollPhase phase = i == 0 ? Qt::ScrollBegin
+                                      : i == events - 1 ? Qt::ScrollEnd : Qt::ScrollUpdate;
+        sendWheel(target, dx, dy, phase);
+    }
+    process();
+}
+}  // namespace
+
+TEST_CASE("Period swipe: a right drag on a button in a scroll area at its maximum scrolls it back") {
+    ScrollFixture f;
+    auto *inner = new QPushButton("Bar", f.content);
+    inner->setGeometry(100, 20, 200, 50);
+    inner->show();
+    PeriodSwipe swipe(&f.area);
+    QVector<int> spy;
+    QObject::connect(&swipe, &PeriodSwipe::swiped, [&](int m) { spy.append(m); });
+    int clicked = 0;
+    QObject::connect(inner, &QPushButton::clicked, [&] { ++clicked; });
+    QScrollBar *bar = f.scroll->horizontalScrollBar();
+    bar->setValue(bar->maximum());
+    process();
+    const int before = bar->value();
+    REQUIRE(before > 100);
+    const QPoint from = areaPointOf(&f.area, inner);
+    drag(&f.area, inner, from, from + QPoint(100, 0));
+    CHECK(spy.size() == 0);
+    CHECK(clicked == 0);
+    CHECK(bar->value() == before - 100);
+}
+
+TEST_CASE("Period swipe: a left drag in a scroll area near its maximum scrolls only to the end") {
+    ScrollFixture f;
+    PeriodSwipe swipe(&f.area);
+    QVector<int> spy;
+    QObject::connect(&swipe, &PeriodSwipe::swiped, [&](int m) { spy.append(m); });
+    QScrollBar *bar = f.scroll->horizontalScrollBar();
+    bar->setValue(bar->maximum() - 30);
+    process();
+    drag(&f.area, f.content, f.center(), f.center() + QPoint(-100, 0));
+    CHECK(spy.size() == 0);
+    CHECK(bar->value() == bar->maximum());
+}
+
+TEST_CASE("Period swipe: a right drag in a scroll area already at its minimum swipes earlier") {
+    ScrollFixture f;
+    PeriodSwipe swipe(&f.area);
+    QVector<int> spy;
+    QObject::connect(&swipe, &PeriodSwipe::swiped, [&](int m) { spy.append(m); });
+    f.scroll->horizontalScrollBar()->setValue(0);
+    process();
+    drag(&f.area, f.content, f.center(), f.center() + QPoint(100, 0));
+    REQUIRE(spy.size() == 1);
+    CHECK(spy.at(0) == -1);
+    CHECK(f.scroll->horizontalScrollBar()->value() == 0);
+}
+
+TEST_CASE("Period swipe: a sideways wheel gesture over a non-scrolling area swipes exactly once") {
+    SwipeFixture f;
+    PeriodSwipe swipe(&f.area);
+    QVector<int> spy;
+    QObject::connect(&swipe, &PeriodSwipe::swiped, [&](int m) { spy.append(m); });
+    wheelGesture(f.label, 20, 0, 6);  // 120 px in total, in one gesture
+    REQUIRE(spy.size() == 1);
+    CHECK(spy.at(0) == -1);  // content moving right is the earlier period
+    wheelGesture(f.label, -20, 0, 6);
+    REQUIRE(spy.size() == 2);
+    CHECK(spy.at(1) == 1);
+}
+
+TEST_CASE("Period swipe: a sideways wheel gesture below the threshold emits nothing") {
+    SwipeFixture f;
+    PeriodSwipe swipe(&f.area);
+    QVector<int> spy;
+    QObject::connect(&swipe, &PeriodSwipe::swiped, [&](int m) { spy.append(m); });
+    wheelGesture(f.label, -10, 0, 4);  // 40 px
+    CHECK(spy.size() == 0);
+}
+
+TEST_CASE("Period swipe: vertical wheel events emit nothing and are not consumed") {
+    SwipeFixture f;
+    PeriodSwipe swipe(&f.area);
+    QVector<int> spy;
+    QObject::connect(&swipe, &PeriodSwipe::swiped, [&](int m) { spy.append(m); });
+    for (int i = 0; i < 6; ++i) {
+        // Nothing else handles it, so an accepted event would mean the swipe filter ate it.
+        CHECK_FALSE(sendWheel(f.label, 0, 30, i == 0 ? Qt::ScrollBegin : Qt::ScrollUpdate));
+    }
+    process();
+    CHECK(spy.size() == 0);
+}
+
+TEST_CASE("Period swipe: a sideways wheel gesture over a scroll area that can still scroll is left alone") {
+    ScrollFixture f;
+    PeriodSwipe swipe(&f.area);
+    QVector<int> spy;
+    QObject::connect(&swipe, &PeriodSwipe::swiped, [&](int m) { spy.append(m); });
+    QScrollBar *bar = f.scroll->horizontalScrollBar();
+    bar->setValue(bar->maximum() / 2);
+    process();
+    wheelGesture(f.content, 20, 0, 6);
+    CHECK(spy.size() == 0);
+    wheelGesture(f.content, -20, 0, 6);
+    CHECK(spy.size() == 0);
 }
