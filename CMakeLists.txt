@@ -30,6 +30,7 @@ target_link_libraries(budget_controller PUBLIC budget_model budget_store Qt6::Co
 add_library(budget_charts STATIC src/view/Charts.cpp src/view/ChartCarousel.cpp)
 target_include_directories(budget_charts PUBLIC src/view)
 target_link_libraries(budget_charts PUBLIC Qt6::Widgets)
+target_sources(budget_charts PRIVATE src/view/SpendingWidgets.cpp)
 
 add_executable(app src/main.cpp src/BudgetView.cpp src/view/Theme.cpp src/view/HomePage.cpp
     src/view/BudgetsPage.cpp src/view/TransactionsPage.cpp src/view/ExpenseSheet.cpp
