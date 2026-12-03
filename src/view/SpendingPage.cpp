@@ -66,6 +66,11 @@ QWidget *BudgetView::makeSpendingPage() {
     page->setObjectName(QStringLiteral("spendingPage"));
     auto *layout = makePageLayout(page);
     spendingAnchor_ = QDate::currentDate();
+    // Changing the period, compare or bills starts the breakdown with its bars collapsed.
+    const auto showFreshView = [this] {
+        spendingBars_->setExpanded(false);
+        refreshSpending();
+    };
 
     // Week · Month · Quarter · Year.
     auto *segments = new QWidget;
@@ -86,11 +91,10 @@ QWidget *BudgetView::makeSpendingPage() {
         group->addButton(button, i);
         segmentRow->addWidget(button, 1);
     }
-    connect(group, &QButtonGroup::idClicked, this, [this](int id) {
+    connect(group, &QButtonGroup::idClicked, this, [this, showFreshView](int id) {
         spendingPeriod_ = SpendingPeriod(id);
         spendingSelected_ = -1;
-        spendingBars_->setExpanded(false);
-        refreshSpending();
+        showFreshView();
     });
     layout->addWidget(segments);
 
@@ -102,11 +106,10 @@ QWidget *BudgetView::makeSpendingPage() {
     chartLayout->setSpacing(8);
     auto *periodRow = new QHBoxLayout;
     // One move of the period, shared by the arrows and the swipe.
-    const auto movePeriod = [this](int moves) {
+    const auto movePeriod = [this, showFreshView](int moves) {
         spendingAnchor_ = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, moves);
         spendingSelected_ = -1;
-        spendingBars_->setExpanded(false);
-        refreshSpending();
+        showFreshView();
     };
     const auto stepButton = [this, periodRow, movePeriod](const QString &text, const QString &name, int moves) {
         auto *button = new QPushButton(text);
@@ -193,10 +196,9 @@ QWidget *BudgetView::makeSpendingPage() {
         compareChoices->addAction(action);
     }
     spendingCompareButton_->setMenu(compareMenu);
-    connect(compareChoices, &QActionGroup::triggered, this, [this, compareMenu](QAction *action) {
+    connect(compareChoices, &QActionGroup::triggered, this, [this, compareMenu, showFreshView](QAction *action) {
         spendingCompare_ = SpendingCompare(compareMenu->actions().indexOf(action));
-        spendingBars_->setExpanded(false);
-        refreshSpending();
+        showFreshView();
     });
     breakdownHeader->addWidget(spendingCompareButton_);
     breakdown->addLayout(breakdownHeader);
@@ -204,9 +206,8 @@ QWidget *BudgetView::makeSpendingPage() {
     auto *breakdownOptions = new QHBoxLayout;
     spendingIncludeBills_ = new QCheckBox(QStringLiteral("Include bills"));
     spendingIncludeBills_->setChecked(true);
-    connect(spendingIncludeBills_, &QCheckBox::toggled, this, [this] {
-        spendingBars_->setExpanded(false);
-        refreshSpending();
+    connect(spendingIncludeBills_, &QCheckBox::toggled, this, [showFreshView] {
+        showFreshView();
     });
     breakdownOptions->addWidget(spendingIncludeBills_);
     breakdownOptions->addStretch();
