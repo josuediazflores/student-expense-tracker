@@ -25,6 +25,7 @@ target_link_libraries(budget_store PUBLIC budget_model Qt6::Core Qt6::Sql)
 
 add_library(budget_controller STATIC src/BudgetController.cpp src/SpendingReport.cpp)
 target_link_libraries(budget_controller PUBLIC budget_model budget_store Qt6::Core)
+target_sources(budget_controller PRIVATE src/BudgetSummary.cpp)
 
 # The GUI application.
 # Painted chart widgets, shared by the pages and tested on their own.

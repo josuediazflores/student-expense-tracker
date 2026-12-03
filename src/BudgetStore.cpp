@@ -404,6 +404,44 @@ bool writeExpenses(QSqlDatabase &db, const QVector<Expense> &expenses, QString *
     }
     return true;
 }
+
+// What the student plans to spend each month, as integer cents. No row means none was set.
+const QString kMonthlyBudgetKey = QStringLiteral("monthly_budget_cents");
+
+bool readMonthlyBudget(QSqlDatabase &db, BudgetModel &model, QString *error) {
+    QSqlQuery query(db);
+    if (!query.prepare(QStringLiteral("SELECT value FROM app_settings WHERE key = ?")))
+        return fail(error, query.lastError().text());
+    query.bindValue(0, kMonthlyBudgetKey);
+    if (!query.exec()) return fail(error, query.lastError().text());
+    if (!query.next()) return !query.lastError().isValid() || fail(error, query.lastError().text());
+    const QString text = query.value(0).toString();
+    bool isNumber = false;
+    const qint64 cents = text.toLongLong(&isNumber);
+    // Only the digits the store writes; "+5" or " 5" would parse but are not ours.
+    QString modelError;
+    if (!isNumber || QString::number(cents) != text ||
+        !model.setMonthlyBudgetCents(cents, &modelError))
+        return fail(error, QStringLiteral("The saved monthly budget was rejected. It is not a "
+                                          "positive whole number of cents."));
+    return true;
+}
+
+bool writeMonthlyBudget(QSqlDatabase &db, const BudgetModel &model, QString *error) {
+    QSqlQuery setting(db);
+    if (!model.monthlyBudgetCents()) {
+        if (!setting.prepare(QStringLiteral("DELETE FROM app_settings WHERE key = ?")))
+            return fail(error, setting.lastError().text());
+        setting.bindValue(0, kMonthlyBudgetKey);
+    } else {
+        if (!setting.prepare(
+                QStringLiteral("INSERT OR REPLACE INTO app_settings(key, value) VALUES(?, ?)")))
+            return fail(error, setting.lastError().text());
+        setting.bindValue(0, kMonthlyBudgetKey);
+        setting.bindValue(1, QString::number(*model.monthlyBudgetCents()));
+    }
+    return setting.exec() || fail(error, setting.lastError().text());
+}
 }
 
 BudgetStore::BudgetStore(const QString &databasePath)
@@ -456,7 +494,8 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
         return ensureIncomeTables(db, error) && readBudgets(db, saved, error) &&
                readExpenses(db, saved, error) && readIncomePlan(db, saved, error) &&
                readCategoryRules(db, saved, error) &&
-               readDisabledBuiltInRules(db, saved, error);
+               readDisabledBuiltInRules(db, saved, error) &&
+               readMonthlyBudget(db, saved, error);
     };
     bool replayed = false;
     if (*version == 0) {
@@ -493,7 +532,8 @@ bool BudgetStore::save(const BudgetModel &model, QString *error) {
                writeBudgets(db, model.budgets(), error) &&
                writeExpenses(db, model.expenses(), error) &&
                writeIncomePlan(db, model.incomePlan(), error) &&
-               writeCategoryRules(db, model, error);
+               writeCategoryRules(db, model, error) &&
+               writeMonthlyBudget(db, model, error);
     });
     if (saved && error) error->clear();
     return saved;

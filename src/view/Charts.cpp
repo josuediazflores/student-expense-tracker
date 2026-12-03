@@ -576,3 +576,47 @@ void RingChart::updateDescription() {
         parts.append(QStringLiteral("Selected: %1").arg(slices_.at(selected_).label));
     setAccessibleDescription(parts.join(QStringLiteral(". ")));
 }
+
+BulletBar::BulletBar(QWidget *parent)
+    : QWidget(parent),
+      fill_(palette().color(QPalette::Highlight)),
+      track_(palette().color(QPalette::Mid)),
+      tick_(palette().color(QPalette::WindowText)) {}
+
+void BulletBar::setValues(double fraction, double pace) {
+    fraction_ = std::clamp(fraction, 0.0, 1.0);
+    pace_ = pace < 0 ? -1 : std::min(pace, 1.0);
+    update();
+}
+
+void BulletBar::setColors(const QColor &fill, const QColor &track, const QColor &tick) {
+    fill_ = fill;
+    track_ = track;
+    tick_ = tick;
+    update();
+}
+
+void BulletBar::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    // The tick stands a little taller than the bar so it reads as a mark across it.
+    constexpr qreal tickOverhang = 2;
+    constexpr qreal tickWidth = 2;
+    const qreal barHeight = std::max<qreal>(2, height() - 2 * tickOverhang);
+    const QRectF bar(0, (height() - barHeight) / 2, width(), barHeight);
+
+    QPainterPath track;
+    track.addRoundedRect(bar, barHeight / 2, barHeight / 2);
+    painter.fillPath(track, track_);
+
+    painter.save();
+    painter.setClipPath(track);
+    painter.fillRect(QRectF(bar.left(), bar.top(), bar.width() * fraction_, bar.height()), fill_);
+    painter.restore();
+
+    if (!hasTick()) return;
+    // Kept inside the widget so a pace of 0 or 1 still shows its whole tick.
+    const qreal x = std::clamp(pace_ * width(), tickWidth / 2, width() - tickWidth / 2);
+    painter.fillRect(QRectF(x - tickWidth / 2, 0, tickWidth, height()), tick_);
+}

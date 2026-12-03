@@ -420,3 +420,13 @@ bool BudgetModel::setBuiltInRuleEnabled(const QString &matchText, bool enabled, 
     if (error) error->clear();
     return true;
 }
+
+bool BudgetModel::setMonthlyBudgetCents(std::optional<qint64> cents, QString *error) {
+    if (cents && *cents <= 0) {
+        if (error) *error = QStringLiteral("Monthly budget must be more than $0.00.");
+        return false;
+    }
+    monthlyBudgetCents_ = cents;
+    if (error) error->clear();
+    return true;
+}
