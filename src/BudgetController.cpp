@@ -1128,9 +1128,20 @@ RulePreview BudgetController::previewRule(const QString &matchText, const QStrin
                             .arg(minRuleMatchLength);
         return preview;
     }
+    if (text.size() > maxRuleMatchLength) {
+        preview.error = QStringLiteral("A rule can match at most %1 characters.")
+                            .arg(maxRuleMatchLength);
+        return preview;
+    }
     if (!ruleCategories().contains(category.trimmed(), Qt::CaseInsensitive)) {
         preview.error = QStringLiteral("Choose a category for the rule.");
         return preview;
+    }
+    for (const CategoryRule &rule : model_.rules()) {
+        if (normalizedRuleText(rule.matchText) == normalizedRuleText(text)) {
+            preview.error = QStringLiteral("A rule for %1 already exists.").arg(rule.matchText);
+            return preview;
+        }
     }
     const QVector<qsizetype> order = shownExpenseOrder();
     for (int row = 0; row < order.size(); ++row) {

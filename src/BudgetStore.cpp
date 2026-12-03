@@ -265,10 +265,9 @@ bool readDisabledBuiltInRules(QSqlDatabase &db, BudgetModel &model, QString *err
         return fail(error, rejected + QStringLiteral("It is not a valid list."));
     for (const QJsonValue &item : document.array()) {
         if (!item.isString()) return fail(error, rejected + QStringLiteral("An item is not text."));
-        QString modelError;
-        if (!model.setBuiltInRuleEnabled(item.toString(), false, &modelError))
-            return fail(error, rejected + QStringLiteral("%1 is not a built-in rule.")
-                                              .arg(item.toString()));
+        // A name no built-in rule has any more (a later version renamed or dropped it) is
+        // skipped: the built-in list is app code, so this is not a damaged file.
+        model.setBuiltInRuleEnabled(item.toString(), false);
     }
     return true;
 }

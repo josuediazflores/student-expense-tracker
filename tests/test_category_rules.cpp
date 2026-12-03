@@ -598,3 +598,33 @@ TEST_CASE("Category rules: a one-letter name offers no rule, since Always could 
     CHECK_FALSE(controller.offersRuleFor(0));
     CHECK_FALSE(controller.addRule("A", "Groceries", false));
 }
+
+TEST_CASE("Category rules: a turned-off built-in rule that no longer exists is skipped on load") {
+    TempDir tmp;
+    {
+        BudgetStore store(tmp.path());
+        BudgetModel model;
+        REQUIRE(store.load(model));
+        REQUIRE(model.setBuiltInRuleEnabled("Target", false));
+        REQUIRE(store.save(model));
+    }
+    REQUIRE(rawExec(tmp.path(),
+                    {QStringLiteral("INSERT OR REPLACE INTO app_settings(key, value) VALUES"
+                                    "('disabled_builtin_rules', '[\"Target\", \"Old Store\"]')")}));
+    BudgetStore store(tmp.path());
+    BudgetModel model;
+    QString error;
+    REQUIRE(store.load(model, &error));
+    CHECK(model.disabledBuiltInRules() == QStringList{"Target"});
+    CHECK(store.save(model, &error));
+}
+
+TEST_CASE("Category rules: previewing a rule that already exists or is too long returns an error") {
+    BudgetModel model;
+    BudgetController controller(model);
+    REQUIRE(model.addRule(rule("Walmart", "Groceries")));
+
+    CHECK_FALSE(controller.previewRule("  walmart ", "Other").error.isEmpty());
+    CHECK_FALSE(controller.previewRule(QString(61, QLatin1Char('x')), "Other").error.isEmpty());
+    CHECK(controller.previewRule("Target", "Other").error.isEmpty());
+}
