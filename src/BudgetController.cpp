@@ -786,19 +786,21 @@ QString periodUnit(SpendingPeriod period, int count) {
     return count == 1 ? unit : unit + QLatin1Char('s');
 }
 
+double dollarsAsDouble(const DecimalCents &cents) { return cents.toDollarsString().toDouble(); }
+
 // Slices for the rows, with their shares of the rows' total and bars against the largest.
 QVector<SpendingSlice> sliceRows(const QVector<CategorySpend> &rows) {
     QVector<DecimalCents> amounts;
     double largest = 0;
     for (const CategorySpend &entry : rows) {
         amounts.append(entry.spend);
-        largest = qMax(largest, entry.spend.toDollarsString().toDouble());
+        largest = qMax(largest, dollarsAsDouble(entry.spend));
     }
     const QVector<int> percents = roundedPercents(amounts);
     QVector<SpendingSlice> slices;
     for (int i = 0; i < rows.size(); ++i) {
         const CategorySpend &entry = rows.at(i);
-        const double value = entry.spend.toDollarsString().toDouble();
+        const double value = dollarsAsDouble(entry.spend);
         slices.append({entry.category, formatMoney(entry.spend),
                        QStringLiteral("%1%").arg(percents.at(i)), value, entry.isBills, QString(),
                        largest > 0 ? value / largest : 0.0});
@@ -860,18 +862,19 @@ void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDa
 
     const QVector<CategoryChange> changes = compareSpending(split, other);
     QVector<CategorySpend> rows;
+    QVector<double> sizes;
     double largest = 0;
     for (const CategoryChange &change : changes) {
         rows.append({change.category, change.current, change.isBills});
-        largest = qMax(largest, qAbs(change.difference().toDollarsString().toDouble()));
+        sizes.append(qAbs(dollarsAsDouble(change.difference())));
+        largest = qMax(largest, sizes.last());
     }
     screen.slices = sliceRows(rows);
     for (int i = 0; i < changes.size(); ++i) {
         const CategoryChange &change = changes.at(i);
         SpendingSlice &slice = screen.slices[i];
         slice.change = change.isNew() ? QStringLiteral("New") : changeText(change.difference());
-        slice.fraction =
-            largest > 0 ? qAbs(change.difference().toDollarsString().toDouble()) / largest : 0.0;
+        slice.fraction = largest > 0 ? sizes.at(i) / largest : 0.0;
     }
 }
 }  // namespace

@@ -28,11 +28,11 @@ public:
     bool deleteAllData(QString *error = nullptr);
     BudgetScreen screen() const;
     DailySpendingWeek dailySpending(const QDate &ending) const;
+    // The first day of the same kind of period, moves steps earlier (moves < 0) or later.
+    QDate shiftSpendingPeriod(SpendingPeriod period, const QDate &anchor, int moves) const;
     // The Spending page for the period of this kind that holds anchor. selected picks one
     // bar for the totals and the breakdown, or -1 for the whole period. compare picks what
     // the breakdown shows; a selected bar always shows This period.
-    // The first day of the same kind of period, moves steps earlier (moves < 0) or later.
-    QDate shiftSpendingPeriod(SpendingPeriod period, const QDate &anchor, int moves) const;
     SpendingScreen spendingScreen(SpendingPeriod period, const QDate &anchor, int selected = -1,
                                   bool includeBills = true,
                                   SpendingCompare compare = SpendingCompare::ThisPeriod) const;

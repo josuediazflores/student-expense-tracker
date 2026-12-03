@@ -436,6 +436,20 @@ TEST_CASE("Spending average: bills alone don't make a period count as having spe
     CHECK(average.periods == 1);
 }
 
+TEST_CASE("Spending average: the total is the mean of period totals, not the rows added up") {
+    // Each category averages 0.5 cent, which rounds up to 1 cent, but the periods themselves
+    // total 1 cent each, so the average period total is 1 cent (not 2).
+    BudgetModel model;
+    spend(model, "0.01", QDate(2026, 11, 10), "Groceries");
+    spend(model, "0.01", QDate(2026, 10, 10), "Transport");
+    const SpendingAverage average = averageSpending(model, PeriodKind::Month, QDate(2026, 12, 15), false);
+    CHECK(average.periods == 2);
+    REQUIRE(average.categories.size() == 2);
+    CHECK(average.categories.at(0).spend == 1);
+    CHECK(average.categories.at(1).spend == 1);
+    CHECK(average.total == 1);
+}
+
 TEST_CASE("Spending average: weeks average the weeks before this one") {
     BudgetModel model;
     spend(model, "10", QDate(2026, 11, 24), "Groceries");  // week of Nov 22

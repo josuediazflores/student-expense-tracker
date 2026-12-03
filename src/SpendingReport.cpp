@@ -36,6 +36,14 @@ void addTo(QVector<CategorySpend> &totals, const CategorySpend &amount) {
     else found->spend = found->spend + amount.spend;
 }
 
+// Largest spend first; ties keep the category's name order.
+void sortLargestFirst(QVector<CategorySpend> &totals) {
+    std::stable_sort(totals.begin(), totals.end(), [](const CategorySpend &a, const CategorySpend &b) {
+        if (a.spend != b.spend) return a.spend > b.spend;
+        return a.category < b.category;
+    });
+}
+
 double approximate(const DecimalCents &cents) { return cents.toString().toDouble(); }
 }  // namespace
 
@@ -105,10 +113,7 @@ QVector<CategorySpend> spendByCategory(const BudgetModel &model, const QDate &st
     const auto &plan = model.incomePlan();
     if (includeBills && plan && plan->billsCents() > 0)
         totals.append({kBills, DecimalCents(spreadMonthly(plan->billsCents(), start, end)), true});
-    std::stable_sort(totals.begin(), totals.end(), [](const CategorySpend &a, const CategorySpend &b) {
-        if (a.spend != b.spend) return a.spend > b.spend;
-        return a.category < b.category;
-    });
+    sortLargestFirst(totals);
     totals.erase(std::remove_if(totals.begin(), totals.end(),
                                 [](const CategorySpend &entry) { return entry.spend == 0; }),
                  totals.end());
@@ -182,6 +187,7 @@ SpendingAverage averageSpending(const BudgetModel &model, PeriodKind kind, const
     for (const Expense &expense : model.expenses()) earliest = std::min(earliest, expense.date);
 
     QVector<CategorySpend> sums;
+    DecimalCents totalOfPeriods;
     for (int back = 1; average.periods < kMostPeriods; ++back) {
         const QDate start = shiftPeriod(kind, anchor, -back);
         const QDate end = shiftPeriod(kind, anchor, -back + 1).addDays(-1);
@@ -191,21 +197,20 @@ SpendingAverage averageSpending(const BudgetModel &model, PeriodKind kind, const
                                              [](const CategorySpend &entry) { return !entry.isBills; });
         if (!hasExpenses) continue;
         ++average.periods;
-        for (const CategorySpend &entry : period) addTo(sums, entry);
+        for (const CategorySpend &entry : period) {
+            addTo(sums, entry);
+            totalOfPeriods = totalOfPeriods + entry.spend;
+        }
     }
     if (average.periods == 0) return average;
 
     for (CategorySpend entry : sums) {
         entry.spend = averageCents(entry.spend, average.periods);
-        if (entry.spend == 0) continue;
-        average.total = average.total + entry.spend;
-        average.categories.append(entry);
+        if (entry.spend != 0) average.categories.append(entry);
     }
-    std::stable_sort(average.categories.begin(), average.categories.end(),
-                     [](const CategorySpend &a, const CategorySpend &b) {
-                         if (a.spend != b.spend) return a.spend > b.spend;
-                         return a.category < b.category;
-                     });
+    // The mean of the periods' totals, not the rows added up: each row's rounding differs.
+    average.total = averageCents(totalOfPeriods, average.periods);
+    sortLargestFirst(average.categories);
     return average;
 }
 
