@@ -84,7 +84,7 @@ QStringList checkedValues(const QList<QCheckBox *> &checks) {
 }  // namespace
 
 TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack *pages,
-                                   QWidget *mainPage, QWidget *sheetHost)
+                                   QWidget *mainPage, BudgetView *sheetHost)
     : controller_(controller) {
     setObjectName(QStringLiteral("transactionsPage"));
     auto *layout = makePageLayout(this);

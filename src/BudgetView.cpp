@@ -245,11 +245,15 @@ void BudgetView::showDecision(const DecisionPrompt &prompt) {
     decisionPrompt_ = prompt;
     decision_->setPrompt(prompt);
     decisionSheet_->setAccessibleName(prompt.title);
+    // An answer can bring the next question while the last sheet is still sliding away, and
+    // open() ignores a sheet that is still visible. Hiding it ends the slide; the pages stay
+    // disabled, and open() takes it from there.
+    if (decisionSheet_->isVisible()) decisionSheet_->hide();
+    decisionSheet_->open(decisionField_, decision_);
     // It sits on top of an open editor sheet, which waits so Tab stays in the decision.
     for (ExpenseSheet *sheet : sheets()) {
         if (sheet != decisionSheet_ && sheet->isVisible()) sheet->setEnabled(false);
     }
-    decisionSheet_->open(decisionField_, decision_);
 }
 
 void BudgetView::answerDecision(DecisionChoice choice) {

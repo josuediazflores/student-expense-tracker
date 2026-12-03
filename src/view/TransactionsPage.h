@@ -79,7 +79,7 @@ public:
     // The detail and Rules pages go on pages and return to mainPage; sheets cover sheetHost
     // below its header, like the expense sheet.
     TransactionsPage(BudgetController &controller, BudgetPageStack *pages, QWidget *mainPage,
-                     QWidget *sheetHost);
+                     BudgetView *sheetHost);
 
     // The screen changed: asks the controller again with the current search and filters,
     // and refreshes the Rules page and the detail page too.
