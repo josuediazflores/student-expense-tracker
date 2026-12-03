@@ -50,7 +50,9 @@ public:
 
     // Fills the form from the saved plan, on the choose path when one is given. On the first
     // run closing the sheet counts as Skip; opened from Edit or Spending, closing just closes it.
-    void open(QWidget *source, bool firstRun, std::optional<MoneySource> choose = std::nullopt);
+    // afterSave takes the focus after a save that worked, for a source the save hides.
+    void open(QWidget *source, bool firstRun, std::optional<MoneySource> choose = std::nullopt,
+              QWidget *afterSave = nullptr);
     ExpenseSheet *sheet() const { return sheet_; }
     // Shows a controller message while the sheet is open; false when it is not.
     bool showMessage(const QString &text, bool isError);
@@ -83,6 +85,7 @@ private:
     QPushButton *save_;
     QPushButton *skip_;
     bool firstRun_ = false;
+    QPointer<QWidget> afterSave_;
     // Set once the student types in the budget field, so the suggestion stops replacing it.
     bool budgetEdited_ = false;
 };

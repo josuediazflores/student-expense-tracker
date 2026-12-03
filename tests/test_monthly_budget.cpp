@@ -417,4 +417,19 @@ TEST_CASE("suggested monthly budget: nothing when bills take all of it or text d
     CHECK(app.controller.suggestedMonthlyBudget("1200", {{"Rent", "abc"}}).isEmpty());
 }
 
+TEST_CASE("month plan savings and suggested budget: empty when the amounts would overflow") {
+    App app;
+    const QString big = "92233720368547758.07";  // qint64 max cents
+    const QVector<BillEntry> twoBig = {{"Rent", big}, {"Loan", big}};
+    CHECK(app.controller.monthPlanSavings(big, twoBig, "1").isEmpty());
+    CHECK(app.controller.suggestedMonthlyBudget(big, twoBig).isEmpty());
+}
+
+TEST_CASE("month plan savings: a huge budget is empty or the exact more-than-you-have line") {
+    App app;
+    const QString line = app.controller.monthPlanSavings("0.01", {}, "92233720368547758.07");
+    CHECK((line.isEmpty() ||
+           line == "That's $92,233,720,368,547,758.06 more than you have after bills."));
+}
+
 }  // TEST_SUITE

@@ -7,6 +7,8 @@
 #include "BudgetModel.h"
 #include "BudgetSummary.h"
 
+#include <limits>
+
 namespace {
 const QDate kToday(2026, 12, 16);  // 16 days left in December, today and the 31st included
 const QString kDash = QString::fromUtf8(" \xE2\x80\x93 ");  // " – " (en dash with spaces)
@@ -687,6 +689,40 @@ TEST_CASE("not assigned: categories that exactly fill the monthly budget leave n
     const BudgetMonthScreen screen = dec.screen();
     CHECK(screen.notAssigned == "$0.00");
     CHECK_FALSE(screen.overAssigned);
+}
+
+// ---- review round 1: before a period starts, and amounts at the edge of qint64 ----
+
+TEST_CASE("status: with pace 0 the pace rule does not apply, the 85% and over rules still do") {
+    CHECK(budgetStatus(DecimalCents(1), 70000, 0.0) == BudgetStatus::OnTrack);
+    CHECK(budgetStatus(DecimalCents(60000), 70000, 0.0) == BudgetStatus::Watch);
+    CHECK(budgetStatus(DecimalCents(70001), 70000, 0.0) == BudgetStatus::Over);
+}
+
+TEST_CASE("a future month with spending dated inside it is on track, in the summary and the row") {
+    BudgetModel model;
+    REQUIRE(model.setMonthlyBudgetCents(70000));
+    addBudget(model, "Food", 30000, d(2027, 1, 1), d(2027, 1, 31));
+    addExpense(model, "1", d(2027, 1, 5), "Food");
+    const BudgetMonthSummary summary = buildBudgetMonth(model, 2027, 1, kToday);
+    CHECK(summary.status == BudgetStatus::OnTrack);
+    REQUIRE(summary.categories.size() == 1);
+    CHECK(summary.categories.at(0).status == BudgetStatus::OnTrack);
+}
+
+TEST_CASE("screen: plan amounts that would leave qint64 never show a wrapped positive savings") {
+    BudgetModel model;
+    IncomePlan plan;
+    plan.monthlyIncomeCents = 1;
+    plan.bills = {{"Rent", std::numeric_limits<qint64>::max() - 5}, {"Gym", 5}};
+    if (!model.setIncomePlan(plan)) {  // the model may refuse these amounts outright
+        plan.monthlyIncomeCents = std::numeric_limits<qint64>::max();
+        REQUIRE(model.setIncomePlan(plan));
+    }
+    REQUIRE(model.setMonthlyBudgetCents(std::numeric_limits<qint64>::max()));
+    BudgetController controller{model};
+    const BudgetMonthScreen screen = controller.budgetMonthScreen(2026, 12, kToday);
+    CHECK((screen.leftForSavings.isEmpty() || screen.savingsNegative));
 }
 
 }  // TEST_SUITE

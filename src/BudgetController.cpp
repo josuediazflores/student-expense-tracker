@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <tuple>
@@ -1263,14 +1264,16 @@ BudgetMonthRow monthRow(const Budget &budget, const BudgetMonthCategory &categor
     return row;
 }
 
-// Whole cents of every bill that has an amount, or nothing when one does not parse.
-std::optional<qint64> billsTotalCents(const QVector<BillEntry> &bills) {
-    qint64 total = 0;
+// Whole cents of every bill that has an amount, or nothing when one does not parse or they
+// add up to more than qint64 holds. Summed as DecimalCents so the check itself cannot wrap.
+std::optional<DecimalCents> billsTotalCents(const QVector<BillEntry> &bills) {
+    DecimalCents total;
     for (const BillEntry &bill : bills) {
         if (bill.amount.trimmed().isEmpty()) continue;
         const auto cents = BudgetModel::parseWholeCents(bill.amount, bill.name, nullptr);
         if (!cents) return std::nullopt;
-        total += *cents;
+        total = total + DecimalCents(*cents);
+        if (total > DecimalCents(std::numeric_limits<qint64>::max())) return std::nullopt;
     }
     return total;
 }
@@ -1346,10 +1349,11 @@ BudgetMonthScreen BudgetController::budgetMonthScreen(int year, int month,
     if (plan && !plan->bills.isEmpty())
         screen.fixedBills = formatMoney(DecimalCents(plan->billsCents()));
     if (hasIncome && summary.hasMonthlyBudget) {
-        const qint64 savings =
-            *plan->monthlyIncomeCents - plan->billsCents() - summary.monthlyBudgetCents;
-        screen.leftForSavings = formatMoney(DecimalCents(savings));
-        screen.savingsNegative = savings < 0;
+        const DecimalCents savings = DecimalCents(*plan->monthlyIncomeCents) -
+                                     DecimalCents(plan->billsCents()) -
+                                     DecimalCents(summary.monthlyBudgetCents);
+        screen.leftForSavings = formatMoney(savings);
+        screen.savingsNegative = savings.isNegative();
     }
 
     for (const BudgetMonthCategory &category : summary.categories)
@@ -1391,17 +1395,20 @@ QString BudgetController::monthPlanSavings(const QString &incomeText,
     const auto billsCents = billsTotalCents(bills);
     if (!income || !budget || !billsCents) return {};
 
-    const qint64 savings = *income - *billsCents - *budget;
-    if (savings < 0)
+    const DecimalCents savings = DecimalCents(*income) - *billsCents - DecimalCents(*budget);
+    if (savings.isNegative())
         return QStringLiteral("That's %1 more than you have after bills.")
-            .arg(formatMoney(DecimalCents(-savings)));
-    return QStringLiteral("You'd save %1 a month.").arg(formatMoney(DecimalCents(savings)));
+            .arg(formatMoney(DecimalCents() - savings));
+    return QStringLiteral("You'd save %1 a month.").arg(formatMoney(savings));
 }
 
 QString BudgetController::suggestedMonthlyBudget(const QString &incomeText,
                                                  const QVector<BillEntry> &bills) const {
     const auto income = BudgetModel::parseWholeCents(incomeText, QString(), nullptr);
     const auto billsCents = billsTotalCents(bills);
-    if (!income || !billsCents || *income <= *billsCents) return {};
-    return plainDollars(*income - *billsCents);
+    if (!income || !billsCents) return {};
+    const DecimalCents left = DecimalCents(*income) - *billsCents;
+    // At most the income, so it fits qint64 once it is known to be positive.
+    if (left <= DecimalCents()) return {};
+    return plainDollars(left.toString().toLongLong());
 }

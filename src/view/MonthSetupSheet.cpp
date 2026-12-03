@@ -257,9 +257,11 @@ MonthSetupSheet::MonthSetupSheet(BudgetController &controller, QWidget *backgrou
     setSource(MoneySource::Allowance);
 }
 
-void MonthSetupSheet::open(QWidget *source, bool firstRun, std::optional<MoneySource> choose) {
+void MonthSetupSheet::open(QWidget *source, bool firstRun, std::optional<MoneySource> choose,
+                           QWidget *afterSave) {
     if (sheet_->isVisible()) return;
     firstRun_ = firstRun;
+    afterSave_ = afterSave;
     const MonthPlanForm form = controller_.monthPlanForm();
     income_->setText(form.monthlyIncome);
     // Suggested names cost nothing: a bill left without an amount is not saved.
@@ -338,7 +340,11 @@ void MonthSetupSheet::save() {
     if (!sheet_->acceptsInput()) return;
     if (controller_.saveMonthPlan({source(), income_->text(), bills_->bills(), budget_->text()})) {
         moveMessage(feedback_, pageFeedback_);
+        if (afterSave_) sheet_->setReturnFocus(afterSave_);
         sheet_->dismiss();
+    } else {
+        // Back to the path's first field, with the error showing below the form.
+        (source() == MoneySource::Income ? income_ : budget_)->setFocus();
     }
 }
 

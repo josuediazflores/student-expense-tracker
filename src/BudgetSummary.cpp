@@ -41,6 +41,8 @@ BudgetStatus budgetStatus(const DecimalCents &spent, qint64 budgetCents, double 
     if (spent > DecimalCents(budgetCents)) return BudgetStatus::Over;
     if (budgetCents <= 0) return BudgetStatus::OnTrack;
     if (spent >= watchLine(budgetCents)) return BudgetStatus::Watch;
+    // Before the period starts there is no pace to be ahead of.
+    if (paceFraction <= 0) return BudgetStatus::OnTrack;
     // Only the pace comparison is approximate; the limits above are exact.
     const double spentCents = spent.toString().toDouble();
     return spentCents > budgetCents * paceFraction ? BudgetStatus::Watch : BudgetStatus::OnTrack;

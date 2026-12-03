@@ -170,6 +170,7 @@ BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions action
     setObjectName(QStringLiteral("budgetsPage"));
     const QDate today = QDate::currentDate();
     month_ = QDate(today.year(), today.month(), 1);
+    currentMonth_ = month_;
     icons_ = makeCategoryPicker();
     icons_->setParent(this);
     icons_->hide();
@@ -366,6 +367,11 @@ QWidget *BudgetsPage::makeCategoriesCard() {
 }
 
 void BudgetsPage::refresh() {
+    // A student left on this month moves on with the calendar; one who chose another stays.
+    const QDate today = QDate::currentDate();
+    const QDate thisMonth(today.year(), today.month(), 1);
+    if (month_ == currentMonth_) month_ = thisMonth;
+    currentMonth_ = thisMonth;
     const BudgetMonthScreen screen = controller_.budgetMonthScreen(month_.year(), month_.month());
     const bool dark = appearanceIsDark();
     const QColor track(dark ? "#414148" : "#dcdce3");
