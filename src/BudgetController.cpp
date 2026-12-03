@@ -1195,6 +1195,7 @@ bool BudgetController::setBuiltInRuleEnabled(const QString &matchText, bool enab
 bool BudgetController::offersRuleFor(int shownRow) const {
     const auto order = shownExpenseOrder();
     if (shownRow < 0 || shownRow >= order.size()) return false;
-    const QString name = model_.expenses().at(order.at(shownRow)).name.trimmed();
-    return !name.isEmpty() && !categoryFor(name, model_.rules()).has_value();
+    // A name too short to be a rule's match text could not be saved by "Always".
+    const QString name = model_.expenses().at(order.at(shownRow)).name.simplified();
+    return name.size() >= minRuleMatchLength && !categoryFor(name, model_.rules()).has_value();
 }

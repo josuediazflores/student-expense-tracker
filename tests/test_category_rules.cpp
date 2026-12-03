@@ -587,3 +587,14 @@ TEST_CASE("Category rules: an expense matched by one of the student's rules offe
 
     CHECK_FALSE(controller.offersRuleFor(0));
 }
+
+TEST_CASE("Category rules: a one-letter name offers no rule, since Always could not save it") {
+    BudgetModel model;
+    BudgetController controller(model);
+    FakeDisplay display;
+    controller.setDisplay(&display);
+    REQUIRE(model.addExpense("5", kDec2, "Other", {}, "A", QString()));
+
+    CHECK_FALSE(controller.offersRuleFor(0));
+    CHECK_FALSE(controller.addRule("A", "Groceries", false));
+}
