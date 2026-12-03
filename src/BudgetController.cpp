@@ -825,8 +825,8 @@ QDate BudgetController::shiftSpendingPeriod(SpendingPeriod period, const QDate &
 
 namespace {
 struct PeriodTitles {
-    QString title;       // "December 2026", "Week of Nov 29", "Q4 2026", "2026"
-    QString shortTitle;  // "December", "Week of Nov 29", "Q4", "2026"
+    QString title;       // "December 2026", "Nov 29–Dec 5", "Q4 2026", "2026"
+    QString shortTitle;  // "December", "Nov 29–Dec 5", "Q4", "2026"
 };
 
 PeriodTitles periodTitles(SpendingPeriod period, const QDate &start, const QDate &end) {
@@ -899,6 +899,23 @@ QString totalChangeText(const DecimalCents &difference, const QString &against) 
     return changeText(difference) + QStringLiteral(" than ") + against;
 }
 
+// What the totals card's rows mean, one sentence per fact that applies.
+QString totalsNote(const std::optional<qint64> &monthlyMoneyCents, bool hasBills, bool includeBills) {
+    QStringList sentences;
+    if (monthlyMoneyCents)
+        sentences << QStringLiteral("Monthly money is your %1 a month, shared out evenly by day.")
+                         .arg(formatMoney(DecimalCents(*monthlyMoneyCents)));
+    if (hasBills && includeBills)
+        sentences << (monthlyMoneyCents ? QStringLiteral("Bills are your fixed bills, shared out the same way.")
+                                        : QStringLiteral("Bills are your fixed bills, shared out evenly by day."));
+    else if (hasBills)
+        sentences << QStringLiteral("Bills are left out.");
+    if (monthlyMoneyCents)
+        sentences << (hasBills && includeBills ? QStringLiteral("Left is monthly money minus expenses and bills.")
+                                               : QStringLiteral("Left is monthly money minus expenses."));
+    return sentences.join(QLatin1Char(' '));
+}
+
 // Replaces the breakdown for an Average or vs. view. start is the period's first day, split
 // its spending by category, and currentTotal that split added up.
 void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDate &start,
@@ -907,10 +924,12 @@ void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDa
     QVector<CategorySpend> other;
     DecimalCents otherTotal;
     QString against;
+    QString otherName;
     if (screen.compare == SpendingCompare::VsLastPeriod) {
         const QDate previousStart = shiftPeriod(screen.period, screen.anchor, -1);
         const QDate previousEnd = start.addDays(-1);
         against = periodTitles(screen.period, previousStart, previousEnd).title;
+        otherName = against;
         other = spendByCategory(model, previousStart, previousEnd, includeBills);
         screen.compareNote = QStringLiteral("Compared with ") + against;
         for (const CategorySpend &entry : other) otherTotal = otherTotal + entry.spend;
@@ -933,27 +952,33 @@ void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDa
             return;
         }
         against = QStringLiteral("average");
+        otherName = QStringLiteral("Average ") + periodUnit(screen.period, 1);
         other = average.categories;
         otherTotal = average.total;  // the mean of period totals, not the rounded rows added up
     }
 
     screen.compareTotal = totalChangeText(currentTotal - otherTotal, against);
+    screen.compareCurrentName = screen.title;
+    screen.compareOtherName = otherName;
+    screen.compareCurrentTotal = formatMoney(currentTotal);
+    screen.compareOtherTotal = formatMoney(otherTotal);
 
     const QVector<CategoryChange> changes = compareSpending(split, other);
     QVector<CategorySpend> rows;
-    QVector<double> sizes;
+    // Both sides' bars share one scale: the largest amount on either side of any row.
     double largest = 0;
     for (const CategoryChange &change : changes) {
         rows.append({change.category, change.current, change.isBills});
-        sizes.append(qAbs(dollarsAsDouble(change.difference())));
-        largest = qMax(largest, sizes.last());
+        largest = qMax(largest, qMax(dollarsAsDouble(change.current), dollarsAsDouble(change.other)));
     }
     screen.slices = sliceRows(rows);
     for (int i = 0; i < changes.size(); ++i) {
         const CategoryChange &change = changes.at(i);
         SpendingSlice &slice = screen.slices[i];
         slice.change = change.isNew() ? QStringLiteral("New") : changeText(change.difference());
-        slice.fraction = largest > 0 ? sizes.at(i) / largest : 0.0;
+        slice.otherAmount = formatMoney(change.other);
+        slice.fraction = largest > 0 ? dollarsAsDouble(change.current) / largest : 0.0;
+        slice.otherFraction = largest > 0 ? dollarsAsDouble(change.other) / largest : 0.0;
     }
 }
 }  // namespace
@@ -1034,13 +1059,18 @@ SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDa
     }
     screen.spend = formatMoney(spend);
     screen.hasSpending = spend != 0;
-    const qint64 bills = screen.hasBills && includeBills ? spreadMonthly(plan->billsCents(), from, to) : 0;
+    const bool billsIncluded = screen.hasBills && includeBills;
+    const qint64 bills = billsIncluded ? spreadMonthly(plan->billsCents(), from, to) : 0;
+    if (billsIncluded) screen.bills = formatMoney(DecimalCents(bills));
+    screen.totalSpent = formatMoney(spend + DecimalCents(bills));
     if (screen.hasIncome) {
         screen.income = formatMoney(DecimalCents(income));
         const DecimalCents net = DecimalCents(income) - spend - DecimalCents(bills);
         screen.net = formatMoney(net);
         screen.netNegative = net.isNegative();
     }
+    screen.totalsNote = totalsNote(screen.hasIncome ? plan->monthlyMoneyCents : std::nullopt,
+                                   screen.hasBills, includeBills);
 
     const QVector<CategorySpend> split = spendByCategory(model_, from, to, includeBills);
     DecimalCents breakdown;

@@ -142,7 +142,11 @@ struct SpendingSlice {
     double value = 0;  // approximate dollars, for the ring's proportions only
     bool isBills = false;
     QString change;  // "+$42.00 more", "$18.00 less", "Same", "New"; empty unless comparing
-    double fraction = 0;  // bar length, 0 to 1 against the largest row
+    // Bar length, 0 to 1 against the largest row; when comparing, against the largest amount
+    // on either side of any row.
+    double fraction = 0;
+    QString otherAmount;       // the other side's amount when comparing, "$0.00" if it had none
+    double otherFraction = 0;  // the other side's bar length, on the same scale as fraction
 };
 
 // What the breakdown shows: this period's split, the average split, or either one compared.
@@ -151,7 +155,7 @@ enum class SpendingCompare { ThisPeriod, Average, VsAverage, VsLastPeriod };
 struct SpendingScreen {
     SpendingPeriod period = SpendingPeriod::Month;
     QDate anchor;           // any day inside the period
-    QString title;          // "December 2026", "Week of Nov 29", "Q4 2026", "2026"
+    QString title;          // "December 2026", "Nov 29–Dec 5", "Q4 2026", "2026"
     QString selectionTitle;  // the selected bar's step, or the whole period: "Dec 6–12"
     bool hasIncome = false;
     QVector<SpendingBar> bars;
@@ -162,7 +166,10 @@ struct SpendingScreen {
     // For the selected bar, or the whole period.
     QString income;     // empty without an income plan
     QString spend;
-    QString net;        // income minus spend (and bills when included); empty without income
+    QString bills;       // the bills share, only while bills are included
+    QString totalSpent;  // spend plus bills
+    QString totalsNote;  // how the totals rows relate, one sentence per fact that applies
+    QString net;         // income minus total spent; empty without income
     bool netNegative = false;
     bool hasBills = false;  // an income plan with bills, so the Include bills switch applies
     bool includeBills = true;
@@ -175,6 +182,11 @@ struct SpendingScreen {
     QString compareNote;   // "Average of the last 4 months with spending", "Not enough history yet"
     QString compareTotal;  // "+$42.00 more than average", or the average total
     bool notEnoughHistory = false;  // an average was asked for but no earlier period has spending
+    // The two sides of a vs. view, named and totaled; empty in any other view.
+    QString compareCurrentName;  // this period's title
+    QString compareOtherName;    // "November 2026" or "Average month"
+    QString compareCurrentTotal;
+    QString compareOtherTotal;
 };
 
 struct BudgetScreen {

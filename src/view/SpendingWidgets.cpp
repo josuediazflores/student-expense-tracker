@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPalette>
 #include <QPushButton>
 #include <QScrollArea>
@@ -20,6 +21,10 @@
 
 namespace {
 constexpr int kBarHeight = 8;
+// Taller, so the stripes of the other period's bar read as stripes.
+constexpr int kComparedBarHeight = 10;
+constexpr int kStripeGap = 4;
+constexpr int kSwatchWidth = 22;
 constexpr int kRowSpacing = 10;
 // A pause this long starts a new trackpad gesture; macOS keeps sending momentum events
 // after the fingers lift, so a gesture can't be ended by its phase alone.
@@ -28,13 +33,16 @@ constexpr quint64 kWheelGapMs = 200;
 constexpr int kMinimumSliver = 4;
 
 // The rounded bar on its faint track. The track color comes from the palette so it works
-// in light and dark.
+// in light and dark. Solid is the whole bar in `color`; striped is 45 degree stripes in the
+// same color inside a thin outline, so the two differ by more than a shade.
 class BarTrack : public QWidget {
 public:
-    BarTrack(double fraction, const QColor &color, QWidget *parent)
-        : QWidget(parent), fraction_(std::clamp(fraction, 0.0, 1.0)), color_(color) {
-        setFixedHeight(kBarHeight);
+    BarTrack(double fraction, const QColor &color, bool striped, int height, QWidget *parent)
+        : QWidget(parent), fraction_(std::clamp(fraction, 0.0, 1.0)), color_(color), striped_(striped) {
+        setFixedHeight(height);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setProperty("fill", striped ? "striped" : "solid");
+        setProperty("fraction", fraction_);
     }
 
 protected:
@@ -42,20 +50,70 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
-        const qreal radius = kBarHeight / 2.0;
-        QColor track = palette().color(QPalette::Mid);
-        track.setAlphaF(0.35);
+        const qreal radius = height() / 2.0;
+        QColor track = palette().color(QPalette::WindowText);
+        track.setAlphaF(0.12);
         painter.setBrush(track);
         painter.drawRoundedRect(rect(), radius, radius);
         if (fraction_ <= 0) return;
         const int length = std::min(width(), std::max(kMinimumSliver, int(width() * fraction_)));
-        painter.setBrush(color_);
-        painter.drawRoundedRect(QRect(0, 0, length, height()), radius, radius);
+        if (!striped_) {
+            painter.setBrush(color_);
+            painter.drawRoundedRect(QRect(0, 0, length, height()), radius, radius);
+            return;
+        }
+        QPainterPath shape;
+        shape.addRoundedRect(QRectF(0.5, 0.5, length - 1.0, height() - 1.0), radius, radius);
+        painter.save();
+        painter.setClipPath(shape);
+        painter.setPen(QPen(color_, 1.5));
+        for (int x = -height(); x < length; x += kStripeGap)
+            painter.drawLine(QPointF(x, height()), QPointF(x + height(), 0));
+        painter.restore();
+        painter.setPen(QPen(color_, 1));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(shape);
     }
 
 private:
     double fraction_;
     QColor color_;
+    bool striped_;
+};
+
+// A small sample of a bar's fill, in the palette's neutral ink, for the key.
+class FillSwatch : public QWidget {
+public:
+    FillSwatch(bool striped, QWidget *parent) : QWidget(parent), striped_(striped) {
+        setFixedSize(kSwatchWidth, kComparedBarHeight);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QColor ink = palette().color(QPalette::PlaceholderText);
+        const qreal radius = height() / 2.0;
+        if (!striped_) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(ink);
+            painter.drawRoundedRect(rect(), radius, radius);
+            return;
+        }
+        QPainterPath shape;
+        shape.addRoundedRect(QRectF(0.5, 0.5, width() - 1.0, height() - 1.0), radius, radius);
+        painter.setClipPath(shape);
+        painter.setPen(QPen(ink, 1.5));
+        for (int x = -height(); x < width(); x += kStripeGap)
+            painter.drawLine(QPointF(x, height()), QPointF(x + height(), 0));
+        painter.setClipping(false);
+        painter.setPen(QPen(ink, 1));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(shape);
+    }
+
+private:
+    bool striped_;
 };
 
 // An activatable row draws a focus ring, since a plain widget has none of its own.
@@ -74,36 +132,75 @@ protected:
     }
 };
 
-QWidget *makeRow(const CategoryBarRow &row, QWidget *parent) {
+void mute(QWidget *label) {
+    QPalette muted = label->palette();
+    muted.setColor(QPalette::WindowText, muted.color(QPalette::PlaceholderText));
+    label->setPalette(muted);
+}
+
+QLabel *mutedLabel(const QString &text, QWidget *parent) {
+    auto *label = new QLabel(text, parent);
+    label->setTextFormat(Qt::PlainText);
+    mute(label);
+    return label;
+}
+
+QLabel *boldLabel(const QString &text, QWidget *parent) {
+    auto *label = new QLabel(text, parent);
+    label->setTextFormat(Qt::PlainText);
+    QFont bold = label->font();
+    bold.setBold(true);
+    label->setFont(bold);
+    return label;
+}
+
+// One period of a compared row: its name and amount over a full-width bar. Every bar spans
+// the same column, so their lengths are comparable.
+QVBoxLayout *comparedSide(const QString &name, const QString &amount, double fraction,
+                          const QColor &color, bool striped, QWidget *parent) {
+    auto *side = new QVBoxLayout;
+    side->setSpacing(2);
+    auto *line = new QHBoxLayout;
+    line->setSpacing(8);
+    auto *periodName = new ElidedLabel(name, parent);
+    mute(periodName);
+    line->addWidget(periodName, 1);
+    line->addWidget(boldLabel(amount, parent), 0, Qt::AlignRight);
+    side->addLayout(line);
+    auto *bar = new BarTrack(fraction, color, striped, kComparedBarHeight, parent);
+    bar->setObjectName(striped ? QStringLiteral("otherBar") : QStringLiteral("currentBar"));
+    side->addWidget(bar);
+    return side;
+}
+
+QWidget *makeRow(const CategoryBarRow &row, const CompareKey &key, QWidget *parent) {
     auto *widget = new BarRow(parent);
+    const bool compared = !key.isEmpty();
     widget->setAccessibleName(
-        QStringLiteral("%1, %2, %3").arg(row.label, row.amount, row.detail));
+        compared ? QStringLiteral("%1, %2 %3, %4 %5, %6")
+                       .arg(row.label, key.currentName, row.amount, key.otherName, row.otherAmount, row.detail)
+                 : QStringLiteral("%1, %2, %3").arg(row.label, row.amount, row.detail));
     auto *column = new QVBoxLayout(widget);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(4);
 
     auto *top = new QHBoxLayout;
     top->setSpacing(8);
-    auto *name = new ElidedLabel(row.label, widget);
-    auto *amount = new QLabel(row.amount, widget);
-    amount->setTextFormat(Qt::PlainText);
-    QFont bold = amount->font();
-    bold.setBold(true);
-    amount->setFont(bold);
-    top->addWidget(name, 1);
-    top->addWidget(amount, 0, Qt::AlignRight);
-    column->addLayout(top);
-
-    auto *bottom = new QHBoxLayout;
-    bottom->setSpacing(8);
-    auto *detail = new QLabel(row.detail, widget);
-    detail->setTextFormat(Qt::PlainText);
-    QPalette muted = detail->palette();
-    muted.setColor(QPalette::WindowText, muted.color(QPalette::PlaceholderText));
-    detail->setPalette(muted);
-    bottom->addWidget(new BarTrack(row.fraction, row.color, widget), 1);
-    bottom->addWidget(detail, 0);
-    column->addLayout(bottom);
+    top->addWidget(new ElidedLabel(row.label, widget), 1);
+    if (compared) {
+        top->addWidget(mutedLabel(row.detail, widget), 0, Qt::AlignRight);
+        column->addLayout(top);
+        column->addLayout(comparedSide(key.currentName, row.amount, row.fraction, row.color, false, widget));
+        column->addLayout(comparedSide(key.otherName, row.otherAmount, row.otherFraction, row.color, true, widget));
+    } else {
+        top->addWidget(boldLabel(row.amount, widget), 0, Qt::AlignRight);
+        column->addLayout(top);
+        auto *bottom = new QHBoxLayout;
+        bottom->setSpacing(8);
+        bottom->addWidget(new BarTrack(row.fraction, row.color, false, kBarHeight, widget), 1);
+        bottom->addWidget(mutedLabel(row.detail, widget), 0);
+        column->addLayout(bottom);
+    }
     if (row.activatable) {
         widget->setCursor(Qt::PointingHandCursor);
         widget->setFocusPolicy(Qt::StrongFocus);
@@ -112,6 +209,21 @@ QWidget *makeRow(const CategoryBarRow &row, QWidget *parent) {
             child->setAttribute(Qt::WA_TransparentForMouseEvents);
     }
     return widget;
+}
+
+// One line of the key: a swatch, the period's name (wraps, never cut) and its total.
+QLabel *addKeyLine(QVBoxLayout *key, bool striped, QWidget *parent, QLabel **total) {
+    auto *line = new QHBoxLayout;
+    line->setSpacing(8);
+    line->addWidget(new FillSwatch(striped, parent), 0, Qt::AlignTop);
+    auto *name = new QLabel(parent);
+    name->setTextFormat(Qt::PlainText);
+    name->setWordWrap(true);
+    line->addWidget(name, 1);
+    *total = boldLabel({}, parent);
+    line->addWidget(*total, 0, Qt::AlignRight | Qt::AlignTop);
+    key->addLayout(line);
+    return name;
 }
 }  // namespace
 
@@ -131,6 +243,15 @@ CategoryBars::CategoryBars(QWidget *parent) : QWidget(parent) {
     layout_ = new QVBoxLayout(this);
     layout_->setContentsMargins(0, 0, 0, 0);
     layout_->setSpacing(kRowSpacing);
+    key_ = new QWidget(this);
+    key_->setObjectName(QStringLiteral("compareKey"));
+    auto *keyLines = new QVBoxLayout(key_);
+    keyLines->setContentsMargins(0, 0, 0, 0);
+    keyLines->setSpacing(4);
+    keyCurrentName_ = addKeyLine(keyLines, false, key_, &keyCurrentTotal_);
+    keyOtherName_ = addKeyLine(keyLines, true, key_, &keyOtherTotal_);
+    key_->hide();
+    layout_->addWidget(key_);
     showAll_ = new QPushButton(this);
     showAll_->setFlat(true);
     showAll_->setCursor(Qt::PointingHandCursor);
@@ -139,13 +260,21 @@ CategoryBars::CategoryBars(QWidget *parent) : QWidget(parent) {
     connect(showAll_, &QPushButton::clicked, this, [this] { setExpanded(!expanded_); });
 }
 
-void CategoryBars::setRows(const QVector<CategoryBarRow> &rows) {
+void CategoryBars::setRows(const QVector<CategoryBarRow> &rows, const CompareKey &key) {
     qDeleteAll(rows_);
     rows_.clear();
+    key_->setVisible(!key.isEmpty());
+    keyCurrentName_->setText(key.currentName);
+    keyCurrentTotal_->setText(key.currentTotal);
+    keyOtherName_->setText(key.otherName);
+    keyOtherTotal_->setText(key.otherTotal);
+    key_->setAccessibleName(
+        QStringLiteral("Solid bar: %1, %2. Striped bar: %3, %4.")
+            .arg(key.currentName, key.currentTotal, key.otherName, key.otherTotal));
     for (const CategoryBarRow &row : rows) {
-        QWidget *widget = makeRow(row, this);
+        QWidget *widget = makeRow(row, key, this);
         if (row.activatable) widget->installEventFilter(this);
-        layout_->insertWidget(int(rows_.size()), widget);
+        layout_->insertWidget(1 + int(rows_.size()), widget);
         rows_.append(widget);
     }
     updateRows();
