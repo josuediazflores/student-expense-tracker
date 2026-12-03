@@ -174,6 +174,53 @@ TEST_CASE("LineChart paints something, with or without a comparison and referenc
     CHECK_FALSE(chart.grab().isNull());
 }
 
+TEST_CASE("LineChart spaces a longer comparison across the plot instead of past it") {
+    const QColor gridColor("#dcdce3");
+    LineChart chart;
+    chart.setColors(QColor("#257de0"), QColor("#ff00ff"), gridColor, QColor("#60606b"));
+    chart.resize(300, 240);
+    chart.show();
+
+    LineChartData data = paceData();
+    data.dayCount = 28;  // February, after a 31-day January
+    data.values = {100, 200, 300};
+    data.comparison.clear();
+    for (int i = 0; i < 31; ++i) data.comparison.append(50 + i * 14);  // 50 .. 470, rising
+    data.reference = 0;
+    data.referenceName.clear();
+    chart.setData(data);
+    process();
+
+    const QImage image = chart.grab().toImage();
+    const auto isComparison = [&](int x, int y) {  // magenta, also when blended with the background
+        const QColor c = image.pixelColor(x, y);
+        return c.red() - c.green() > 40 && c.blue() - c.green() > 40;
+    };
+
+    // The plot's right edge is where its gridlines end.
+    int plotRight = -1;
+    int plotLeft = image.width();
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (image.pixelColor(x, y) == gridColor) {
+                plotRight = std::max(plotRight, x);
+                plotLeft = std::min(plotLeft, x);
+            }
+    REQUIRE(plotRight > plotLeft);
+    const int plotWidth = plotRight - plotLeft;
+
+    int pastEdge = 0;       // comparison pixels right of the gridlines' end
+    int nearRightEdge = 0;  // comparison pixels in the last 15% of the plot
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x) {
+            if (!isComparison(x, y)) continue;
+            if (x > plotRight + 1) ++pastEdge;
+            if (x >= plotRight - plotWidth * 0.15 && x <= plotRight + 1) ++nearRightEdge;
+        }
+    CHECK(pastEdge == 0);
+    CHECK(nearRightEdge > 0);
+}
+
 TEST_CASE("LineChart fits 300 px wide and keeps a plot at least 140 px tall") {
     LineChart chart;
     chart.setData(paceData());
