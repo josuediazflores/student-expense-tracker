@@ -125,10 +125,10 @@ private:
     RulesPage *rules_;
 
     ExpenseSheet *filterSheet_;
-    QGridLayout *categoryGrid_;
+    QLayout *categoryGrid_;
     QList<QCheckBox *> categoryChecks_;
     QWidget *tagsSection_;
-    QGridLayout *tagGrid_;
+    QLayout *tagGrid_;
     QList<QCheckBox *> tagChecks_;
     QCheckBox *fromEnabled_;
     QDateEdit *from_;

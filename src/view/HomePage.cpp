@@ -285,11 +285,14 @@ QWidget *BudgetView::makeActiveBudgetRow(const ActiveBudgetRow &budget) {
     category->setIcon(category_->itemIcon(category_->findText(budget.category)));
     category->setIconSize(QSize(16, 16));
     category->setAccessibleName(QStringLiteral("View budget overview for %1").arg(budget.category));
+    // A long name ("Health & wellness") gives way to the amount instead of widening the page;
+    // the tooltip keeps the whole name.
+    category->setSizePolicy(QSizePolicy::Ignored, category->sizePolicy().verticalPolicy());
+    category->setToolTip(budget.category);
     connect(category, &QPushButton::clicked, this, [this, category, row = budget.shownRow] {
         openBudgetOverview(row, category, false);
     });
-    heading->addWidget(category, 0, Qt::AlignLeft);
-    heading->addStretch();
+    heading->addWidget(category, 1);
     auto *amount = makeLabel(budget.balance, 12, true);
     amount->setProperty("negative", budget.overBudget);
     amount->setProperty("warning", budget.nearLimit);
