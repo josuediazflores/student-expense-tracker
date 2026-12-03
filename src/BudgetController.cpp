@@ -827,6 +827,7 @@ void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDa
                      bool includeBills, const QVector<CategorySpend> &split,
                      const DecimalCents &currentTotal) {
     QVector<CategorySpend> other;
+    DecimalCents otherTotal;
     QString against;
     if (screen.compare == SpendingCompare::VsLastPeriod) {
         const QDate previousStart = shiftPeriod(screen.period, screen.anchor, -1);
@@ -834,6 +835,7 @@ void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDa
         against = periodTitles(screen.period, previousStart, previousEnd).title;
         other = spendByCategory(model, previousStart, previousEnd, includeBills);
         screen.compareNote = QStringLiteral("Compared with ") + against;
+        for (const CategorySpend &entry : other) otherTotal = otherTotal + entry.spend;
     } else {
         const SpendingAverage average = averageSpending(model, screen.period, screen.anchor, includeBills);
         if (average.periods == 0) {
@@ -854,10 +856,9 @@ void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDa
         }
         against = QStringLiteral("average");
         other = average.categories;
+        otherTotal = average.total;  // the mean of period totals, not the rounded rows added up
     }
 
-    DecimalCents otherTotal;
-    for (const CategorySpend &entry : other) otherTotal = otherTotal + entry.spend;
     screen.compareTotal = totalChangeText(currentTotal - otherTotal, against);
 
     const QVector<CategoryChange> changes = compareSpending(split, other);

@@ -573,6 +573,20 @@ TEST_CASE("Spending screen: compare vs. average total says less when spending is
     CHECK(screen.slices.at(0).change == QStringLiteral("$50.00 less"));
 }
 
+TEST_CASE("Spending screen: compare vs. average uses the average total") {
+    // Three earlier months of $1.00 each in a different category: every row averages to
+    // $0.33, the rows round up to $0.01 apiece, but the average month is exactly $1.00.
+    BudgetModel model;
+    spend(model, "1", QDate(2026, 9, 5), "Groceries");
+    spend(model, "1", QDate(2026, 10, 5), "Transport");
+    spend(model, "1", QDate(2026, 11, 5), "Other");
+    spend(model, "1", QDate(2026, 12, 5), "Groceries");
+    BudgetController controller(model);
+    const SpendingScreen screen = controller.spendingScreen(
+        SpendingPeriod::Month, QDate(2026, 12, 15), -1, true, SpendingCompare::VsAverage);
+    CHECK(screen.compareTotal == QStringLiteral("Same as average"));
+}
+
 TEST_CASE("Spending screen: compare average lists the averaged categories") {
     BudgetModel model = twoMonthsThenDecember();
     BudgetController controller(model);
