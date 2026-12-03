@@ -474,11 +474,17 @@ bool BudgetController::resolveBudgetConflict(ConflictChoice choice) {
     switch (choice) {
     case ConflictChoice::UpdateExisting: {
         QString error;
-        const bool replaced = model_.replaceBudget(
-            pending->conflictIndex,
-            {pending->category, pending->amountCents, pending->startDate, pending->endDate},
-            &error);
-        return commitAndShow(replaced, error, QStringLiteral("Budget updated."));
+        BudgetModel next = model_;
+        if (!next.replaceBudget(
+                pending->conflictIndex,
+                {pending->category, pending->amountCents, pending->startDate, pending->endDate},
+                &error))
+            return commitAndShow(false, error, {});
+        const QString message = QStringLiteral("Budget updated.");
+        if (auto decision = decideBudgetChange(model_, next, pending->conflictIndex, message))
+            return askDecision(std::move(*decision));
+        model_ = std::move(next);
+        return commitAndShow(true, {}, message);
     }
     case ConflictChoice::ChooseAnotherCategory:
         if (display_)

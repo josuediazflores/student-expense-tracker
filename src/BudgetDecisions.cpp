@@ -130,13 +130,28 @@ BudgetDecision spendMoreThanEarned(const BudgetModel &before, const DecimalCents
     return decision;
 }
 
+QDate firstOfMonth(const QDate &day) { return QDate(day.year(), day.month(), 1); }
+
 // How far the categories go past the monthly budget in the worst month the budget touches;
 // zero or less when every month fits. A budget counts in full in each month, as on the
 // Budgets tab.
 qint64 worstGap(const BudgetModel &model, const Budget &budget, qint64 monthly) {
+    // The budgets counted in a month change only in a month where one starts or the month
+    // after one ends, so those months (and the first) are the only ones to check. A budget
+    // running for centuries stays a handful of checks.
+    const QDate first = firstOfMonth(budget.startDate);
+    QVector<QDate> months{first};
+    for (const Budget &other : model.budgets()) {
+        for (const QDate &month : {firstOfMonth(other.startDate),
+                                   firstOfMonth(other.endDate).addMonths(1)}) {
+            if (month > first && month <= budget.endDate) months.append(month);
+        }
+    }
+    std::sort(months.begin(), months.end());
+    months.erase(std::unique(months.begin(), months.end()), months.end());
+
     qint64 worst = std::numeric_limits<qint64>::min();
-    for (QDate month(budget.startDate.year(), budget.startDate.month(), 1);
-         month <= budget.endDate; month = month.addMonths(1)) {
+    for (const QDate &month : months) {
         const qint64 assigned = buildBudgetMonth(model, month.year(), month.month(), month).assignedCents;
         worst = std::max(worst, assigned - monthly);
     }
@@ -273,14 +288,17 @@ BudgetDecision raisingLowersSavings(const BudgetModel &before, const BudgetModel
     return decision;
 }
 
-// Scenario 4: a new or higher fixed bill. Not asked when lowering the monthly budget by the
-// increase would leave nothing to budget.
+// Scenario 4: a new or higher fixed bill. Left sets the monthly budget so savings stay at the
+// shown "before", which also undoes a budget raised in the same save. Not asked when that
+// would leave nothing to budget.
 std::optional<BudgetDecision> billLowersSavings(const BudgetModel &before,
                                                 const BudgetModel &after,
                                                 const SavingsChange &savings,
+                                                qint64 monthlyBefore,
                                                 const QString &savedMessage) {
     const qint64 increase = billsOf(after) - billsOf(before);
-    const qint64 lowered = *after.monthlyBudgetCents() - increase;
+    // Both are non-negative, so the difference cannot overflow.
+    const qint64 lowered = monthlyBefore - increase;
     if (lowered <= 0) return std::nullopt;
     BudgetModel kept = after;
     kept.setMonthlyBudgetCents(lowered);
@@ -290,9 +308,9 @@ std::optional<BudgetDecision> billLowersSavings(const BudgetModel &before,
     prompt.beforeLabel = QStringLiteral("Monthly savings");
     prompt.before = formatMoney(savings.before);
     prompt.after = formatMoney(savings.after);
-    prompt.reason = QStringLiteral("Your bills go up %1 a month. Lowering your budget by the "
-                                   "same keeps your savings.")
-                        .arg(shortMoney(increase));
+    prompt.reason = QStringLiteral("Your bills go up %1 a month. A %2 monthly budget keeps your "
+                                   "savings.")
+                        .arg(shortMoney(increase), shortMoney(lowered));
     prompt.leftLabel = QStringLiteral("Lower my budget");
     prompt.rightLabel = QStringLiteral("Save less");
     BudgetDecision decision = decisionOn(before, std::move(prompt), savedMessage);
@@ -341,11 +359,12 @@ std::optional<BudgetDecision> decidePlanChange(const BudgetModel &before, const 
     const bool raisesBudget = oldMonthly && *monthly > *oldMonthly;
     if (!raisesBills && !raisesBudget) return std::nullopt;
 
-    const SavingsChange savings{savingsFrom(*income, billsOf(before), oldMonthly.value_or(*monthly)),
+    const qint64 monthlyBefore = oldMonthly.value_or(*monthly);
+    const SavingsChange savings{savingsFrom(*income, billsOf(before), monthlyBefore),
                                 savingsFrom(*income, billsOf(after), *monthly)};
     if (savings.after.isNegative())
         return spendMoreThanEarned(before, savings.before, savings.after, after, savedMessage);
-    if (raisesBills) return billLowersSavings(before, after, savings, savedMessage);
+    if (raisesBills) return billLowersSavings(before, after, savings, monthlyBefore, savedMessage);
     return raisingLowersSavings(before, after, savings, savedMessage);
 }
 

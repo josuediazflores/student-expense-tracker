@@ -14,6 +14,7 @@
 #include "persistence_test_support.h"
 
 #include <QDate>
+#include <QElapsedTimer>
 #include <QString>
 
 #include <optional>
@@ -1120,4 +1121,97 @@ TEST_CASE("scenario 6 once: a fresh controller on the same model asks again (the
 
     REQUIRE(display.decisions.size() == 1);
     CHECK(display.decisions.front().title == S("Groceries is $5.00 over"));
+}
+
+// ---- Round 3: combined plan changes, the duplicate-budget path, very long budgets ----
+
+TEST_CASE("scenario 4: bills and the monthly budget raised together, Lower my budget keeps the shown savings") {
+    Wired w;
+    w.income(120000, 50000, 40000);  // savings $300.00
+
+    CHECK_FALSE(w.controller.saveMonthPlan(
+        incomeEntry(S("1200"), {{S("Rent"), S("500")}, {S("Phone"), S("100")}}, S("500"))));
+
+    const DecisionPrompt &p = w.asked();
+    CHECK(p.title == S("This bill lowers your savings"));
+    CHECK(p.before == S("$300.00"));
+    CHECK(p.after == S("$100.00"));
+    CHECK(p.leftLabel == S("Lower my budget"));
+    CHECK(w.bills() == 50000);
+    CHECK(w.monthly() == 40000);
+
+    SUBCASE("Left lowers the monthly budget by the whole drop in savings") {
+        CHECK(w.controller.resolveDecision(DecisionChoice::Left));
+        CHECK(w.bills() == 60000);
+        CHECK(w.monthly() == 30000);
+        // Savings now equal the shown "before" amount: 1200 - 600 - 300 = $300.00.
+        CHECK(w.incomeCents() - w.bills() - w.monthly() == 30000);
+    }
+    SUBCASE("Right saves the bills and the raised budget as typed") {
+        CHECK(w.controller.resolveDecision(DecisionChoice::Right));
+        CHECK(w.bills() == 60000);
+        CHECK(w.monthly() == 50000);
+    }
+}
+
+TEST_CASE("duplicate budget: updating the existing one past the monthly budget asks scenario 1") {
+    Wired w;
+    w.standard();
+    w.budget("Misc", 5000, kDec1, kDec31);
+    w.budget("Groceries", 30000, kDec1, kDec31);
+    REQUIRE_FALSE(w.controller.createBudget(S("Groceries"), S("700.00"), kDec1, kDec31));
+    REQUIRE(w.display.conflicts.size() == 1);
+    REQUIRE(w.display.decisions.empty());
+
+    w.controller.resolveBudgetConflict(ConflictChoice::UpdateExisting);
+
+    const DecisionPrompt &p = w.asked();
+    CHECK(p.title == S("This goes over your monthly budget"));
+    CHECK(p.before == S("$300.00"));
+    CHECK(p.after == S("$250.00"));
+    CHECK(w.groceries() == 30000);  // nothing saved while asked
+    CHECK(w.monthly() == 70000);
+
+    CHECK(w.controller.resolveDecision(DecisionChoice::Right));
+    CHECK(w.groceries() == 70000);
+    CHECK(w.monthly() == 75000);
+    CHECK(w.budgetCount() == 2);
+}
+
+TEST_CASE("duplicate budget: updating the existing one below what is spent asks scenario 7") {
+    Wired w;
+    w.standard();
+    w.budget("Groceries", 30000, kDec1, kDec31);
+    w.spend("250.00", kDec5, "Groceries");
+    REQUIRE_FALSE(w.controller.createBudget(S("Groceries"), S("200.00"), kDec1, kDec31));
+    REQUIRE(w.display.conflicts.size() == 1);
+
+    w.controller.resolveBudgetConflict(ConflictChoice::UpdateExisting);
+
+    const DecisionPrompt &p = w.asked();
+    CHECK(p.title == S("Groceries has already spent $250.00"));
+    CHECK(p.before == S("$50.00"));
+    CHECK(p.after == S("-$50.00"));
+    CHECK(w.groceries() == 30000);
+
+    CHECK(w.controller.resolveDecision(DecisionChoice::Right));
+    CHECK(w.groceries() == 20000);
+    CHECK(w.budgetCount() == 1);
+}
+
+TEST_CASE("a budget that runs to the year 2999 is decided quickly and correctly") {
+    Wired w;
+    w.standard();
+    w.budget("Misc", 5000, kDec1, kDec31);
+
+    QElapsedTimer timer;
+    timer.start();
+    const bool created =
+        w.controller.createBudget(S("Groceries"), S("700.00"), kDec1, QDate(2999, 12, 31));
+    CHECK(timer.elapsed() < 2000);
+
+    CHECK_FALSE(created);
+    CHECK(w.asked().title == S("This goes over your monthly budget"));
+    CHECK(w.asked().after == S("$250.00"));
+    CHECK(timer.elapsed() < 2000);
 }

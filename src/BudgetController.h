@@ -50,7 +50,7 @@ public:
     bool createBudget(const QString &category, const QString &amountText,
                       const QDate &startDate, const QDate &endDate);
     // Carries out the answer to the last question. True when the choice was carried out;
-    // false when nothing was pending or the update was rejected.
+    // false when nothing was pending, the update was rejected, or it asks a decision first.
     bool resolveBudgetConflict(ConflictChoice choice);
     bool updateBudgetAmount(int row, const QString &amountText);
     // Replaces every field of the displayed budget. It follows the add rules, except that an
