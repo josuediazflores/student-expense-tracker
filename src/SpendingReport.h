@@ -56,5 +56,5 @@ qint64 spreadMonthly(qint64 monthlyCents, const QDate &start, const QDate &end);
 // zeros when the total is zero. Negative amounts count as zero.
 QVector<int> roundedPercents(const QVector<DecimalCents> &amounts);
 
-// The same kind of period one step earlier (moves < 0) or later.
+// The first day of the same kind of period, moves steps earlier (moves < 0) or later.
 QDate shiftPeriod(PeriodKind kind, const QDate &anchor, int moves);

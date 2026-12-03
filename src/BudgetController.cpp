@@ -737,6 +737,11 @@ bool BudgetController::commitAndShow(bool succeeded, const QString &error,
     return true;
 }
 
+QDate BudgetController::shiftSpendingPeriod(SpendingPeriod period, const QDate &anchor,
+                                            int moves) const {
+    return shiftPeriod(period, anchor, moves);
+}
+
 SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDate &anchor,
                                                 int selected, bool includeBills) const {
     const QLocale usEnglish(QLocale::English, QLocale::UnitedStates);

@@ -115,6 +115,8 @@ TEST_CASE("Spending report: spreading is exact for whole months and rounds parti
     CHECK(spreadMonthly(120000, QDate(2026, 10, 1), QDate(2026, 12, 31)) == 360000);
     // $1,000 over one day of a 30-day month is 3,333.33 cents, rounded to 3,333.
     CHECK(spreadMonthly(100000, QDate(2026, 11, 1), QDate(2026, 11, 1)) == 3333);
+    // One day of a 31-day month is 3,225.81 cents, rounded up to 3,226.
+    CHECK(spreadMonthly(100000, QDate(2026, 12, 1), QDate(2026, 12, 1)) == 3226);
     // Two days of a 3-day share each side of a month edge: Nov 30 and Dec 1.
     CHECK(spreadMonthly(300000, QDate(2026, 11, 30), QDate(2026, 12, 1)) == 10000 + 9677);
 }
@@ -162,7 +164,7 @@ TEST_CASE("Shifting a period moves by whole periods") {
     CHECK(shiftPeriod(PeriodKind::Month, QDate(2026, 12, 15), -1) == QDate(2026, 11, 1));
     CHECK(shiftPeriod(PeriodKind::Quarter, QDate(2026, 12, 15), 1) == QDate(2027, 1, 1));
     CHECK(shiftPeriod(PeriodKind::Year, QDate(2026, 12, 15), -1) == QDate(2025, 1, 1));
-    CHECK(shiftPeriod(PeriodKind::Week, QDate(2026, 12, 2), -1) == QDate(2026, 11, 25));
+    CHECK(shiftPeriod(PeriodKind::Week, QDate(2026, 12, 2), -1) == QDate(2026, 11, 22));
 }
 
 TEST_CASE("Spending screen: a month with income, bills, and a selected week") {
@@ -254,4 +256,13 @@ TEST_CASE("Spending report: the weeks of a month add up to exactly the monthly i
     qint64 days = 0;
     for (const SpendingStep &step : week.steps) days += *step.incomeCents;
     CHECK(days == spreadMonthly(120000, week.start, week.end));
+}
+
+TEST_CASE("Spending report: a category whose expenses add up to nothing is left out") {
+    BudgetModel model;
+    REQUIRE(model.addExpense(QStringLiteral("0"), QDate(2026, 12, 1), QStringLiteral("Groceries")));
+    REQUIRE(model.addExpense(QStringLiteral("4.50"), QDate(2026, 12, 2), QStringLiteral("Transport")));
+    const auto totals = spendByCategory(model, QDate(2026, 12, 1), QDate(2026, 12, 31), false);
+    REQUIRE(totals.size() == 1);
+    CHECK(totals.at(0).category == QStringLiteral("Transport"));
 }

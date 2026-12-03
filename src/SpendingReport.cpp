@@ -131,7 +131,7 @@ QVector<int> roundedPercents(const QVector<DecimalCents> &amounts) {
 
 QDate shiftPeriod(PeriodKind kind, const QDate &anchor, int moves) {
     switch (kind) {
-    case PeriodKind::Week: return anchor.addDays(7LL * moves);
+    case PeriodKind::Week: return weekStart(anchor).addDays(7LL * moves);
     case PeriodKind::Month: return monthStart(anchor).addMonths(moves);
     case PeriodKind::Quarter: return quarterStart(anchor).addMonths(3 * moves);
     case PeriodKind::Year: return QDate(anchor.year() + moves, 1, 1);

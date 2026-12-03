@@ -510,13 +510,13 @@ TEST_CASE("Graph card: fits a graph that hides a part, without leaving a gap") {
 }
 
 TEST_CASE("Graph card: removing a graph keeps the one showing and renumbers the dots") {
-    Card card(3);
+    Card card(4);
     card.carousel.setCurrentIndex(2);
     card.carousel.removeChart(QStringLiteral("income"));
-    CHECK(card.carousel.count() == 2);
+    CHECK(card.carousel.count() == 3);
     CHECK(card.carousel.currentId() == QStringLiteral("categories"));
     CHECK(card.title() == QStringLiteral("Graph 3"));
-    REQUIRE(card.dots().size() == 2);
+    REQUIRE(card.dots().size() == 3);
     card.dots().at(0)->click();
     CHECK(card.carousel.currentId() == QStringLiteral("weekly"));
     card.dots().at(1)->click();

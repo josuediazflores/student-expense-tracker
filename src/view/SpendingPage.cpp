@@ -15,28 +15,6 @@ const QStringList kColorOrder{
     QStringLiteral("Uncategorized"), QStringLiteral("Bills"),
 };
 constexpr int kRingParts = 5;
-
-// The first day of the period of this kind that holds day; weeks start on Sunday.
-QDate periodStart(SpendingPeriod period, const QDate &day) {
-    switch (period) {
-    case SpendingPeriod::Week: return day.addDays(-(day.dayOfWeek() % 7));
-    case SpendingPeriod::Month: return QDate(day.year(), day.month(), 1);
-    case SpendingPeriod::Quarter: return QDate(day.year(), (day.month() - 1) / 3 * 3 + 1, 1);
-    case SpendingPeriod::Year: return QDate(day.year(), 1, 1);
-    }
-    return day;
-}
-
-QDate movePeriod(SpendingPeriod period, const QDate &day, int moves) {
-    const QDate start = periodStart(period, day);
-    switch (period) {
-    case SpendingPeriod::Week: return start.addDays(7LL * moves);
-    case SpendingPeriod::Month: return start.addMonths(moves);
-    case SpendingPeriod::Quarter: return start.addMonths(3 * moves);
-    case SpendingPeriod::Year: return start.addYears(moves);
-    }
-    return start;
-}
 }  // namespace
 
 QColor spendingCategoryColor(const SpendingSlice &slice, bool dark) {
@@ -132,7 +110,7 @@ QWidget *BudgetView::makeSpendingPage() {
         button->setFixedSize(30, 28);
         periodRow->addWidget(button);
         connect(button, &QPushButton::clicked, this, [this, moves] {
-            spendingAnchor_ = movePeriod(spendingPeriod_, spendingAnchor_, moves);
+            spendingAnchor_ = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, moves);
             spendingSelected_ = -1;
             refreshSpending();
         });
@@ -229,7 +207,8 @@ void BudgetView::refreshSpending() {
     const QColor muted(dark ? "#b5b5bf" : "#60606b");
 
     spendingTitle_->setText(screen.title);
-    spendingLater_->setEnabled(movePeriod(spendingPeriod_, spendingAnchor_, 1) <= QDate::currentDate());
+    const QDate next = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 1);
+    spendingLater_->setEnabled(next <= QDate::currentDate());
     spendingChart_->setColors(screen.hasIncome ? QVector<QColor>{colors.at(2), colors.at(0)}
                                                : QVector<QColor>{colors.at(0)},
                               grid, muted);
