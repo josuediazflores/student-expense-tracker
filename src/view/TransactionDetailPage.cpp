@@ -7,6 +7,8 @@
 #include "SubscriptionSheet.h"
 #include "TransactionsPage.h"
 
+#include <QButtonGroup>
+
 namespace {
 // BudgetModel.h's maxExpenseNoteLength. The layering check keeps BudgetModel.h out of the
 // view and BudgetDisplay.h has no copy, so the limit is repeated here; the controller still
@@ -518,6 +520,27 @@ QWidget *TransactionDetailPage::makeEditForm() {
     editAmount_->setMinimumHeight(44);
     editDate_->setMinimumHeight(44);
     sheet.layout->addLayout(fields);
+    // Same switch as the + sheet: where a Dining points expense is paid from.
+    editWallet_ = new QWidget;
+    editWallet_->setObjectName(QStringLiteral("editDiningWallet"));
+    auto *walletRow = new QHBoxLayout(editWallet_);
+    walletRow->setContentsMargins(3, 3, 3, 3);
+    walletRow->setSpacing(2);
+    auto *walletGroup = new QButtonGroup(editWallet_);
+    const auto addWallet = [&](const QString &text, const QString &name) {
+        auto *button = new QPushButton(text);
+        button->setObjectName(name);
+        button->setProperty("periodSegment", true);
+        button->setCheckable(true);
+        button->setAccessibleName(QStringLiteral("Pay with %1").arg(text.toLower()));
+        walletGroup->addButton(button);
+        walletRow->addWidget(button, 1);
+        return button;
+    };
+    editWalletPoints_ = addWallet(QStringLiteral("Points"), QStringLiteral("editDiningWalletPoints"));
+    editWalletPlus_ = addWallet(QStringLiteral("Dining Plus"), QStringLiteral("editDiningWalletPlus"));
+    editWallet_->hide();
+    sheet.layout->addWidget(editWallet_);
     auto *hint = makeLabel(QStringLiteral("Saving takes you back to the list, since a new date "
                                           "can move the transaction."),
                            11, false, true);
@@ -545,6 +568,10 @@ void TransactionDetailPage::openEditSheet(QWidget *source) {
                             qMax(editDate_->maximumDate(), form_.date));
     editDate_->setDate(form_.date);
     setInlineMessage(editFeedback_, {}, false);
+    const bool paidWithDiningPlus = form_.paidWith == PaidWith::DiningPlus;
+    editWallet_->setVisible(form_.category.trimmed() == kDiningPointsCategory &&
+                            (controller_.hasDiningPlus() || paidWithDiningPlus));
+    (paidWithDiningPlus ? editWalletPlus_ : editWalletPoints_)->setChecked(true);
     editSheet_->open(source, editAmount_);
     editAmount_->selectAll();
 }
@@ -555,7 +582,8 @@ void TransactionDetailPage::saveEdit() {
     // list shows the message. A saved decision refreshes the same way.
     view_->expectDecision(editAmount_);
     if (!controller_.updateExpense(row_, editAmount_->text(), editDate_->date(), form_.category,
-                                   form_.tags, form_.name, savedNote_))
+                                   form_.tags, form_.name, savedNote_,
+                                   editWalletPlus_->isChecked()))
         editAmount_->setFocus();
 }
 

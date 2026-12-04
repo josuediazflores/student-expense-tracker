@@ -84,6 +84,9 @@ private:
     ExpenseSheet *editSheet_;
     QLineEdit *editAmount_;
     QDateEdit *editDate_;
+    QWidget *editWallet_;  // Points · Dining Plus, for a Dining points expense
+    QPushButton *editWalletPoints_;
+    QPushButton *editWalletPlus_;
     QLabel *editFeedback_;
 
     ExpenseSheet *offerSheet_;

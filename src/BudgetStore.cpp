@@ -990,7 +990,7 @@ const QString kMealPlanCategory = QStringLiteral("Meal plan");
 // For each saved expense, in order, whether it is in Meal plan. Read before the rename.
 bool readMealPlanExpenses(QSqlDatabase &db, QVector<bool> &wasMealPlan, QString *error) {
     QSqlQuery query(db);
-    if (!query.prepare(QStringLiteral("SELECT category = ? FROM expenses ORDER BY position")))
+    if (!query.prepare(QStringLiteral("SELECT lower(category) = lower(?) FROM expenses ORDER BY position")))
         return fail(error, query.lastError().text());
     query.bindValue(0, kMealPlanCategory);
     if (!query.exec()) return fail(error, query.lastError().text());
@@ -1002,7 +1002,7 @@ bool renameMealPlan(QSqlDatabase &db, QString *error) {
     for (const QString &table : {QStringLiteral("expenses"), QStringLiteral("budgets"),
                                  QStringLiteral("category_rules"), QStringLiteral("subscriptions")}) {
         QSqlQuery query(db);
-        if (!query.prepare(QStringLiteral("UPDATE %1 SET category = ? WHERE category = ?").arg(table)))
+        if (!query.prepare(QStringLiteral("UPDATE %1 SET category = ? WHERE lower(category) = lower(?)").arg(table)))
             return fail(error, query.lastError().text());
         query.bindValue(0, kDiningPointsCategory);
         query.bindValue(1, kMealPlanCategory);

@@ -727,13 +727,20 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
     // The Add money expense keeps its card payment while it stays linked to its top-up.
     const bool addMoneyExpense = topUpLinks(model_).contains(index);
+    // An edit that keeps a card expense's category keeps it card (a note, name or tag edit never
+    // moves money); a prepaid expense may still switch wallet.
+    const bool inRange = index >= 0 && index < model_.expenses().size();
+    const bool keepsCard = inRange &&
+                           model_.expenses().at(index).paidWith == ExpensePayment::Card &&
+                           model_.expenses().at(index).category.compare(
+                               category.trimmed(), Qt::CaseInsensitive) == 0;
     QString error;
     BudgetModel next = model_;
     // Card first, so the amount rules are the card ones until the new payment is set.
     if (!next.setExpensePayment(index, ExpensePayment::Card, &error) ||
         !next.replaceExpense(index, amountText, date, category, tags, name, note, &error))
         return commitAndShow(false, error, {});
-    const ExpensePayment paidWith = addMoneyExpense && topUpLinks(next).contains(index)
+    const ExpensePayment paidWith = keepsCard || (addMoneyExpense && topUpLinks(next).contains(index))
                                         ? ExpensePayment::Card
                                         : paymentFor(category, diningPlus);
     if (!next.setExpensePayment(index, paidWith, &error)) return commitAndShow(false, error, {});
