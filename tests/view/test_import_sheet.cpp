@@ -416,3 +416,36 @@ TEST_CASE("a preview row with a name keeps the name as its title") {
     CHECK(labels.first()->text() == QString("STARBUCKS STORE 123"));
     CHECK(pillFor(sheet, 2)->accessibleName().contains("STARBUCKS STORE 123"));
 }
+
+TEST_CASE("a row carrying the file's category shows it on the pill, and the edited preview keeps it until a pick") {
+    ImportPreview p = makePreview();
+    p.rows = {makeRow(2, "", "30.00", "Other", 5), makeRow(3, "", "7.25", "Other", 6),
+              makeRow(4, "", "9.00", "Other", 7)};
+    p.rows[0].fileCategory = QString("Textbooks");
+    p.rows[1].fileCategory = QString("");  // Uncategorized
+    ImportSheet sheet;
+    sheet.showPreview(p);
+
+    REQUIRE(pillFor(sheet, 2) != nullptr);
+    CHECK(pillFor(sheet, 2)->text().contains("Textbooks"));
+    CHECK_FALSE(pillFor(sheet, 2)->text().contains("Other"));
+    REQUIRE(pillFor(sheet, 3) != nullptr);
+    CHECK_FALSE(pillFor(sheet, 3)->text().contains("Other"));
+    REQUIRE(pillFor(sheet, 4) != nullptr);
+    CHECK(pillFor(sheet, 4)->text().contains("Other"));  // no file category: the row's own
+
+    ImportPreview edited = sheet.editedPreview();
+    REQUIRE(edited.rows.size() == 3);
+    REQUIRE(edited.rows[0].fileCategory.has_value());
+    CHECK(*edited.rows[0].fileCategory == QString("Textbooks"));
+    REQUIRE(edited.rows[1].fileCategory.has_value());
+    CHECK(edited.rows[1].fileCategory->isEmpty());
+    CHECK_FALSE(edited.rows[2].fileCategory.has_value());
+
+    sheet.chooseCategory(2, "Groceries");
+    edited = sheet.editedPreview();
+    CHECK_FALSE(edited.rows[0].fileCategory.has_value());
+    CHECK(edited.rows[0].category == "Groceries");
+    CHECK(edited.rows[1].fileCategory.has_value());  // the other line is untouched
+    CHECK(pillFor(sheet, 2)->text().contains("Groceries"));
+}

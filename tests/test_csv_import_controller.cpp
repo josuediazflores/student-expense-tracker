@@ -734,3 +734,40 @@ TEST_CASE("Money out columns holding minus amounts still import as spending with
     REQUIRE(w.find("Coffee") != nullptr);
     CHECK(w.find("Coffee")->amountCents == 450);
 }
+
+// ---- Round 3: final-review findings ---------------------------------------------------
+
+TEST_CASE("with only a Money out column chosen, filled rows import as spending and a blank one is Bad") {
+    Wired w;
+    const QString path = writeFile(w.dir, S("money-out-only.csv"),
+                                   "Posted,Memo,Money out\n"
+                                   "01/05/2025,Coffee,4.50\n"
+                                   "01/06/2025,Paycheck,\n"
+                                   "01/07/2025,Books,12.00\n");
+    CsvColumns columns;
+    columns.hasHeader = true;
+    columns.date = 0;
+    columns.name = 1;
+    columns.debit = 2;  // credit and amount stay -1
+    const ImportPreview p = w.controller.previewCsvImport(path, columns);
+    CHECK_FALSE(p.needsColumns);
+    CHECK(p.error.isEmpty());
+    CHECK(p.badRows == 1);
+    REQUIRE(p.badNotes.size() == 1);
+    CHECK(p.badNotes[0] == S("Line 3: no amount"));
+    REQUIRE(p.rows.size() == 2);
+    CHECK(p.rows[0].name == S("Coffee"));
+    CHECK(p.rows[0].amountText == S("4.50"));
+    CHECK(p.rows[1].name == S("Books"));
+    CHECK(p.rows[1].amountText == S("12.00"));
+}
+
+TEST_CASE("a bank row with a blank description is new, not a duplicate of a named expense with the same date, amount and category") {
+    Wired w;
+    w.addExisting("4.50", kJan5, "LUNCH", "Other");
+    const ImportPreview p = w.controller.previewCsvImport(w.csv(chaseRow("01/05/2025", "", "-4.50")));
+    CHECK(p.error.isEmpty());
+    CHECK(p.duplicates == 0);
+    REQUIRE(p.rows.size() == 1);
+    CHECK(p.rows[0].category == S("Other"));
+}

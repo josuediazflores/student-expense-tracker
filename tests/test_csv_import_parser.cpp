@@ -236,3 +236,19 @@ TEST_CASE("readRows marks a row with more than maxFields fields Bad") {
     CHECK(rows[0].line == 2);
     CHECK_FALSE(rows[0].reason.isEmpty());
 }
+
+TEST_CASE("a lone quote after the last complete row keeps that row readable") {
+    const Table table = readTable("Date,Description,Amount\n01/05/2025,Coffee,-4.50\n\"");
+    REQUIRE(table.records.size() >= 2);
+    Layout layout = detectLayout(table);
+    layout.headerRecord = 0;
+    layout.date = 0;
+    layout.name = 1;
+    layout.amount = 2;
+    layout.sign = Sign::SpendingNegative;
+    const QVector<Row> rows = readRows(table, layout);
+    REQUIRE_FALSE(rows.isEmpty());
+    CHECK(rows[0].name == S("Coffee"));
+    CHECK(rows[0].kind == RowKind::Spending);
+    CHECK(rows[0].amount == 450);
+}
