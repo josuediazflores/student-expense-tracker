@@ -66,6 +66,8 @@ public:
     // name and amount, other name and amount, detail".
     QWidget *rowWidget(int index) const { return rows_.value(index); }
     QString rowText(int index) const;
+    // The color the row's bar is painted in; invalid when there is no such row.
+    QColor rowColor(int index) const { return rowColors_.value(index); }
 
     static constexpr int collapsedRows = 6;
 
@@ -84,6 +86,7 @@ private:
     QLabel *keyOtherName_;
     QLabel *keyOtherTotal_;
     QVector<QWidget *> rows_;
+    QVector<QColor> rowColors_;
     QPushButton *showAll_;
     bool expanded_ = false;
 };
