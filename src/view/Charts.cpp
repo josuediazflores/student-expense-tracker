@@ -60,6 +60,38 @@ QPainterPath barShape(const QRectF &bar) {
     return shape;
 }
 
+// Keep the radial ends inside their category's angular span. A narrow slice gets
+// smaller corners so its neighbors cannot cover it.
+QPainterPath roundedRingSlice(const QRectF &ring, qreal thickness, qreal start, qreal sweep) {
+    const qreal half = thickness / 2;
+    const QRectF outer = ring.adjusted(-half, -half, half, half);
+    const QRectF inner = ring.adjusted(half, half, -half, -half);
+    const qreal innerRadius = inner.width() / 2;
+    const qreal outerRadius = outer.width() / 2;
+    const qreal corner = qMin(0.45 * thickness, innerRadius * qDegreesToRadians(sweep) / 2);
+    const qreal outerTrim = qRadiansToDegrees(corner / outerRadius);
+    const qreal innerTrim = qRadiansToDegrees(corner / innerRadius);
+    const qreal end = start - sweep;
+    const QPointF first = QLineF::fromPolar(1, start).p2();
+    const QPointF last = QLineF::fromPolar(1, end).p2();
+    const QPointF center = ring.center();
+
+    QPainterPath path;
+    path.arcMoveTo(outer, start - outerTrim);
+    const QPointF outerStart = path.currentPosition();
+    path.arcTo(outer, start - outerTrim, -(sweep - 2 * outerTrim));
+    path.quadTo(center + last * outerRadius, center + last * (outerRadius - corner));
+    path.lineTo(center + last * (innerRadius + corner));
+    const QPointF innerEnd = center + QLineF::fromPolar(innerRadius, end + innerTrim).p2();
+    path.quadTo(center + last * innerRadius, innerEnd);
+    path.arcTo(inner, end + innerTrim, qMax(0.0, sweep - 2 * innerTrim));
+    path.quadTo(center + first * innerRadius, center + first * (innerRadius + corner));
+    path.lineTo(center + first * (outerRadius - corner));
+    path.quadTo(center + first * outerRadius, outerStart);
+    path.closeSubpath();
+    return path;
+}
+
 QString groupSummary(const BarGroup &group, const QStringList &seriesNames) {
     QStringList parts;
     for (qsizetype i = 0; i < group.values.size(); ++i) {
@@ -469,16 +501,20 @@ void RingChart::paintEvent(QPaintEvent *) {
     int visible = 0;
     for (const RingSlice &slice : slices_) visible += slice.value > 0 ? 1 : 0;
     // A small gap between neighboring slices keeps them apart without relying on color.
-    const double gap = visible > 1 ? 1.5 : 0;
     for (int i = 0; i < slices_.size(); ++i) {
         const auto [start, end] = sliceSpan(i);
+        const double gap = visible > 1 ? qMin(1.5, (end - start) / 2) : 0;
         const double sweep = end - start - gap;
         if (sweep <= 0) continue;
         QColor color = i < colors_.size() ? colors_.at(i) : palette().color(QPalette::Highlight);
         if (selected_ >= 0 && selected_ != i) color.setAlphaF(color.alphaF() * 0.35);
         const qreal sliceWidth = i == selected_ ? width + 6 : width;
+        if (visible > 1) {
+            painter.fillPath(roundedRingSlice(ring, sliceWidth, 90 - start - gap / 2, sweep), color);
+            continue;
+        }
         // A lone slice on its track gets round ends, like a progress ring.
-        const Qt::PenCapStyle cap = visible == 1 && sweep < 359 ? Qt::RoundCap : Qt::FlatCap;
+        const Qt::PenCapStyle cap = sweep < 359 ? Qt::RoundCap : Qt::FlatCap;
         painter.setPen(QPen(color, sliceWidth, Qt::SolidLine, cap));
         // Qt counts 1/16 degrees counter-clockwise from 3 o'clock.
         painter.drawArc(ring, int((90 - start - gap / 2) * 16), int(-sweep * 16));
