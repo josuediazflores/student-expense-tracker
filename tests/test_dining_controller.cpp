@@ -1225,3 +1225,15 @@ TEST_CASE("deleteAllData clears quarters, entries and the hidden flag, in memory
     CHECK(reloaded.diningQuarters().isEmpty());
     CHECK_FALSE(reloaded.diningCardHidden());
 }
+
+TEST_CASE("the next-term button after a Law Fall semester names the Law Spring semester") {
+    // Law Fall 2026 semester runs Aug 17 to Dec 18. On Dec 19 it has ended, and the next Law term
+    // is the preset "Spring 2027 semester" (Jan 11 to May 19), not the quarter preset Winter 2027
+    // (Jan 4), which a Law plan does not follow.
+    Wired w;
+    addQuarter(w.model, makeQuarter("Fall 2026 semester", d(2026, 8, 17), d(2026, 12, 18), 50400, "Law"));
+    const DiningScreen s = screenOf(w.model, d(2026, 12, 19));
+
+    CHECK(s.nextQuarter == "Set up Spring 2027 semester");
+    CHECK_FALSE(s.nextQuarter.contains("Winter"));
+}
