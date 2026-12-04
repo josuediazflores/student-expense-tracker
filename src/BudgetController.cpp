@@ -2084,3 +2084,19 @@ bool BudgetController::cancelSubscriptionForExpense(int shownExpenseRow) {
             : -1;
     return removeSubscriptionAndShow(index);
 }
+
+ImportPreview BudgetController::previewCsvImport(const QString &path) const {
+    ImportPreview preview;
+    preview.path = path;
+    return preview;
+}
+
+ImportPreview BudgetController::previewCsvImport(const QString &path, const CsvColumns &) const {
+    ImportPreview preview;
+    preview.path = path;
+    return preview;
+}
+
+ImportResult BudgetController::importCsvRows(const ImportPreview &, const QDate &) { return {}; }
+
+bool BudgetController::undoLastImport() { return false; }

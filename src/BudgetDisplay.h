@@ -579,3 +579,44 @@ struct SubscriptionEntry {
     QString category;
     QString billingDayText;
 };
+
+// What the Match the columns step asks: which column is which. -1 means no such column.
+struct CsvColumns {
+    bool hasHeader = true;
+    int date = -1, name = -1, amount = -1, debit = -1, credit = -1;
+    bool spendingNegative = true;
+};
+
+// One new expense a CSV import would add.
+struct ImportPreviewRow {
+    int line = 0;
+    QDate date;
+    QString dateText;
+    QString name;
+    QString amount;      // "$12.50"
+    QString amountText;  // "12.50"
+    QString category;
+};
+
+// What the import sheet shows before anything is saved.
+struct ImportPreview {
+    QString path, fileName, formatName;
+    QString error;                   // whole-file problem; nothing else is set
+    bool needsColumns = false;       // show Match the columns first
+    QStringList columnTitles;        // header names, or "Column 1".."Column N"
+    QVector<QStringList> samples;    // up to 2 sample values per column
+    CsvColumns columns;              // the guess
+    int rowsFound = 0, duplicates = 0, notSpending = 0, badRows = 0;
+    QStringList badNotes;            // up to 5 "Line 7: no date"
+    QVector<ImportPreviewRow> rows;  // new rows, file order
+    QStringList categories;          // ruleCategories(), for the pill menu
+};
+
+// What an import did, ready for the summary.
+struct ImportResult {
+    int added = 0, duplicates = 0, notSpending = 0, badRows = 0;
+    QString total;
+    QString tag;
+    QString message;
+    bool canUndo = false;
+};

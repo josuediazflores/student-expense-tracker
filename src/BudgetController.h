@@ -242,4 +242,14 @@ public:
     LeftToBudgetPreview previewLeftToBudget(const QString &moneyText,
                                             const QVector<BillEntry> &bills, int year,
                                             int month) const;
+
+    // Reads a CSV file and says what an import would add, without saving anything.
+    ImportPreview previewCsvImport(const QString &path) const;
+    // The same, with the columns the student matched by hand.
+    ImportPreview previewCsvImport(const QString &path, const CsvColumns &columns) const;
+    // Adds the preview's rows, with the categories the student chose; today names the tag and
+    // note.
+    ImportResult importCsvRows(const ImportPreview &preview, const QDate &today);
+    // Removes what the last import added. False when there is nothing to undo.
+    bool undoLastImport();
 };
