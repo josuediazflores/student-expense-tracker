@@ -112,8 +112,8 @@ QWidget *BudgetView::makeHomePage() {
     graphLayout->setSpacing(0);
     homeGraphs_ = new ChartCarousel;
     graphLayout->addWidget(homeGraphs_);
-    auto *graphLink = makeHomeLink(QStringLiteral("graphCardLink"), QStringLiteral("Open in Spending"),
-                                   QStringLiteral("Open Spending"));
+    auto *graphLink = makeHomeLink(QStringLiteral("graphCardLink"), QStringLiteral("Open in Budgets"),
+                                   QStringLiteral("Open in Budgets"));
     connect(graphLink, &QPushButton::clicked, this, [this] { openSpendingMonth(-1); });
     graphLayout->addWidget(graphLink, 0, Qt::AlignRight);
 
@@ -136,7 +136,7 @@ QWidget *BudgetView::makeHomePage() {
                                     11, false, true);
     weeklySpendingEmpty_->setWordWrap(true);
     weeklyLayout->addWidget(weeklySpendingEmpty_);
-    weekHint_ = makeLabel(QStringLiteral("Select a week to open it in Spending"), 11, false, true);
+    weekHint_ = makeLabel(QStringLiteral("Select a week to open it in Budgets"), 11, false, true);
     weeklyLayout->addWidget(weekHint_);
     weeklyLayout->addStretch(1);
     connect(weeklyChart_, &BarChart::groupSelected, this, [this](int i) {
@@ -206,15 +206,15 @@ QWidget *BudgetView::makeHomePage() {
     homeUpcomingEmpty_->setObjectName(QStringLiteral("homeUpcomingEmpty"));
     homeUpcomingEmpty_->setWordWrap(true);
     upcoming->addWidget(homeUpcomingEmpty_);
-    connect(upcomingLink, &QPushButton::clicked, this, [this] { tabs_->setCurrentIndex(budgetsTab_); });
+    connect(upcomingLink, &QPushButton::clicked, this, &BudgetView::openBudgets);
 
-    // Budgets: the three closest to their limit; a row opens that budget from the Budgets tab.
+    // Budgets: the three closest to their limit; a row opens the budget from Spending.
     auto *budgetCard = new QWidget;
     auto *budgetLink = makeHomeLink(QStringLiteral("homeBudgetLink"), QStringLiteral("View all"),
                                     QStringLiteral("View all budgets"));
     auto *budgets = makeHomeCard(budgetCard, QStringLiteral("homeBudgetCard"), QStringLiteral("Budgets"),
                                  budgetLink);
-    connect(budgetLink, &QPushButton::clicked, this, [this] { tabs_->setCurrentIndex(budgetsTab_); });
+    connect(budgetLink, &QPushButton::clicked, this, &BudgetView::openBudgets);
     homeBudgetRows_ = new QVBoxLayout;
     homeBudgetRows_->setSpacing(0);
     budgets->addLayout(homeBudgetRows_);
@@ -361,9 +361,9 @@ QWidget *BudgetView::makeUpcomingRow(const UpcomingBillRow &bill) {
 QPushButton *BudgetView::makeHomeBudgetRow(const BudgetMonthRow &row, bool dark, const QColor &track) {
     QPushButton *button = makeBudgetRow(row, category_->itemIcon(category_->findText(row.category)), dark, track);
     button->setObjectName(QStringLiteral("homeBudgetRow"));
-    // Back from the overview lands on the Budgets tab, whose Add budget button takes the focus.
+    // Back from the overview lands in Monthly budgets and focuses Add budget.
     connect(button, &QPushButton::clicked, this, [this, shownRow = row.shownRow] {
-        tabs_->setCurrentIndex(budgetsTab_);
+        openBudgets();
         openBudgetOverview(shownRow, newBudgetAction_, true);
     });
     return button;
@@ -514,17 +514,9 @@ void BudgetView::showHomeLists(const HomeScreen &home, const BudgetScreen &scree
 }
 
 void BudgetView::openSpendingMonth(int selected) {
-    spendingPeriod_ = SpendingPeriod::Month;
-    spendingAnchor_ = homeToday_;
-    spendingSelected_ = selected;
-    refreshSpending();
-    tabs_->setCurrentIndex(spendingTab_);
+    openSpendingFromHome(SpendingPeriod::Month, homeToday_, selected);
 }
 
 void BudgetView::openSpendingWeek(const QDate &start) {
-    spendingPeriod_ = SpendingPeriod::Week;
-    spendingAnchor_ = start;
-    spendingSelected_ = -1;
-    refreshSpending();
-    tabs_->setCurrentIndex(spendingTab_);
+    openSpendingFromHome(SpendingPeriod::Week, start, -1);
 }

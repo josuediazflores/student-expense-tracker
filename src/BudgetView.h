@@ -33,6 +33,7 @@ class QMouseEvent;
 class QProgressBar;
 class QPushButton;
 class QResizeEvent;
+class QScrollArea;
 class QTabWidget;
 class QTimer;
 class QTableWidget;
@@ -41,6 +42,8 @@ class BarChart;
 class CategoryBars;
 class ChartCarousel;
 class ChartKey;
+struct ChartKeyItem;
+struct RingSlice;
 class LineChart;
 class RingChart;
 class TransactionsPage;
@@ -86,9 +89,26 @@ private:
     QWidget *makeSpendingPage();
     // Fills the Spending page for its period, selected bar, and bills switch.
     void refreshSpending();
+    void updateSpendingChartPicker(const QVector<SpendingChartBudget> &budgets);
+    QWidget *makeBudgetChartSummary();
+    void refreshBudgetChartSummary(const BudgetMonthScreen &screen, const SpendingChartBudget *budget,
+                                   bool allBudgets);
+    void refreshGroupedBudgetChartSummary(const BudgetChartPeriod &screen, const SpendingChartBudget *budget,
+                                          const QString &periodTitle, bool allBudgets);
+    void refreshBudgetAllocationRing(const BudgetMonthScreen &screen, bool dark, const QColor &grid,
+                                     const QColor &muted);
+    void refreshGroupedBudgetAllocationRing(const BudgetChartPeriod &screen, bool dark, const QColor &grid,
+                                            const QColor &muted);
+    void refreshExpenseCategoryRing(const SpendingScreen &screen, bool dark, const QColor &grid,
+                                    const QColor &muted);
+    void showSpendingCategoryRing(const QVector<RingSlice> &slices, const QVector<ChartKeyItem> &legend,
+                                  const QString &name, const QString &centerLabel, const QString &centerAmount,
+                                  const QColor &grid, const QColor &muted);
+    void refreshSpendingTimeline(const SpendingScreen &screen, const BudgetSpendingChart &budget,
+                                 const QColor &grid, const QColor &muted);
     void refreshSpendingBreakdown(const SpendingScreen &screen, bool dark, const QColor &grid,
                                   const QColor &muted);
-    // Home's rows. Each is rebuilt with the screen; the budget row is the Budgets tab's own.
+    // Home's rows. Each is rebuilt with the screen; the budget row is shared with Spending.
     QWidget *makeUpcomingRow(const UpcomingBillRow &bill);
     QPushButton *makeHomeBudgetRow(const BudgetMonthRow &row, bool dark, const QColor &track);
     void showHomeGraphs(const HomeScreen &home, const SpendingScreen &month);
@@ -105,7 +125,9 @@ private:
     QWidget *makeBudgetOverviewPage();
     void openBudgetOverview(int row, QPushButton *source, bool fromBudgets);
     void closeBudgetOverview();
-    QWidget *makeBudgetsPage();
+    BudgetsPage *makeBudgetsSection();
+    void openBudgets();
+    void scrollToSpending();
     QWidget *makeBudgetEditor();
     void openBudgetEditor(int row);
     void cancelBudgetEditor();
@@ -163,7 +185,6 @@ private:
     // The editor whose controller call asked the open decision; see expectDecision.
     QPointer<QWidget> decisionField_;
     std::function<bool(DecisionChoice)> decisionResolve_;
-    int budgetsTab_ = -1;
     BudgetsPage *budgetsPage_ = nullptr;
     QPushButton *budgetOverviewBack_;
     QPointer<QPushButton> budgetOverviewSource_;
@@ -228,13 +249,15 @@ private:
     // The Sunday each weekly bar starts, and today, as of the last Home fill.
     std::array<QDate, WeeklySpending::weekCount> homeWeekStarts_;
     QDate homeToday_;
-    // Opens the Spending tab on this month, with one bar selected or -1 for all of it.
+    // Opens the spending chart on this month, with one step selected or -1 for all of it.
     void openSpendingMonth(int selected);
-    // Opens the Spending tab on the Sunday-Saturday week that starts on this day.
+    // Opens the spending chart on the Sunday-Saturday week that starts on this day.
     void openSpendingWeek(const QDate &start);
+    void openSpendingFromHome(SpendingPeriod period, const QDate &anchor, int selected);
 
     // The Spending page.
     int spendingTab_ = -1;
+    QScrollArea *spendingScroll_ = nullptr;
     SpendingPeriod spendingPeriod_ = SpendingPeriod::Month;
     QDate spendingAnchor_;
     int spendingSelected_ = -1;
@@ -242,7 +265,21 @@ private:
     QLabel *spendingTitle_ = nullptr;
     QPushButton *spendingEarlier_ = nullptr;
     QPushButton *spendingLater_ = nullptr;
+    QComboBox *spendingChartPicker_ = nullptr;
     RingChart *spendingChart_ = nullptr;
+    ChartKey *spendingCategoryKey_ = nullptr;
+    QWidget *budgetChartSummary_ = nullptr;
+    QLabel *budgetChartSummaryTitle_ = nullptr;
+    QLabel *budgetChartLimitLabel_ = nullptr;
+    QLabel *budgetChartLimit_ = nullptr;
+    QLabel *budgetChartSpentLabel_ = nullptr;
+    QLabel *budgetChartSpent_ = nullptr;
+    QLabel *budgetChartBalanceLabel_ = nullptr;
+    QLabel *budgetChartBalance_ = nullptr;
+    QLabel *budgetChartUnassignedLabel_ = nullptr;
+    QLabel *budgetChartUnassigned_ = nullptr;
+    QLabel *budgetChartPace_ = nullptr;
+    QHBoxLayout *budgetChartStatus_ = nullptr;
     QVector<QPushButton *> spendingPeriodKeys_;
     QLabel *spendingTotalsTitle_ = nullptr;
     QLabel *spendingIncomeLabel_ = nullptr;

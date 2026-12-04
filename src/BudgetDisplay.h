@@ -118,6 +118,10 @@ struct WeeklySpending {
 // The Spending page, or a Home graph built from it: one period split into steps.
 enum class SpendingPeriod { Week, Month, Quarter, Year };
 
+constexpr bool spansMultipleBudgetMonths(SpendingPeriod period) {
+    return period == SpendingPeriod::Quarter || period == SpendingPeriod::Year;
+}
+
 struct SpendingBar {
     QString label;   // under the bar: "Sun", "Dec 6", "Oct"
     QString period;  // the step in full, for screen readers: "Dec 6 to Dec 12, 2026"
@@ -125,6 +129,43 @@ struct SpendingBar {
     QString spend;
     double incomeFraction = 0;  // bar heights as a share of the top tick, 0 to 1
     double spendFraction = 0;
+};
+
+struct SpendingChartBudget {
+    int shownRow = -1;
+    QString category;
+    QDate startDate;
+    QDate endDate;
+    QString label;
+    bool grouped = false;
+};
+
+struct BudgetChartTotals {
+    double limitCents = 0;
+    QString budgeted;
+    QString spent;
+    QString balance;
+    bool over = false;
+};
+
+struct BudgetChartCategory {
+    QString category;
+    BudgetChartTotals totals;
+};
+
+struct BudgetChartPeriod {
+    QVector<BudgetChartCategory> categories;
+    BudgetChartTotals totals;
+};
+
+struct BudgetSpendingChart {
+    struct Step {
+        QString amount;
+        double value = 0;
+    };
+
+    QVector<Step> steps;
+    QString amount;
 };
 
 struct SpendingSlice {
@@ -163,6 +204,7 @@ struct SpendingScreen {
     bool netNegative = false;
     bool hasBills = false;  // an income plan with bills, so the Include bills switch applies
     bool includeBills = true;
+    QVector<SpendingSlice> expenseSlices;  // current expense categories, before any comparison
     QVector<SpendingSlice> slices;  // largest first
     QString breakdownLabel;  // the ring's center: "Total in December"
     QString breakdownTotal;  // the slices added up
@@ -352,11 +394,13 @@ struct RulePreview {
 
 // How a budget is doing. Watch means at least 85% used, or spent ahead of today's pace.
 enum class BudgetStatus { OnTrack, Watch, Over };
+enum class BudgetSpendScope { AllExpenses, BudgetedExpenses };
 
 // One budget counted in a month on the Budgets tab.
 struct BudgetMonthRow {
     int shownRow = -1;  // what budgetDetails and budgetForm take
     QString category;
+    qint64 budgetedCents = 0;  // size of this budget's slice in the allocation chart
     QString budgeted;   // "$300.00"
     QString actual;     // "$120.00": what counts toward this budget today
     QString remaining;  // "$180.00 left" or "$20.00 over"
@@ -379,7 +423,7 @@ struct BudgetMonthScreen {
 
     // Summary card: spending against the month's category budgets added up.
     QString budgeted;          // "$500.00": the month's category budgets added up
-    QString spent;             // every expense dated in the month, categorized or not
+    QString spent;             // expenses dated in the month that match the requested scope
     QString leftToSpend;       // the ring's center: "$467.50", or "$20.00" when over
     QString leftToSpendLabel;  // "Left to spend", or "Over budget"
     QString leftOf;            // "of $500.00 budgeted"

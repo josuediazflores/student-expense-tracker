@@ -28,7 +28,7 @@ struct BudgetMonthSummary {
     QDate firstDay;
     QDate lastDay;
     MonthTiming timing = MonthTiming::Current;
-    DecimalCents spentCents;        // every expense dated in the month
+    DecimalCents spentCents;        // expenses dated in the month that match the requested scope
     qint64 assignedCents = 0;       // the counted budgets added up
     DecimalCents remainingCents;    // assignedCents - spentCents; may be negative
     double paceFraction = 0;        // the month's days through today, 0 to 1
@@ -45,4 +45,5 @@ struct BudgetMonthSummary {
 BudgetStatus budgetStatus(const DecimalCents &spent, qint64 budgetCents, double paceFraction);
 
 BudgetMonthSummary buildBudgetMonth(const BudgetModel &model, int year, int month,
-                                    const QDate &today);
+                                    const QDate &today,
+                                    BudgetSpendScope scope = BudgetSpendScope::AllExpenses);

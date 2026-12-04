@@ -90,7 +90,7 @@ void BudgetView::applyAppearance() {
         QPushButton[periodKey="true"]:checked, QPushButton[periodKey="true"]:hover { background: @fill; }
         QPushButton[periodKey="true"]:focus { border-color: @link; }
         QScrollArea#spendingScroll, QWidget#spendingPage,
-        QScrollArea#homeScroll, QScrollArea#budgetsScroll, QWidget#homePage, QWidget#budgetsPage,
+        QScrollArea#homeScroll, QWidget#homePage, QWidget#budgetsPage,
         QDialog#settingsSheet { background: @canvas; border: none; }
         QScrollBar:vertical {
             background: transparent; width: 7px; margin: 2px 0; border: none;

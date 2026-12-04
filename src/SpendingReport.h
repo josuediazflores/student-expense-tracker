@@ -11,6 +11,7 @@
 #include <QString>
 #include <QVector>
 
+#include <functional>
 #include <optional>
 
 using PeriodKind = SpendingPeriod;
@@ -40,7 +41,8 @@ struct SpendingReport {
 
 // The period of this kind that contains anchor, split into its steps. Weeks run Sunday to
 // Saturday; a month's steps are the weeks that touch it, cut at the month's edges.
-SpendingReport buildSpendingReport(const BudgetModel &model, PeriodKind kind, const QDate &anchor);
+SpendingReport buildSpendingReport(const BudgetModel &model, PeriodKind kind, const QDate &anchor,
+                                   const std::function<bool(const Expense &)> &include = {});
 
 // Expenses dated from start to end (inclusive), added up by category, largest first; ties
 // keep the category's name order. With includeBills, the fixed bills spread over those days

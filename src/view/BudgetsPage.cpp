@@ -1,16 +1,15 @@
-// Budgets: the month page, a budget's overview and editor, and the first-run month setup.
+// Monthly budgets, a budget's overview and editor, and the first-run month setup.
 #include "BudgetView.h"
 
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
 #include "Charts.h"
 #include "MonthSetupSheet.h"
-#include "SpendingWidgets.h"
 #include "SubscriptionSheet.h"
 #include "Theme.h"
 #include "TransactionsPage.h"
 
-#include <QSignalBlocker>
+#include <algorithm>
 
 QWidget *BudgetView::makeBudgetOverviewPage() {
     auto *page = new QWidget;
@@ -133,33 +132,8 @@ void BudgetView::closeBudgetOverview() {
     overviewRow_ = -1;
 }
 
-QWidget *BudgetView::makeBudgetsPage() {
-    auto *scroll = new QScrollArea;
-    scroll->setObjectName(QStringLiteral("budgetsScroll"));
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    // Fade only the visible list. Cards stay clickable and keep their scroll position.
-    auto *opacity = new QGraphicsOpacityEffect(scroll);
-    opacity->setEnabled(false);
-    scroll->viewport()->setGraphicsEffect(opacity);
-    auto *entrance = new QPropertyAnimation(opacity, "opacity", scroll);
-    entrance->setDuration(kBudgetEntranceDuration);
-    entrance->setStartValue(0.15);
-    entrance->setEndValue(1.0);
-    entrance->setEasingCurve(QEasingCurve::OutQuad);
-    connect(entrance, &QAbstractAnimation::stateChanged, opacity,
-            [opacity](QAbstractAnimation::State state) {
-                opacity->setEnabled(state == QAbstractAnimation::Running);
-            });
-    connect(tabs_, &QTabWidget::currentChanged, scroll, [this, scroll, entrance](int tab) {
-        entrance->stop();
-        if (tabs_->widget(tab) == scroll && scroll->isVisible() &&
-            navigationSettings().value(kAnimateTabChanges, true).toBool() &&
-            allowsNavigationAnimation(*scroll))
-            entrance->start();
-    });
-    budgetsPage_ = new BudgetsPage(
+BudgetsPage *BudgetView::makeBudgetsSection() {
+    return new BudgetsPage(
         controller_,
         {[this](int row, QPushButton *source) { openBudgetOverview(row, source, true); },
          [this] { openBudgetEditor(-1); },
@@ -168,51 +142,31 @@ QWidget *BudgetView::makeBudgetsPage() {
          },
          [this](int row, QWidget *source) { subscriptionSheet_->openEdit(source, row); },
          [this](QWidget *source) { subscriptionSheet_->openAdd(source); }});
-    scroll->setWidget(budgetsPage_);
-    return scroll;
 }
 
 BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions actions)
     : controller_(controller), actions_(std::move(actions)) {
     setObjectName(QStringLiteral("budgetsPage"));
+    setAccessibleName(QStringLiteral("Monthly budgets"));
     const QDate today = QDate::currentDate();
     month_ = QDate(today.year(), today.month(), 1);
-    currentMonth_ = month_;
     icons_ = makeCategoryPicker();
     icons_->setParent(this);
     icons_->hide();
-    auto *layout = makePageLayout(this);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 6, 0, 0);
     layout->setSpacing(12);
 
-    // ‹ December 2026 ›
-    auto *monthRow = new QHBoxLayout;
-    const auto stepButton = [this, monthRow](const QString &text, const QString &name,
-                                             const QString &objectName, int moves) {
-        auto *button = new QPushButton(text);
-        button->setObjectName(objectName);
-        button->setProperty("weekButton", true);
-        button->setAccessibleName(name);
-        button->setToolTip(name);
-        button->setFixedSize(36, 32);
-        monthRow->addWidget(button);
-        connect(button, &QPushButton::clicked, this, [this, moves] { moveMonth(moves); });
-    };
-    stepButton(QStringLiteral("‹"), QStringLiteral("Earlier month"),
-               QStringLiteral("budgetMonthEarlier"), -1);
-    title_ = makeLabel(QString(), 17, true);
+    auto *heading = new QHBoxLayout;
+    heading->addWidget(makeLabel(QStringLiteral("Monthly budgets"), 21, true), 1);
+    title_ = makeLabel(QString(), 12, false, true);
     title_->setObjectName(QStringLiteral("budgetMonthTitle"));
     title_->setTextFormat(Qt::PlainText);
-    title_->setAlignment(Qt::AlignCenter);
+    title_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     title_->setWordWrap(true);
-    monthRow->addWidget(title_, 1);
-    stepButton(QStringLiteral("›"), QStringLiteral("Later month"), QStringLiteral("budgetMonthLater"),
-               1);
-    layout->addLayout(monthRow);
-    // A sideways drag anywhere on the page moves the month like the arrows.
-    auto *swipe = new PeriodSwipe(this);
-    connect(swipe, &PeriodSwipe::swiped, this, [this](int moves) { moveMonth(moves); });
+    heading->addWidget(title_);
+    layout->addLayout(heading);
 
-    layout->addWidget(makeSummaryCard());
     layout->addWidget(makeCategoriesCard());
     auto *add = makeButton(QStringLiteral("Add budget"), true);
     add->setObjectName(QStringLiteral("budgetAddBottom"));
@@ -222,11 +176,12 @@ BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions action
     layout->addWidget(add);
     layout->addWidget(makePlanCard());
     layout->addWidget(makeSubscriptionsCard());
-    layout->addStretch();
 }
 
-void BudgetsPage::moveMonth(int moves) {
-    month_ = month_.addMonths(moves);
+void BudgetsPage::setMonth(const QDate &date) {
+    const QDate month(date.year(), date.month(), 1);
+    if (month == month_) return;
+    month_ = month;
     refresh();
 }
 
@@ -277,72 +232,110 @@ Theme::Status themeStatus(BudgetStatus status) {
 }
 }  // namespace
 
-QWidget *BudgetsPage::makeSummaryCard() {
-    auto *card = new QWidget;
-    auto *layout = makeCardLayout(card, QStringLiteral("budgetSummaryCard"));
-    auto *pickerRow = new QHBoxLayout;
-    const auto stepButton = [this](const QString &glyph, const QString &name,
-                                   const QString &objectName, int offset) {
-        auto *button = new QPushButton(glyph);
-        button->setObjectName(objectName);
-        button->setProperty("weekButton", true);
-        button->setAccessibleName(name);
-        button->setToolTip(name);
-        button->setFixedSize(36, 32);
-        connect(button, &QPushButton::clicked, this, [this, offset] {
-            chartPicker_->setCurrentIndex(chartPicker_->currentIndex() + offset);
-        });
-        return button;
-    };
-    chartPrevious_ = stepButton(QStringLiteral("‹"), QStringLiteral("Previous budget"),
-                                QStringLiteral("budgetChartPrevious"), -1);
-    pickerRow->addWidget(chartPrevious_);
-    chartPicker_ = new QComboBox;
-    chartPicker_->setObjectName(QStringLiteral("budgetChartPicker"));
-    chartPicker_->setAccessibleName(QStringLiteral("Budget shown in the chart"));
-    chartPicker_->setMinimumHeight(32);
-    chartPicker_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    connect(chartPicker_, &QComboBox::currentIndexChanged, this, &BudgetsPage::fillSummary);
-    pickerRow->addWidget(chartPicker_, 1);
-    chartNext_ = stepButton(QStringLiteral("›"), QStringLiteral("Next budget"),
-                            QStringLiteral("budgetChartNext"), 1);
-    pickerRow->addWidget(chartNext_);
-    layout->addLayout(pickerRow);
+QWidget *BudgetView::makeBudgetChartSummary() {
+    auto *summary = new QWidget;
+    summary->setObjectName(QStringLiteral("budgetChartSummary"));
+    auto *layout = new QVBoxLayout(summary);
+    layout->setContentsMargins(0, 6, 0, 0);
+    layout->setSpacing(8);
 
-    ring_ = new RingChart;
-    ring_->setObjectName(QStringLiteral("budgetSummaryRing"));
-    ring_->setFixedSize(176, 176);
-    layout->addWidget(ring_, 0, Qt::AlignHCenter);
-    leftOf_ = makeLabel(QString(), 12, false, true);
-    leftOf_->setTextFormat(Qt::PlainText);
-    leftOf_->setAlignment(Qt::AlignCenter);
-    layout->addWidget(leftOf_);
-    pace_ = makeLabel(QString(), 12);
-    pace_->setObjectName(QStringLiteral("budgetPaceLine"));
-    pace_->setTextFormat(Qt::PlainText);
-    pace_->setAlignment(Qt::AlignCenter);
-    pace_->setWordWrap(true);
-    layout->addWidget(pace_);
-    layout->addSpacing(4);
+    auto *heading = new QHBoxLayout;
+    budgetChartSummaryTitle_ = makeLabel({}, 15, true);
+    budgetChartSummaryTitle_->setObjectName(QStringLiteral("budgetChartSummaryTitle"));
+    budgetChartSummaryTitle_->setWordWrap(true);
+    heading->addWidget(budgetChartSummaryTitle_, 1);
+    budgetChartStatus_ = new QHBoxLayout;
+    heading->addLayout(budgetChartStatus_);
+    layout->addLayout(heading);
 
     auto *grid = makeAmountGrid();
-    addAmountRow(grid, 0, QStringLiteral("Budgeted"), nullptr, &budgeted_);
-    addAmountRow(grid, 1, QStringLiteral("Spent"), nullptr, &spent_);
-    addAmountRow(grid, 2, QStringLiteral("Left to budget"), &leftToBudgetLabel_, &leftToBudget_);
-    leftToBudget_->setObjectName(QStringLiteral("budgetLeftToBudget"));
-    // The badge is rebuilt with each status, so it sits in a slot of its own.
-    statusSlot_ = new QHBoxLayout;
-    statusSlot_->setContentsMargins(0, 0, 0, 0);
-    grid->addLayout(statusSlot_, 1, 1, Qt::AlignLeft | Qt::AlignVCenter);
+    addAmountRow(grid, 0, tr("Budgeted"), &budgetChartLimitLabel_, &budgetChartLimit_);
+    addAmountRow(grid, 1, tr("Spent"), &budgetChartSpentLabel_, &budgetChartSpent_);
+    addAmountRow(grid, 2, tr("Left to spend"), &budgetChartBalanceLabel_, &budgetChartBalance_);
+    addAmountRow(grid, 3, tr("Left to budget"), &budgetChartUnassignedLabel_, &budgetChartUnassigned_);
+    budgetChartLimit_->setObjectName(QStringLiteral("budgetChartLimit"));
+    budgetChartSpent_->setObjectName(QStringLiteral("budgetChartSpent"));
+    budgetChartBalance_->setObjectName(QStringLiteral("budgetChartBalance"));
+    budgetChartUnassigned_->setObjectName(QStringLiteral("budgetLeftToBudget"));
     layout->addLayout(grid);
-    leftToBudgetLine_ = makeLabel(QString(), 12, true);
-    leftToBudgetLine_->setObjectName(QStringLiteral("budgetLeftToBudgetLine"));
-    leftToBudgetLine_->setTextFormat(Qt::PlainText);
-    leftToBudgetLine_->setWordWrap(true);
-    // Shown only when the month is over its money, so it is always red.
-    leftToBudgetLine_->setProperty("negative", true);
-    layout->addWidget(leftToBudgetLine_);
-    return card;
+
+    budgetChartPace_ = makeLabel({}, 12, false, true);
+    budgetChartPace_->setObjectName(QStringLiteral("budgetPaceLine"));
+    budgetChartPace_->setWordWrap(true);
+    layout->addWidget(budgetChartPace_);
+    return summary;
+}
+
+void BudgetView::refreshBudgetChartSummary(const BudgetMonthScreen &screen,
+                                            const SpendingChartBudget *budget, bool allBudgets) {
+    const BudgetMonthRow *selected = nullptr;
+    if (budget) {
+        const auto row = std::find_if(screen.categories.cbegin(), screen.categories.cend(),
+                                      [budget](const BudgetMonthRow &entry) {
+                                          return entry.shownRow == budget->shownRow;
+                                      });
+        if (row != screen.categories.cend()) selected = &*row;
+    }
+    budgetChartSummary_->setVisible(!screen.categories.isEmpty() ||
+                                   (!allBudgets && !screen.leftToBudget.isEmpty()));
+    if (selected) budgetChartSummaryTitle_->setText(tr("Full budget progress"));
+    else if (spendingPeriod_ == SpendingPeriod::Month)
+        budgetChartSummaryTitle_->setText(tr("Monthly budget progress"));
+    else budgetChartSummaryTitle_->setText(tr("%1 budget progress").arg(screen.title));
+    const BudgetStatus status = selected ? selected->status : screen.status;
+    const bool over = status == BudgetStatus::Over;
+    budgetChartLimit_->setText(selected ? selected->budgeted : screen.budgeted);
+    budgetChartLimitLabel_->setVisible(!allBudgets);
+    budgetChartLimit_->setVisible(!allBudgets);
+    budgetChartSpentLabel_->setText(selected || allBudgets ? tr("Spent") : tr("All expenses"));
+    budgetChartSpent_->setText(selected ? selected->actual : screen.spent);
+    budgetChartBalanceLabel_->setText(over ? tr("Over budget") : tr("Left to spend"));
+    budgetChartBalance_->setText(selected ? selected->balanceAmount : screen.leftToSpend);
+    setNegative(budgetChartBalance_, over);
+    budgetChartPace_->setText(selected ? selected->paceLine : screen.paceLine);
+    budgetChartPace_->setVisible(!budgetChartPace_->text().isEmpty());
+
+    const bool showLeftToBudget = !selected && !screen.leftToBudget.isEmpty();
+    budgetChartUnassignedLabel_->setVisible(showLeftToBudget);
+    budgetChartUnassigned_->setVisible(showLeftToBudget);
+    budgetChartUnassigned_->setText(screen.leftToBudget);
+    setNegative(budgetChartUnassigned_, screen.leftToBudgetNegative);
+    while (auto *item = budgetChartStatus_->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    budgetChartStatus_->addWidget(Theme::statusBadge(themeStatus(status)));
+}
+
+void BudgetView::refreshGroupedBudgetChartSummary(const BudgetChartPeriod &screen,
+                                                   const SpendingChartBudget *budget,
+                                                   const QString &periodTitle, bool allBudgets) {
+    const BudgetChartTotals *totals = &screen.totals;
+    if (budget) {
+        const auto category = std::find_if(screen.categories.cbegin(), screen.categories.cend(),
+                                           [budget](const BudgetChartCategory &entry) {
+                                               return entry.category == budget->category;
+                                           });
+        if (category != screen.categories.cend()) totals = &category->totals;
+    }
+    budgetChartSummary_->setVisible(!screen.categories.isEmpty());
+    budgetChartSummaryTitle_->setText(tr("%1 budget progress").arg(periodTitle));
+    budgetChartLimitLabel_->setVisible(!allBudgets);
+    budgetChartLimit_->setVisible(!allBudgets);
+    budgetChartLimit_->setText(totals->budgeted);
+    budgetChartSpentLabel_->setText(budget ? tr("Spent") : tr("Spent in budgets"));
+    budgetChartSpent_->setText(totals->spent);
+    budgetChartBalanceLabel_->setText(totals->over ? tr("Over budget") : tr("Left to spend"));
+    budgetChartBalance_->setText(totals->balance);
+    setNegative(budgetChartBalance_, totals->over);
+    budgetChartUnassignedLabel_->hide();
+    budgetChartUnassigned_->hide();
+    budgetChartPace_->hide();
+    while (auto *item = budgetChartStatus_->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    if (totals->over) budgetChartStatus_->addWidget(Theme::statusBadge(Theme::Status::Over));
 }
 
 QWidget *BudgetsPage::makePlanCard() {
@@ -410,7 +403,6 @@ QWidget *BudgetsPage::makeSubscriptionsCard() {
 QWidget *BudgetsPage::makeCategoriesCard() {
     auto *card = new QWidget;
     auto *layout = makeCardLayout(card, QStringLiteral("budgetCategoriesCard"));
-    layout->addWidget(makeLabel(QStringLiteral("Budgets"), 17, true));
     rows_ = new QVBoxLayout;
     rows_->setContentsMargins(0, 0, 0, 0);
     rows_->setSpacing(0);
@@ -431,78 +423,12 @@ QWidget *BudgetsPage::makeCategoriesCard() {
 }
 
 void BudgetsPage::refresh() {
-    // A student left on this month moves on with the calendar; one who chose another stays.
-    const QDate today = QDate::currentDate();
-    const QDate thisMonth(today.year(), today.month(), 1);
-    if (month_ == currentMonth_) month_ = thisMonth;
-    currentMonth_ = thisMonth;
-    const bool sameMonth = month_.year() == monthScreen_.year && month_.month() == monthScreen_.month;
-    const QVariant chartSelection = sameMonth ? chartPicker_->currentData() : QVariant();
-    monthScreen_ = controller_.budgetMonthScreen(month_.year(), month_.month());
-    title_->setText(monthScreen_.title);
-    updateChartPicker(chartSelection);
-    fillSummary();
-    fillPlan(monthScreen_);
+    const auto screen = controller_.budgetMonthScreen(month_.year(), month_.month());
+    title_->setText(screen.title);
+    fillPlan(screen);
     fillSubscriptions();
     const bool dark = appearanceIsDark();
-    fillCategories(monthScreen_, dark, Theme::gridColor(dark));
-}
-
-void BudgetsPage::updateChartPicker(const QVariant &selection) {
-    const QSignalBlocker blocker(chartPicker_);
-    chartPicker_->clear();
-    chartPicker_->addItem(QStringLiteral("All budgets"));
-    for (const BudgetMonthRow &budget : monthScreen_.categories) {
-        const QString label = budget.covers.isEmpty() ? budget.category
-            : QStringLiteral("%1 · %2").arg(budget.category, budget.covers);
-        chartPicker_->addItem(label, QVariantList{budget.category, budget.covers});
-    }
-    // Category and dates survive a refresh even if an earlier row was removed.
-    chartPicker_->setCurrentIndex(qMax(0, chartPicker_->findData(selection)));
-    chartPicker_->setEnabled(chartPicker_->count() > 1);
-}
-
-void BudgetsPage::fillSummary() {
-    const int chartIndex = chartPicker_->currentIndex();
-    chartPrevious_->setEnabled(chartIndex > 0);
-    chartNext_->setEnabled(chartIndex + 1 < chartPicker_->count());
-    chartPicker_->setToolTip(chartPicker_->currentText());
-
-    const BudgetMonthScreen &screen = monthScreen_;
-    const BudgetMonthRow *budget = chartIndex > 0 ? &screen.categories.at(chartIndex - 1) : nullptr;
-    const Theme::Status status = themeStatus(budget ? budget->status : screen.status);
-    const QString &budgeted = budget ? budget->budgeted : screen.budgeted;
-    const QString &spent = budget ? budget->actual : screen.spent;
-    const double fraction = budget ? (budget->status == BudgetStatus::Over ? 1.0 : budget->spentFraction)
-                                   : screen.spentFraction;
-    const QString centerLabel = budget
-        ? (budget->status == BudgetStatus::Over ? QStringLiteral("Over budget") : QStringLiteral("Left to spend"))
-        : screen.leftToSpendLabel;
-    ring_->setAccessibleName(budget ? QStringLiteral("%1 budget progress").arg(budget->category)
-                                    : QStringLiteral("Monthly budget progress"));
-    ring_->setSlices({{fraction, QStringLiteral("Spent"), spent}}, 1.0);
-    ring_->setCenter(centerLabel, budget ? budget->balanceAmount : screen.leftToSpend);
-    const bool dark = appearanceIsDark();
-    ring_->setColors({Theme::statusColor(status, dark)}, Theme::gridColor(dark), Theme::mutedColor(dark));
-    leftOf_->setText(budget ? QStringLiteral("of %1 budgeted").arg(budgeted) : screen.leftOf);
-    pace_->setText(budget ? budget->paceLine : screen.paceLine);
-    budgeted_->setText(budgeted);
-    spent_->setText(spent);
-
-    const bool showLeftToBudget = !budget && !screen.leftToBudget.isEmpty();
-    leftToBudgetLabel_->setVisible(showLeftToBudget);
-    leftToBudget_->setVisible(showLeftToBudget);
-    leftToBudget_->setText(screen.leftToBudget);
-    setNegative(leftToBudget_, screen.leftToBudgetNegative);
-    // Only the combined chart shows the remaining unassigned monthly money.
-    leftToBudgetLine_->setText(screen.leftToBudgetNegative ? screen.leftToBudgetLine : QString());
-    leftToBudgetLine_->setVisible(showLeftToBudget && screen.leftToBudgetNegative &&
-                                  !screen.leftToBudgetLine.isEmpty());
-    while (auto *item = statusSlot_->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
-    statusSlot_->addWidget(Theme::statusBadge(status));
+    fillCategories(screen, dark, Theme::gridColor(dark));
 }
 
 void BudgetsPage::fillPlan(const BudgetMonthScreen &screen) {

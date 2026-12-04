@@ -1092,6 +1092,110 @@ void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDa
 }
 }  // namespace
 
+QVector<SpendingChartBudget> BudgetController::spendingChartBudgets(SpendingPeriod period,
+                                                                   const QDate &anchor) const {
+    const QDate start = shiftPeriod(period, anchor, 0);
+    const QDate next = shiftPeriod(period, anchor, 1);
+    QVector<SpendingChartBudget> choices;
+    const auto &budgets = model_.budgets();
+    const bool group = spansMultipleBudgetMonths(period);
+    QSet<QString> seenCategories;
+    for (int row = 0; row < budgets.size(); ++row) {
+        const Budget &budget = budgets.at(row);
+        if (budget.endDate < start || budget.startDate >= next) continue;
+        if (group) {
+            const QString key = budget.category.toCaseFolded();
+            if (seenCategories.contains(key)) continue;
+            seenCategories.insert(key);
+            choices.append({-1, budget.category, start, next.addDays(-1), budget.category, true});
+            continue;
+        }
+        choices.append({row, budget.category, budget.startDate, budget.endDate,
+                        QStringLiteral("%1 · %2").arg(budget.category,
+                                                       shortPeriod(budget.startDate, budget.endDate))});
+    }
+    return choices;
+}
+
+BudgetChartPeriod BudgetController::groupedBudgetChart(SpendingPeriod period, const QDate &anchor) const {
+    const QDate start = shiftPeriod(period, anchor, 0);
+    const QDate next = shiftPeriod(period, anchor, 1);
+    struct Category {
+        QString name;
+        QVector<const Budget *> budgets;
+        DecimalCents limit;
+        DecimalCents spent;
+    };
+    QVector<Category> categories;
+    QHash<QString, int> categoryIndices;
+    for (const Budget &budget : model_.budgets()) {
+        if (budget.endDate < start || budget.startDate >= next) continue;
+        const QString key = budget.category.toCaseFolded();
+        if (!categoryIndices.contains(key)) {
+            categoryIndices.insert(key, int(categories.size()));
+            categories.append(Category{budget.category, {}, DecimalCents(), DecimalCents()});
+        }
+        Category &category = categories[categoryIndices.value(key)];
+        category.budgets.append(&budget);
+        category.limit = category.limit + DecimalCents(budget.amountCents);
+    }
+    for (const Expense &expense : model_.expenses()) {
+        if (expense.date < start || expense.date >= next) continue;
+        const int index = categoryIndices.value(expense.category.toCaseFolded(), -1);
+        if (index < 0) continue;
+        Category &category = categories[index];
+        if (std::any_of(category.budgets.cbegin(), category.budgets.cend(),
+                        [&expense](const Budget *budget) { return matchesBudget(expense, *budget); }))
+            category.spent = category.spent + expense.amountCents;
+    }
+
+    const auto format = [](const DecimalCents &limit, const DecimalCents &spent) {
+        const bool over = spent > limit;
+        return BudgetChartTotals{limit.toString().toDouble(), formatMoney(limit), formatMoney(spent),
+                                formatMoney(over ? spent - limit : limit - spent), over};
+    };
+    BudgetChartPeriod screen;
+    DecimalCents limit;
+    DecimalCents spent;
+    for (const Category &category : categories) {
+        screen.categories.append({category.name, format(category.limit, category.spent)});
+        limit = limit + category.limit;
+        spent = spent + category.spent;
+    }
+    screen.totals = format(limit, spent);
+    return screen;
+}
+
+BudgetSpendingChart BudgetController::budgetSpendingChart(
+    SpendingPeriod period, const QDate &anchor, int selected,
+    const std::optional<SpendingChartBudget> &budget) const {
+    const QDate start = shiftPeriod(period, anchor, 0);
+    const QDate next = shiftPeriod(period, anchor, 1);
+    QVector<const Budget *> budgets;
+    for (const Budget &candidate : model_.budgets()) {
+        if (candidate.endDate < start || candidate.startDate >= next) continue;
+        if (budget) {
+            if (candidate.category.compare(budget->category, Qt::CaseInsensitive) != 0) continue;
+            if (!budget->grouped &&
+                (candidate.startDate != budget->startDate || candidate.endDate != budget->endDate)) continue;
+        }
+        budgets.append(&candidate);
+    }
+    const SpendingReport report = buildSpendingReport(model_, period, anchor, [&budgets](const Expense &expense) {
+        return std::any_of(budgets.cbegin(), budgets.cend(),
+                           [&expense](const Budget *entry) { return matchesBudget(expense, *entry); });
+    });
+    BudgetSpendingChart chart;
+    DecimalCents total;
+    for (const SpendingStep &step : report.steps) {
+        chart.steps.append({formatMoney(step.spend), dollarsAsDouble(step.spend)});
+        total = total + step.spend;
+    }
+    if (selected >= 0 && selected < report.steps.size()) total = report.steps.at(selected).spend;
+    chart.amount = formatMoney(total);
+    return chart;
+}
+
 SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDate &anchor,
                                                 int selected, bool includeBills,
                                                 SpendingCompare compare) const {
@@ -1183,6 +1287,15 @@ SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDa
     DecimalCents breakdown;
     for (const CategorySpend &entry : split) breakdown = breakdown + entry.spend;
     screen.slices = sliceRows(split);
+    if (billsIncluded) {
+        auto expenses = split;
+        expenses.erase(std::remove_if(expenses.begin(), expenses.end(),
+                                      [](const CategorySpend &entry) { return entry.isBills; }),
+                       expenses.end());
+        screen.expenseSlices = sliceRows(expenses);
+    } else {
+        screen.expenseSlices = screen.slices;
+    }
     screen.breakdownLabel = QStringLiteral("Total in %1").arg(shortTitle);
     screen.breakdownTotal = formatMoney(breakdown);
 
@@ -1476,6 +1589,7 @@ BudgetMonthRow monthRow(const Budget &budget, const BudgetMonthCategory &categor
     BudgetMonthRow row;
     row.shownRow = static_cast<int>(category.budgetIndex);
     row.category = budget.category;
+    row.budgetedCents = budget.amountCents;
     row.budgeted = formatMoney(limit);
     row.actual = formatMoney(category.actualCents);
     row.balanceAmount = formatMoney(over ? category.actualCents - limit : limit - category.actualCents);
@@ -1534,13 +1648,13 @@ std::optional<IncomePlan> parseMonthPlan(const MonthPlanEntry &entry, QString *e
 }
 }  // namespace
 
-BudgetMonthScreen BudgetController::budgetMonthScreen(int year, int month) const {
-    return budgetMonthScreen(year, month, QDate::currentDate());
+BudgetMonthScreen BudgetController::budgetMonthScreen(int year, int month, BudgetSpendScope scope) const {
+    return budgetMonthScreen(year, month, QDate::currentDate(), scope);
 }
 
 BudgetMonthScreen BudgetController::budgetMonthScreen(int year, int month,
-                                                      const QDate &today) const {
-    const BudgetMonthSummary summary = buildBudgetMonth(model_, year, month, today);
+                                                      const QDate &today, BudgetSpendScope scope) const {
+    const BudgetMonthSummary summary = buildBudgetMonth(model_, year, month, today, scope);
     BudgetMonthScreen screen;
     screen.year = year;
     screen.month = month;
