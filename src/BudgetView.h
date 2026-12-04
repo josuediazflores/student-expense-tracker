@@ -111,9 +111,16 @@ private:
     void openBudgetEditor(int row);
     void cancelBudgetEditor();
     QWidget *makeExpenseForm();
-    void openExpenseSheet(QWidget *source);
+    // category, when given, is the one the sheet opens with.
+    void openExpenseSheet(QWidget *source, const QString &category = {});
+    // Opens the detail page of the expense shown at row, as the Transactions list does; Back
+    // returns to the Dining page.
+    void openExpenseDetail(int row);
     // Fills the expense sheet's category from the rules as the name is typed.
     void suggestExpenseCategory();
+    // Dining points shows the Points / Dining Plus switch (when Dining Plus is in use) and
+    // takes Repeats every month away; every other category is the other way round.
+    void updateExpenseWallet();
     // Shows or hides the Repeats every month hint and keeps its day in step with the date.
     void updateExpenseRepeats();
     // Adds the subscription charges now due and returns how many; runs again at the next local midnight.
@@ -185,6 +192,9 @@ private:
     QLineEdit *expenseAmount_;
     QDateEdit *expenseDate_;
     QPushButton *expenseRepeats_;
+    QWidget *expenseWallet_ = nullptr;
+    QPushButton *expenseWalletPoints_ = nullptr;
+    QPushButton *expenseWalletPlus_ = nullptr;
     QLabel *expenseRepeatsHint_;
     QWidget *expenseTags_;
     QHBoxLayout *expenseTagsLayout_;

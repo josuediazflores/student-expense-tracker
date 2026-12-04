@@ -31,7 +31,8 @@ QString plainDollars(qint64 cents) {
 }
 
 bool matchesBudget(const Expense &expense, const Budget &budget) {
-    return expense.date >= budget.startDate && expense.date <= budget.endDate &&
+    return countsAsSpending(expense) && expense.date >= budget.startDate &&
+           expense.date <= budget.endDate &&
            expense.category.compare(budget.category, Qt::CaseInsensitive) == 0;
 }
 
@@ -56,7 +57,8 @@ QString fingerprint(const BudgetModel &model) {
     for (const Expense &expense : model.expenses())
         add({QStringLiteral("expense"), expense.amountCents.toString(),
              expense.date.toString(Qt::ISODate), expense.category,
-             expense.tags.join(QChar(0x1D)), expense.name, expense.note});
+             expense.tags.join(QChar(0x1D)), expense.name, expense.note,
+             QString::number(static_cast<int>(expense.paidWith))});
     if (const auto &plan = model.incomePlan()) {
         add({QStringLiteral("money"), plan->monthlyMoneyCents
                                           ? QString::number(*plan->monthlyMoneyCents)

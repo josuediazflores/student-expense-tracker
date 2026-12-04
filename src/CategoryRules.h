@@ -18,7 +18,10 @@ struct CategoryRule {
 constexpr qsizetype minRuleMatchLength = 2;
 constexpr qsizetype maxRuleMatchLength = 60;
 
-// The categories a rule may name, in picker order: Meal plan, Groceries, Dining out,
+// The built-in category for anything bought with SCU dining points (it was "Meal plan").
+inline const QString kDiningPointsCategory = QStringLiteral("Dining points");
+
+// The categories a rule may name, in picker order: Dining points, Groceries, Dining out,
 // Rent & utilities, Transport, Travel, School supplies, Shopping, Subscriptions,
 // Entertainment, Health & wellness, Other.
 const QStringList &ruleCategories();

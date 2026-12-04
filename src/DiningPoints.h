@@ -10,7 +10,8 @@
 #include <optional>
 
 enum class DiningWallet { Resident, DiningPlus };
-enum class DiningEntryKind { Purchase, BalanceUpdate, DiningPlusTopUp };
+// BalanceUpdate is only read from files saved before adjustments; Adjustment's cents is a signed change.
+enum class DiningEntryKind { Purchase, BalanceUpdate, DiningPlusTopUp, Adjustment };
 enum class DiningStatus { OnTrack, Watch, Over };
 
 constexpr qsizetype maxDiningPlaceLength = 40;
@@ -33,7 +34,7 @@ struct DiningEntry {
     DiningWallet wallet = DiningWallet::Resident;
     DiningEntryKind kind = DiningEntryKind::Purchase;
     QDate date;
-    qint64 cents = 0;  // a purchase or top-up amount, or the balance an update sets
+    qint64 cents = 0;  // a purchase or top-up amount, the balance an update sets, or an adjustment's change
     QString place;     // trimmed, at most maxDiningPlaceLength; empty when none was given
 };
 
@@ -57,10 +58,17 @@ struct DiningPace {
 DiningPace diningPace(const DiningQuarter &q, const QVector<DiningEntry> &entries, const QDate &today);
 // Resident balance at the end of asOf: only Resident entries dated start..asOf count.
 qint64 diningBalanceCents(const DiningQuarter &q, const QVector<DiningEntry> &entries, const QDate &asOf);
-// For each entry (same index): the unlogged purchase a Resident BalanceUpdate implies, else 0.
+// For each entry (same index): the unlogged purchase a Resident BalanceUpdate or negative
+// Adjustment implies, else 0.
 QVector<qint64> diningUnloggedCents(const DiningQuarter &q, const QVector<DiningEntry> &entries);
-// Dining Plus never expires: top-ups minus Dining Plus purchases; a Dining Plus BalanceUpdate resets it. Entries dated <= asOf.
+// Dining Plus never expires: top-ups minus Dining Plus purchases plus adjustments; a Dining Plus
+// BalanceUpdate resets it. Entries dated <= asOf.
 qint64 diningPlusBalanceCents(const QVector<DiningEntry> &entries, const QDate &asOf);
+// The same entries, same order, with each BalanceUpdate turned into the Adjustment that gives the
+// same balance: its typed balance minus the balance just before it, walking in apply order.
+// Resident: in the quarter holding its date, 0 when none does; Dining Plus: over all its entries.
+QVector<DiningEntry> diningUpdatesAsAdjustments(const QVector<DiningQuarter> &quarters,
+                                                const QVector<DiningEntry> &entries);
 // The term a quarter's leftover points roll into, up to 100 of them: "Winter" after a Fall quarter
 // and "Spring" after a Winter one on Preferred, Basic, Junior/Senior, Apartment and Grad, and
 // "Spring" after a Law Fall semester. Names match by their start, in any case. Empty when every

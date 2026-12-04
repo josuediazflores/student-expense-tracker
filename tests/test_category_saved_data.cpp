@@ -71,6 +71,18 @@ const QVector<CategoryRule> &oldRules() {
     return list;
 }
 
+// The built-in "Meal plan" is "Dining points" now: loading a file saved before the rename gives
+// the new name in expenses, budgets and the student's rules (docs/plans/dining-log.md, rule 12).
+QString current(const QString &category) {
+    return category == QStringLiteral("Meal plan") ? QStringLiteral("Dining points") : category;
+}
+
+// Rows as the file held them, with the category in `column` renamed the way a load renames it.
+QVector<QVariantList> renamed(QVector<QVariantList> rows, int column) {
+    for (QVariantList &row : rows) row[column] = current(row.at(column).toString());
+    return rows;
+}
+
 QString tagsJson(const QStringList &tags) {
     return QString::fromUtf8(
         QJsonDocument(QJsonArray::fromStringList(tags)).toJson(QJsonDocument::Compact));
@@ -191,7 +203,7 @@ void checkOldExpensesAndBudgets(const BudgetModel &model, bool names = true, boo
         INFO("expense " << i);
         CHECK(got.amountCents.toString() == want.expectedCents);
         CHECK(got.date == want.date);
-        CHECK(got.category == want.category);
+        CHECK(got.category == current(want.category));
         CHECK(got.tags == (tags ? want.tags : QStringList()));
         CHECK(got.name == (names ? want.name : QString()));
         CHECK(got.note == (names ? want.note : QString()));
@@ -199,7 +211,7 @@ void checkOldExpensesAndBudgets(const BudgetModel &model, bool names = true, boo
     REQUIRE(model.budgets().size() == oldBudgets().size());
     for (int i = 0; i < oldBudgets().size(); ++i) {
         INFO("budget " << i);
-        CHECK(model.budgets().at(i).category == oldBudgets().at(i).category);
+        CHECK(model.budgets().at(i).category == current(oldBudgets().at(i).category));
         CHECK(model.budgets().at(i).amountCents == oldBudgets().at(i).cents);
         CHECK(model.budgets().at(i).startDate == kNov1);
         CHECK(model.budgets().at(i).endDate == kNov30);
@@ -211,7 +223,7 @@ void checkOldRules(const BudgetModel &model) {
     for (int i = 0; i < oldRules().size(); ++i) {
         INFO("rule " << i);
         CHECK(model.rules().at(i).matchText == oldRules().at(i).matchText);
-        CHECK(model.rules().at(i).category == oldRules().at(i).category);
+        CHECK(model.rules().at(i).category == current(oldRules().at(i).category));
     }
     CHECK(model.disabledBuiltInRules() == QStringList{"Walmart"});
 }
@@ -227,7 +239,7 @@ const QString kRuleRows =
 const QString kSettingRows = QStringLiteral("SELECT key, value FROM app_settings ORDER BY key");
 
 // The twelve names, written out here so this file does not depend on the code's list.
-const QStringList kTwelve{"Meal plan",       "Groceries",     "Dining out",
+const QStringList kTwelve{"Dining points",   "Groceries",     "Dining out",
                           "Rent & utilities", "Transport",    "Travel",
                           "School supplies", "Shopping",      "Subscriptions",
                           "Entertainment",   "Health & wellness", "Other"};
@@ -245,12 +257,15 @@ TEST_CASE("Saved categories: the previous build's file loads with every expense,
 
     checkOldExpensesAndBudgets(app.model);
     checkOldRules(app.model);
-    // Loading changes no saved row and does not upgrade or back up a current file.
+    // Loading changes no saved row except the rename of Meal plan to Dining points (category is
+    // column 1 of a budget row, 3 of an expense row, 2 of a rule row). The version stays 4.
     CHECK(rawInt(app.tmp.path(), kUserVersion) == 4);
-    CHECK(rawRows(app.tmp.path(), kBudgetRows) == budgetsBefore);
-    CHECK(rawRows(app.tmp.path(), kExpenseRows) == expensesBefore);
-    CHECK(rawRows(app.tmp.path(), kRuleRows) == rulesBefore);
+    CHECK(rawRows(app.tmp.path(), kBudgetRows) == renamed(budgetsBefore, 1));
+    CHECK(rawRows(app.tmp.path(), kExpenseRows) == renamed(expensesBefore, 3));
+    CHECK(rawRows(app.tmp.path(), kRuleRows) == renamed(rulesBefore, 2));
     CHECK(rawRows(app.tmp.path(), kSettingRows) == settingsBefore);
+    // The 12.345 expense in Meal plan has a fraction of a cent, so it stays a card expense.
+    CHECK(app.model.expenses().at(0).paidWith == ExpensePayment::Card);
 }
 
 TEST_CASE("Saved categories: the student's Walmart rule still wins and the turned-off built-in stays off") {
@@ -335,7 +350,7 @@ TEST_CASE("Saved categories: a controller save keeps the old categories, rules a
     REQUIRE(reloaded.rules().size() == oldRules().size());
     for (int i = 0; i < oldRules().size(); ++i) {
         CHECK(reloaded.rules().at(i).matchText == oldRules().at(i).matchText);
-        CHECK(reloaded.rules().at(i).category == oldRules().at(i).category);
+        CHECK(reloaded.rules().at(i).category == current(oldRules().at(i).category));
     }
     CHECK(reloaded.disabledBuiltInRules().size() == 2);
     CHECK(reloaded.disabledBuiltInRules().contains("Walmart"));
@@ -388,7 +403,7 @@ TEST_CASE("Saved categories: an older-schema file with the six old categories lo
 
         // The student adds the old rules (the Walmart one is the plan's case) and turns the
         // built-in off; the controller saves each change.
-        for (const CategoryRule &r : oldRules()) REQUIRE(app.controller.addRule(r.matchText, r.category, false));
+        for (const CategoryRule &r : oldRules()) REQUIRE(app.controller.addRule(r.matchText, current(r.category), false));
         REQUIRE(app.controller.setBuiltInRuleEnabled("Walmart", false));
         app.close();
 

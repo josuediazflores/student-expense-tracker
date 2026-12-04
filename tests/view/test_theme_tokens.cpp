@@ -108,6 +108,6 @@ TEST_CASE("Theme category colors: twelve distinct hues, a shared gray for the re
         CHECK(Theme::categoryColor(QStringLiteral("Groceries"), dark)
               == Theme::categoryColor(QStringLiteral("Groceries"), dark));
     }
-    CHECK(Theme::categoryColor(QStringLiteral("Meal plan"), false) == QColor("#0072B2"));
-    CHECK(Theme::categoryColor(QStringLiteral("Meal plan"), true) == QColor("#3B9AD9"));
+    CHECK(Theme::categoryColor(QStringLiteral("Dining points"), false) == QColor("#0072B2"));
+    CHECK(Theme::categoryColor(QStringLiteral("Dining points"), true) == QColor("#3B9AD9"));
 }

@@ -104,10 +104,22 @@ target_sources(budget_model PRIVATE src/Subscriptions.cpp src/CsvImport.cpp)
 target_sources(budget_controller PRIVATE src/BudgetAlerts.cpp)
 target_sources(app PRIVATE src/view/AlertBanner.cpp)
 # The AI spending plan: the request and reply rules, and the Claude API client. Only this
-# library links Qt6::Network.
+# library and plaid_client link Qt6::Network.
 add_library(budget_ai STATIC src/SpendingAdvisor.cpp src/AnthropicClient.cpp)
 target_include_directories(budget_ai PUBLIC src)
 target_link_libraries(budget_ai PUBLIC Qt6::Core Qt6::Network)
 target_link_libraries(budget_controller PUBLIC budget_ai)
 target_link_libraries(budget_charts PUBLIC budget_ai)
 target_sources(budget_charts PRIVATE src/view/SpendingPlanSheet.cpp)
+
+# Bank import through the Plaid sandbox. plaid_client is the only target that uses the network.
+add_library(plaid_client STATIC src/PlaidClient.cpp)
+target_include_directories(plaid_client PUBLIC src)
+target_link_libraries(plaid_client PUBLIC Qt6::Core Qt6::Network)
+target_sources(budget_model PRIVATE src/PlaidImport.cpp)
+target_sources(budget_charts PRIVATE src/view/PlaidSheets.cpp)
+target_link_libraries(app PRIVATE plaid_client)
+if(BUILD_TESTING)
+    target_link_libraries(test_build PRIVATE plaid_client)
+    target_link_libraries(view_tests PRIVATE plaid_client budget_controller)
+endif()

@@ -14,8 +14,6 @@ constexpr int kPlanColumns = 3;
 // A quarter is 10 weeks of classes plus finals; this is only where the end date starts when
 // no preset quarter fits today.
 constexpr int kDefaultQuarterDays = 80;
-// Where Resident points work. Students can still type any other place.
-const QStringList kResidentPlaces{QStringLiteral("Benson"), QStringLiteral("The Cellar Market")};
 
 QLineEdit *makeField(const QString &name, const QString &placeholder = {}) {
     auto *edit = new QLineEdit;
@@ -71,16 +69,16 @@ DiningSheets::DiningSheets(BudgetController &controller, QWidget *background, Bu
     };
     setup_.sheet = dock(makeSetupForm(), QStringLiteral("diningSetupSheet"), QStringLiteral("Set up quarter"));
     balance_.sheet = dock(makeBalanceForm(), QStringLiteral("diningBalanceSheet"), QStringLiteral("Update balance"));
-    purchase_.sheet = dock(makePurchaseForm(), QStringLiteral("diningPurchaseSheet"), QStringLiteral("Log purchase"));
+    entry_.sheet = dock(makeEntryForm(), QStringLiteral("diningEntrySheet"), QStringLiteral("Edit entry"));
     addMoney_.sheet = dock(makeAddMoneyForm(), QStringLiteral("diningAddMoneySheet"), QStringLiteral("Add money"));
 }
 
 QList<ExpenseSheet *> DiningSheets::sheets() const {
-    return {setup_.sheet, balance_.sheet, purchase_.sheet, addMoney_.sheet};
+    return {setup_.sheet, balance_.sheet, entry_.sheet, addMoney_.sheet};
 }
 
 bool DiningSheets::showMessage(const QString &text, bool isError) {
-    for (const Sheet *open : {&setup_, &balance_, &purchase_, &addMoney_}) {
+    for (const Sheet *open : {&setup_, &balance_, &entry_, &addMoney_}) {
         if (!open->sheet->acceptsInput()) continue;
         setInlineMessage(open->feedback, text, isError);
         open->sheet->positionPanel();
@@ -281,130 +279,75 @@ void DiningSheets::openBalance(QWidget *source) {
     balance_.sheet->open(source, balanceAmount_);
 }
 
-// Log purchase, and editing any entry ---------------------------------------------------------
+// Editing an entry ------------------------------------------------------------------------------
 
-QWidget *DiningSheets::makePurchaseForm() {
+QWidget *DiningSheets::makeEntryForm() {
     auto *form = new QWidget;
-    const SheetForm sheet = makeSheetForm(form, QStringLiteral("diningPurchaseForm"),
-                                          QStringLiteral("Log purchase"));
-    purchaseTitle_ = sheet.title;
-    connect(sheet.cancel, &QPushButton::clicked, this, [this] { purchase_.sheet->dismiss(); });
+    const SheetForm sheet = makeSheetForm(form, QStringLiteral("diningEntryForm"),
+                                          QStringLiteral("Edit entry"));
+    entryTitle_ = sheet.title;
+    connect(sheet.cancel, &QPushButton::clicked, this, [this] { entry_.sheet->dismiss(); });
     QVBoxLayout *layout = sheet.layout;
 
-    purchaseAmount_ = makeField(QStringLiteral("diningPurchaseAmount"), QStringLiteral("0.00"));
-    purchaseAmountLabel_ = addLabeled(layout, QStringLiteral("Amount"), purchaseAmount_);
-    purchaseDate_ = makeDateField(QStringLiteral("diningPurchaseDate"), QDate::currentDate());
-    addLabeled(layout, QStringLiteral("Date"), purchaseDate_);
+    entryAmount_ = makeField(QStringLiteral("diningEntryAmount"), QStringLiteral("0.00"));
+    entryAmountLabel_ = addLabeled(layout, QStringLiteral("Amount"), entryAmount_);
+    entryDate_ = makeDateField(QStringLiteral("diningEntryDate"), QDate::currentDate());
+    addLabeled(layout, QStringLiteral("Date"), entryDate_);
 
-    // A purchase's place: the two places Resident points work as chips, or type another.
-    placeBox_ = new QWidget;
-    auto *place = new QVBoxLayout(placeBox_);
-    place->setContentsMargins(0, 0, 0, 0);
-    place->setSpacing(8);
-    place->addWidget(makeLabel(QStringLiteral("Place"), 11, false, true));
-    auto *chips = new QHBoxLayout;
-    chips->setSpacing(8);
-    purchasePlace_ = makeField(QStringLiteral("diningPurchasePlace"), QStringLiteral("Or type a place"));
-    purchasePlace_->setMinimumHeight(44);
-    purchasePlace_->setAccessibleName(QStringLiteral("Place"));
-    for (const QString &name : kResidentPlaces) {
-        QString id = name;
-        id.remove(QRegularExpression(QStringLiteral("[^A-Za-z]")));
-        auto *chip = makeChoicePill(name, QStringLiteral("diningPlace") + id);
-        connect(chip, &QPushButton::clicked, this, [this, chip](bool checked) {
-            purchasePlace_->setText(checked ? chip->text() : QString());
-        });
-        placeChips_.append(chip);
-        chips->addWidget(chip);
-    }
-    chips->addStretch(1);
-    place->addLayout(chips);
-    place->addWidget(purchasePlace_);
-    place->addWidget(makeHint(QStringLiteral("Resident points work at Benson and The Cellar Market.")));
-    connect(purchasePlace_, &QLineEdit::textChanged, this, [this] { syncPlaceChips(); });
-    layout->addWidget(placeBox_);
+    entryWallet_ = makeWalletPills(QStringLiteral("diningEntry"));
+    layout->addWidget(entryWallet_.row);
 
-    purchaseWallet_ = makeWalletPills(QStringLiteral("diningPurchase"));
-    layout->addWidget(purchaseWallet_.row);
-
-    purchase_.feedback = makeFeedbackLabel(QStringLiteral("diningPurchaseFeedback"));
-    layout->addWidget(purchase_.feedback);
-    auto *saveButton = makeSaveButton(QStringLiteral("diningPurchaseSave"), QStringLiteral("Save"));
+    entry_.feedback = makeFeedbackLabel(QStringLiteral("diningEntryFeedback"));
+    layout->addWidget(entry_.feedback);
+    auto *saveButton = makeSaveButton(QStringLiteral("diningEntrySave"), QStringLiteral("Save"));
     layout->addWidget(saveButton);
-    purchaseDelete_ = makeButton(QStringLiteral("Delete"));
-    purchaseDelete_->setObjectName(QStringLiteral("diningPurchaseDelete"));
-    purchaseDelete_->setProperty("destructive", true);
-    purchaseDelete_->setMinimumHeight(44);
-    purchaseDelete_->setAutoDefault(false);
-    layout->addWidget(purchaseDelete_);
+    entryDelete_ = makeButton(QStringLiteral("Delete"));
+    entryDelete_->setObjectName(QStringLiteral("diningEntryDelete"));
+    entryDelete_->setProperty("destructive", true);
+    entryDelete_->setMinimumHeight(44);
+    entryDelete_->setAutoDefault(false);
+    layout->addWidget(entryDelete_);
 
-    const auto savePurchase = [this] {
-        const bool plus = purchaseWallet_.diningPlus->isChecked();
+    const auto saveEntry = [this] {
         const bool topUp = entryType_ == DiningEntryType::DiningPlusTopUp;
-        save(purchase_, purchaseAmount_, entryRow_ >= 0 && topUp, [this, plus] {
+        save(entry_, entryAmount_, topUp, [this, topUp] {
             // A top-up's wallet is fixed: it only ever adds to Dining Plus.
-            return entryRow_ < 0
-                       ? controller_.logDiningPurchase(purchaseAmount_->text(), purchaseDate_->date(),
-                                                       purchasePlace_->text(), plus)
-                       : controller_.updateDiningEntry(entryRow_, purchaseAmount_->text(),
-                                                       purchaseDate_->date(), purchasePlace_->text(),
-                                                       plus || entryType_ == DiningEntryType::DiningPlusTopUp);
+            return controller_.updateDiningEntry(entryRow_, entryAmount_->text(), entryDate_->date(),
+                                                 entryPlace_, topUp || entryWallet_.diningPlus->isChecked());
         });
     };
-    connect(saveButton, &QPushButton::clicked, this, savePurchase);
-    connect(purchaseAmount_, &QLineEdit::returnPressed, this, savePurchase);
+    connect(saveButton, &QPushButton::clicked, this, saveEntry);
+    connect(entryAmount_, &QLineEdit::returnPressed, this, saveEntry);
     // The question comes after the sheet has slid away; a "no" leaves the entry as it was.
-    connect(purchaseDelete_, &QPushButton::clicked, this, [this] {
-        if (!purchase_.sheet->acceptsInput()) return;
+    connect(entryDelete_, &QPushButton::clicked, this, [this] {
+        if (!entry_.sheet->acceptsInput()) return;
         const int row = entryRow_;
-        purchase_.sheet->dismiss();
+        entry_.sheet->dismiss();
         controller_.requestDeleteDiningEntry(row);
     });
     return form;
 }
 
-void DiningSheets::syncPlaceChips() {
-    const QString text = purchasePlace_->text().trimmed();
-    for (QPushButton *chip : placeChips_) {
-        const QSignalBlocker blocker(chip);
-        chip->setChecked(chip->text() == text);
-    }
-}
-
-void DiningSheets::openPurchase(QWidget *source) { showPurchase(source, -1); }
-
-void DiningSheets::openEntry(QWidget *source, int row) { showPurchase(source, row); }
-
-void DiningSheets::showPurchase(QWidget *source, int row) {
-    if (purchase_.sheet->isVisible()) return;
-    std::optional<DiningEntryForm> entry;
-    if (row >= 0) {
-        entry = controller_.diningEntryForm(row);
-        if (!entry) return;
-    }
+void DiningSheets::openEntry(QWidget *source, int row) {
+    if (entry_.sheet->isVisible()) return;
+    const std::optional<DiningEntryForm> entry = controller_.diningEntryForm(row);
+    if (!entry) return;
     entryRow_ = row;
-    entryType_ = entry ? entry->type : DiningEntryType::Purchase;
+    entryType_ = entry->type;
+    entryPlace_ = entry->place;
     const bool topUp = entryType_ == DiningEntryType::DiningPlusTopUp;
     const bool balanceUpdate = entryType_ == DiningEntryType::BalanceUpdate;
-    purchaseTitle_->setText(!entry ? QStringLiteral("Log purchase")
-                            : topUp ? QStringLiteral("Edit Dining Plus top-up")
-                            : balanceUpdate ? QStringLiteral("Edit balance update")
-                                            : QStringLiteral("Edit purchase"));
-    const QString amountLabel = balanceUpdate ? QStringLiteral("Points")
-                                : topUp       ? QStringLiteral("Amount ($)")
-                                              : QStringLiteral("Amount");
-    purchaseAmountLabel_->setText(amountLabel);
-    purchaseAmount_->setAccessibleName(amountLabel);
-    purchaseAmount_->setText(entry ? entry->amount : QString());
-    purchaseDate_->setDate(entry ? entry->date : QDate::currentDate());
-    purchasePlace_->setText(entry ? entry->place : QString());
-    syncPlaceChips();
-    placeBox_->setVisible(entryType_ == DiningEntryType::Purchase);
-    purchaseWallet_.row->setVisible(!topUp);
-    (entry && entry->diningPlus ? purchaseWallet_.diningPlus : purchaseWallet_.resident)->setChecked(true);
-    purchaseDelete_->setVisible(entry.has_value());
-    setInlineMessage(purchase_.feedback, {}, false);
-    purchase_.sheet->open(source, purchaseAmount_);
+    entryTitle_->setText(topUp ? QStringLiteral("Edit Dining Plus top-up")
+                               : QStringLiteral("Edit balance update"));
+    const QString amountLabel = balanceUpdate ? QStringLiteral("Points") : QStringLiteral("Amount ($)");
+    entryAmountLabel_->setText(amountLabel);
+    entryAmount_->setAccessibleName(amountLabel);
+    entryAmount_->setText(entry->amount);
+    entryDate_->setDate(entry->date);
+    entryWallet_.row->setVisible(!topUp);
+    (entry->diningPlus ? entryWallet_.diningPlus : entryWallet_.resident)->setChecked(true);
+    setInlineMessage(entry_.feedback, {}, false);
+    entry_.sheet->open(source, entryAmount_);
 }
 
 // Add money ----------------------------------------------------------------------------------
@@ -420,7 +363,7 @@ QWidget *DiningSheets::makeAddMoneyForm() {
     addLabeled(layout, QStringLiteral("Amount ($)"), addMoneyAmount_);
     addMoneyDate_ = makeDateField(QStringLiteral("diningAddMoneyDate"), QDate::currentDate());
     addLabeled(layout, QStringLiteral("Date"), addMoneyDate_);
-    layout->addWidget(makeHint(QStringLiteral("This also saves a Dining Plus expense in Meal plan, because it is real money.")));
+    layout->addWidget(makeHint(QStringLiteral("This also saves a Dining Plus expense in Dining points, because it is real money.")));
 
     addMoney_.feedback = makeFeedbackLabel(QStringLiteral("diningAddMoneyFeedback"));
     layout->addWidget(addMoney_.feedback);

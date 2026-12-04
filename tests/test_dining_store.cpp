@@ -69,19 +69,21 @@ void checkSameEntry(const DiningEntry &a, const DiningEntry &b) {
     CHECK(a.place == b.place);
 }
 
-// Two quarters and every wallet and kind combination, in a deliberately non-date order.
+// Two quarters and every wallet and kind the model accepts now (top-ups and adjustments),
+// in a deliberately non-date order. Top-ups live in dining_entries, adjustments in
+// dining_adjustments, and both share one position numbering.
 QVector<DiningQuarter> sampleQuarters() {
     return {quarter("Winter 2027", d(2027, 1, 4), d(2027, 3, 19), 153600, 4000, 15000, "Junior/Senior"),
             quarter("Fall 2026", d(2026, 9, 21), d(2026, 12, 11), 261700)};
 }
 
 QVector<DiningEntry> sampleEntries() {
-    return {entry(Wallet::Resident, Kind::Purchase, d(2027, 2, 3), 1250, "Benson"),
-            entry(Wallet::Resident, Kind::BalanceUpdate, d(2027, 1, 20), 230470),
-            entry(Wallet::DiningPlus, Kind::Purchase, d(2027, 1, 25), 450, "The Cellar Market"),
-            entry(Wallet::DiningPlus, Kind::BalanceUpdate, d(2027, 1, 30), 5000),
+    return {entry(Wallet::DiningPlus, Kind::DiningPlusTopUp, d(2027, 2, 3), 1250, "Benson"),
+            entry(Wallet::Resident, Kind::Adjustment, d(2027, 1, 20), 4500),
+            entry(Wallet::DiningPlus, Kind::Adjustment, d(2027, 1, 25), -450),
+            entry(Wallet::DiningPlus, Kind::Adjustment, d(2027, 1, 30), 5000),
             entry(Wallet::DiningPlus, Kind::DiningPlusTopUp, d(2027, 1, 28), 2500),
-            entry(Wallet::Resident, Kind::Purchase, d(2027, 2, 1), 99, "O'Reilly's \"Deli\"")};
+            entry(Wallet::DiningPlus, Kind::DiningPlusTopUp, d(2027, 2, 1), 99, "O'Reilly's \"Deli\"")};
 }
 
 BudgetModel sampleModel() {
@@ -187,19 +189,25 @@ TEST_CASE("the file holds the documented table layout and texts") {
     CHECK(quarters.at(1).at(0).toString() == "Fall 2026");
 
     const QVector<QVariantList> entries = rawRows(
-        tmp.path(), "SELECT wallet, kind, entry_date, cents, place FROM dining_entries ORDER BY position");
-    REQUIRE(entries.size() == 6);
-    CHECK(entries.at(0) == QVariantList{QString("resident"), QString("purchase"), QString("2027-02-03"), 1250, QString("Benson")});
-    CHECK(entries.at(1) == QVariantList{QString("resident"), QString("balance_update"), QString("2027-01-20"), 230470, QString("")});
-    CHECK(entries.at(2) == QVariantList{QString("dining_plus"), QString("purchase"), QString("2027-01-25"), 450, QString("The Cellar Market")});
-    CHECK(entries.at(3) == QVariantList{QString("dining_plus"), QString("balance_update"), QString("2027-01-30"), 5000, QString("")});
-    CHECK(entries.at(4) == QVariantList{QString("dining_plus"), QString("dining_plus_top_up"), QString("2027-01-28"), 2500, QString("")});
+        tmp.path(), "SELECT position, wallet, kind, entry_date, cents, place FROM dining_entries ORDER BY position");
+    REQUIRE(entries.size() == 3);
+    CHECK(entries.at(0) == QVariantList{0, QString("dining_plus"), QString("dining_plus_top_up"), QString("2027-02-03"), 1250, QString("Benson")});
+    CHECK(entries.at(1) == QVariantList{4, QString("dining_plus"), QString("dining_plus_top_up"), QString("2027-01-28"), 2500, QString("")});
+    CHECK(entries.at(2).at(0).toInt() == 5);
+
+    const QVector<QVariantList> adjustments = rawRows(
+        tmp.path(), "SELECT position, wallet, adjust_date, cents FROM dining_adjustments ORDER BY position");
+    REQUIRE(adjustments.size() == 3);
+    CHECK(adjustments.at(0) == QVariantList{1, QString("resident"), QString("2027-01-20"), 4500});
+    CHECK(adjustments.at(1) == QVariantList{2, QString("dining_plus"), QString("2027-01-25"), -450});
+    CHECK(adjustments.at(2) == QVariantList{3, QString("dining_plus"), QString("2027-01-30"), 5000});
 }
 
 TEST_CASE("saving again after removing quarters and entries drops their rows") {
     TempDir tmp;
     saveFresh(tmp.path(), sampleModel());
-    REQUIRE(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 6);
+    REQUIRE(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 3);
+    REQUIRE(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_adjustments") == 3);
 
     {
         BudgetStore store(tmp.path());
@@ -209,7 +217,9 @@ TEST_CASE("saving again after removing quarters and entries drops their rows") {
         REQUIRE(model.removeDiningEntry(0));
         REQUIRE(store.save(model));
     }
-    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 4);
+    // Four entries are left: two adjustments and two top-ups, renumbered 0..3 across both tables.
+    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 2);
+    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_adjustments") == 2);
     const BudgetModel loaded = reopen(tmp.path());
     REQUIRE(loaded.diningEntries().size() == 4);
     checkSameEntry(loaded.diningEntries().at(0), sampleEntries().at(2));
@@ -252,23 +262,24 @@ TEST_CASE("the schema version stays 4 for a new file, after a save, and after a 
     CHECK(userVersion(tmp.path()) == 4);
     CHECK(hasTable(tmp.path(), "dining_quarters"));
     CHECK(hasTable(tmp.path(), "dining_entries"));
+    CHECK(hasTable(tmp.path(), "dining_adjustments"));
 }
 
-TEST_CASE("rows written by hand in the documented format load as written") {
+TEST_CASE("rows written by hand in the documented format load as written, top-ups and adjustments merged by position") {
     TempDir tmp;
     makeCurrentFile(tmp);
     REQUIRE(rawExec(tmp.path(), {quarterRow("Winter 2027", "2027-01-04", "2027-03-19", 261700, 4000, 15000, "Basic"),
                                  entryRow("dining_plus", "dining_plus_top_up", "2027-02-01", 2500, "", 0),
-                                 entryRow("resident", "balance_update", "2027-02-02", 123456, "", 1),
-                                 entryRow("resident", "purchase", "2027-02-03", 1250, "Benson", 2)}));
+                                 QStringLiteral("INSERT INTO dining_adjustments VALUES(1, 'resident', '2027-02-02', -8750)"),
+                                 entryRow("dining_plus", "dining_plus_top_up", "2027-02-03", 1250, "Benson", 2)}));
 
     const BudgetModel loaded = reopen(tmp.path());
     REQUIRE(loaded.diningQuarters().size() == 1);
     checkSameQuarter(loaded.diningQuarters().at(0), quarter("Winter 2027", d(2027, 1, 4), d(2027, 3, 19), 261700, 4000, 15000, "Basic"));
     REQUIRE(loaded.diningEntries().size() == 3);
     checkSameEntry(loaded.diningEntries().at(0), entry(Wallet::DiningPlus, Kind::DiningPlusTopUp, d(2027, 2, 1), 2500));
-    checkSameEntry(loaded.diningEntries().at(1), entry(Wallet::Resident, Kind::BalanceUpdate, d(2027, 2, 2), 123456));
-    checkSameEntry(loaded.diningEntries().at(2), entry(Wallet::Resident, Kind::Purchase, d(2027, 2, 3), 1250, "Benson"));
+    checkSameEntry(loaded.diningEntries().at(1), entry(Wallet::Resident, Kind::Adjustment, d(2027, 2, 2), -8750));
+    checkSameEntry(loaded.diningEntries().at(2), entry(Wallet::DiningPlus, Kind::DiningPlusTopUp, d(2027, 2, 3), 1250, "Benson"));
 }
 
 // ---- Files from before this feature ---------------------------------------------------
@@ -389,10 +400,10 @@ struct BadRows {
 TEST_CASE("a bad dining row fails the load, says so, and leaves the caller's model unchanged") {
     const QString goodQuarter = quarterRow("Fall 2026", "2026-09-21", "2026-12-11", 261700, 0, 0, "Preferred", 0);
     const QVector<BadRows> cases = {
-        {"unknown wallet text", {entryRow("meal_swipes", "purchase", "2027-02-01", 1250)}},
+        {"unknown wallet text", {entryRow("meal_swipes", "dining_plus_top_up", "2027-02-01", 1250)}},
         {"unknown kind text", {entryRow("resident", "refund", "2027-02-01", 1250)}},
-        {"bad entry date", {entryRow("resident", "purchase", "not-a-date", 1250)}},
-        {"impossible entry date", {entryRow("resident", "purchase", "2027-02-30", 1250)}},
+        {"bad entry date", {entryRow("dining_plus", "dining_plus_top_up", "not-a-date", 1250)}},
+        {"impossible entry date", {entryRow("dining_plus", "dining_plus_top_up", "2027-02-30", 1250)}},
         {"bad quarter date", {quarterRow("Winter 2027", "soon", "2027-03-19", 261700)}},
         {"quarter ends before it starts", {quarterRow("Winter 2027", "2027-03-19", "2027-01-04", 261700)}},
         {"quarter with unknown plan", {quarterRow("Winter 2027", "2027-01-04", "2027-03-19", 261700, 0, 0, "Gold")}},
@@ -401,13 +412,13 @@ TEST_CASE("a bad dining row fails the load, says so, and leaves the caller's mod
         {"set aside above the opening", {quarterRow("Winter 2027", "2027-01-04", "2027-03-19", 33600, 0, 33601, "Apartment")}},
         {"overlapping quarters",
          {goodQuarter, quarterRow("Winter 2027", "2026-12-11", "2027-03-19", 261700, 0, 0, "Preferred", 1)}},
-        {"zero-cent purchase", {entryRow("resident", "purchase", "2027-02-01", 0)}},
-        {"negative entry cents", {entryRow("resident", "balance_update", "2027-02-01", -100)}},
+        {"zero-cent top-up", {entryRow("dining_plus", "dining_plus_top_up", "2027-02-01", 0)}},
+        {"negative top-up cents", {entryRow("dining_plus", "dining_plus_top_up", "2027-02-01", -100)}},
         {"top-up in the resident wallet", {entryRow("resident", "dining_plus_top_up", "2027-02-01", 2500)}},
-        {"place of 41 characters", {entryRow("resident", "purchase", "2027-02-01", 1250, QString(41, 'p'))}},
+        {"place of 41 characters", {entryRow("dining_plus", "dining_plus_top_up", "2027-02-01", 1250, QString(41, 'p'))}},
         {"a good row before a bad one",
-         {goodQuarter, entryRow("resident", "purchase", "2026-10-01", 1250, "Benson", 0),
-          entryRow("resident", "purchase", "bad", 1250, "", 1)}},
+         {goodQuarter, entryRow("dining_plus", "dining_plus_top_up", "2026-10-01", 1250, "Benson", 0),
+          entryRow("dining_plus", "dining_plus_top_up", "bad", 1250, "", 1)}},
     };
 
     for (const BadRows &bad : cases) {
@@ -420,7 +431,7 @@ TEST_CASE("a bad dining row fails the load, says so, and leaves the caller's mod
         BudgetModel model;
         REQUIRE(model.addBudget({"Food", 10000, d(2026, 1, 1), d(2026, 1, 31)}));
         REQUIRE(model.addDiningQuarter(quarter("Sentinel", d(2030, 1, 4), d(2030, 3, 19), 33600, 0, 0, "Apartment")));
-        REQUIRE(model.addDiningEntry(entry(Wallet::Resident, Kind::Purchase, d(2030, 2, 1), 777, "Keep me")));
+        REQUIRE(model.addDiningEntry(entry(Wallet::DiningPlus, Kind::DiningPlusTopUp, d(2030, 2, 1), 777, "Keep me")));
         model.setDiningCardHidden(true);
 
         BudgetStore store(tmp.path());
@@ -440,7 +451,7 @@ TEST_CASE("a bad dining row fails the load, says so, and leaves the caller's mod
 TEST_CASE("a file with a bad dining row refuses saves, so the bad rows are not overwritten") {
     TempDir tmp;
     makeCurrentFile(tmp);
-    REQUIRE(rawExec(tmp.path(), {entryRow("meal_swipes", "purchase", "2027-02-01", 1250)}));
+    REQUIRE(rawExec(tmp.path(), {entryRow("meal_swipes", "dining_plus_top_up", "2027-02-01", 1250)}));
 
     BudgetStore store(tmp.path());
     BudgetModel model;

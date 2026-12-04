@@ -76,7 +76,7 @@ void BudgetView::applyAppearance() {
         QPushButton[roundButton="true"]:disabled { color: @disabled; background: @fill; border-color: transparent; }
         QTabWidget#navigationTabs::pane { background: @canvas; border: none; }
         QTabWidget#navigationTabs::tab-bar { alignment: center; }
-        QWidget#periodSegments, QWidget#budgetPeriodSegments, QWidget#monthSourceChoices { background: @fill; border-radius: 10px; }
+        QWidget#periodSegments, QWidget#budgetPeriodSegments, QWidget#monthSourceChoices, QWidget#diningWallet { background: @fill; border-radius: 10px; }
         QPushButton[periodSegment="true"] {
             min-height: 0; padding: 6px 0; border: 1px solid transparent; border-radius: 8px;
             background: transparent; color: palette(text); font-size: 12pt;

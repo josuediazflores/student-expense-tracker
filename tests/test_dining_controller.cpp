@@ -118,8 +118,26 @@ void addEntry(BudgetModel &model, DiningWallet wallet, DiningEntryKind kind, con
     REQUIRE_MESSAGE(model.addDiningEntry(e, &error), error.toStdString());
 }
 
+// A points purchase is an expense in Dining points paid with Dining points or Dining Plus (docs/plans/dining-log.md).
+void addPrepaid(BudgetModel &model, ExpensePayment paidWith, const QDate &date, qint64 cents,
+                const QString &place) {
+    QString error;
+    const QString amount = QString("%1.%2").arg(cents / 100).arg(cents % 100, 2, 10, QChar('0'));
+    REQUIRE_MESSAGE(model.addExpense(amount, date, "Dining points", {}, place, QString(), &error), error.toStdString());
+    REQUIRE_MESSAGE(model.setExpensePayment(model.expenses().size() - 1, paidWith, &error), error.toStdString());
+}
+
 void addPurchase(BudgetModel &model, const QDate &date, qint64 cents, const QString &place = QString()) {
-    addEntry(model, DiningWallet::Resident, DiningEntryKind::Purchase, date, cents, place);
+    addPrepaid(model, ExpensePayment::DiningPoints, date, cents, place);
+}
+
+void addPlusPurchase(BudgetModel &model, const QDate &date, qint64 cents, const QString &place = QString()) {
+    addPrepaid(model, ExpensePayment::DiningPlus, date, cents, place);
+}
+
+// A balance update is an adjustment: a signed change saved on top of the logged expenses.
+void addAdjustment(BudgetModel &model, DiningWallet wallet, const QDate &date, qint64 changeCents) {
+    addEntry(model, wallet, DiningEntryKind::Adjustment, date, changeCents);
 }
 
 // Winter with 900.00 used by Feb 2: 300.00 on Jan 10 and 600.00 on Jan 20.
@@ -154,13 +172,13 @@ HomeScreen homeOf(BudgetModel &model, const QDate &today) {
 }
 
 void addTopUpExpense(BudgetModel &model, const QString &amount, const QDate &date, const QString &note = QString(),
-                     const QString &category = "Meal plan", const QString &name = "Dining Plus") {
+                     const QString &category = "Dining points", const QString &name = "Dining Plus") {
     QString error;
     REQUIRE_MESSAGE(model.addExpense(amount, date, category, {}, name, note, &error), error.toStdString());
 }
 
 const QString kLinkedEntryMessage = QStringLiteral(
-    "This top-up also saved a 25.00 Dining Plus expense in Meal plan. Delete that expense too?");
+    "This top-up also saved a 25.00 Dining Plus expense in Dining points. Delete that expense too?");
 const QString kLinkedExpenseMessage = QStringLiteral(
     "This expense added 25.00 to Dining Plus. Take it off your Dining Plus balance too?");
 }  // namespace
@@ -419,16 +437,18 @@ TEST_CASE("the chart's opening points include the carried points") {
 
 TEST_CASE("recent rows spell out titles, details and amounts, newest first, later entry first on a tie") {
     // Resident: 300.00 purchase (Jan 10); wallet says 2,304.70 on Jan 20 when 2,317.00 was logged,
-    // so 12.30 is unlogged; 12.50 purchase Jan 28. Resident balance 2,304.70 - 12.50 = 2,292.20.
-    // Dining Plus: -4.50 (Jan 25), +25.00 (Jan 28), reset to 50.00 (Jan 30): balance 50.00.
+    // so the adjustment is -12.30 (12.30 unlogged); 12.50 purchase Jan 28. Resident balance
+    // 2,304.70 - 12.50 = 2,292.20. Dining Plus: -4.50 (Jan 25), +25.00 (Jan 28) = 20.50; the wallet
+    // says 50.00 on Jan 30: adjustment +29.50, balance 50.00. Purchases are expenses, so the Jan 28
+    // purchase is the later entry on its tie with the top-up (the ledger lists entries first).
     Wired w;
     addQuarter(w.model, winter());
     addPurchase(w.model, d(2027, 1, 10), 30000, "Benson");
-    addEntry(w.model, DiningWallet::Resident, DiningEntryKind::BalanceUpdate, d(2027, 1, 20), 230470);
-    addEntry(w.model, DiningWallet::DiningPlus, DiningEntryKind::Purchase, d(2027, 1, 25), 450, "The Cellar Market");
+    addAdjustment(w.model, DiningWallet::Resident, d(2027, 1, 20), -1230);
+    addPlusPurchase(w.model, d(2027, 1, 25), 450, "The Cellar Market");
     addEntry(w.model, DiningWallet::DiningPlus, DiningEntryKind::DiningPlusTopUp, d(2027, 1, 28), 2500);
     addPurchase(w.model, d(2027, 1, 28), 1250, "Benson");
-    addEntry(w.model, DiningWallet::DiningPlus, DiningEntryKind::BalanceUpdate, d(2027, 1, 30), 5000);
+    addAdjustment(w.model, DiningWallet::DiningPlus, d(2027, 1, 30), 2950);
     const DiningScreen s = screenOf(w.model, kFeb2);
 
     CHECK(s.pointsLeft == "2,292.20");
@@ -885,61 +905,70 @@ TEST_CASE("saveDiningQuarter refuses bad points, too many carried points, bad da
 
 // ---- Logging --------------------------------------------------------------------------
 
-TEST_CASE("a Resident purchase or balance update outside the quarter is refused") {
-    // No quarter at all.
+TEST_CASE("a Dining points expense saves with no quarter or outside it but a Resident balance update does not") {
+    // No quarter at all: the expense saves, moves no balance, and the update is still refused.
     Wired none;
-    CHECK_FALSE(none.controller.logDiningPurchase("12.50", kFeb2, "Benson", false));
-    CHECK(none.lastMessage() == "Set up your quarter first.");
-    CHECK(none.lastWasError());
+    CHECK(none.controller.addExpense("12.50", kFeb2, "Dining points", {}, "Benson"));
+    CHECK(none.lastMessage() == "Expense saved.");
+    CHECK_FALSE(none.lastWasError());
     CHECK_FALSE(none.controller.updateDiningBalance("100.00", kFeb2, false));
     CHECK(none.lastMessage() == "Set up your quarter first.");
     CHECK(none.model.diningEntries().isEmpty());
+    CHECK(none.model.expenses().size() == 1);
 
     // A quarter, and a date the day before and the day after it.
     Wired w;
     addQuarter(w.model, winter());
     for (const QDate &outside : {d(2027, 1, 3), d(2027, 3, 20)}) {
         CAPTURE(outside);
-        CHECK_FALSE(w.controller.logDiningPurchase("12.50", outside, "Benson", false));
-        CHECK(w.lastMessage() == "That date is outside your quarter.");
-        CHECK(w.lastWasError());
+        CHECK(w.controller.addExpense("12.50", outside, "Dining points", {}, "Benson"));
+        CHECK(w.lastMessage() == "Expense saved.");
+        CHECK_FALSE(w.lastWasError());
         CHECK_FALSE(w.controller.updateDiningBalance("100.00", outside, false));
         CHECK(w.lastMessage() == "That date is outside your quarter.");
     }
     CHECK(w.model.diningEntries().isEmpty());
+    CHECK(w.model.expenses().size() == 2);
+    CHECK(screenOf(w.model, kFeb2).pointsLeft == "2,617.00");
 
-    // The first and last day are inside.
-    CHECK(w.controller.logDiningPurchase("12.50", d(2027, 1, 4), "Benson", false));
-    CHECK(w.lastMessage() == "Purchase logged.");
+    // The first and last day are inside: the expense moves the balance, the update saves.
+    CHECK(w.controller.addExpense("12.50", d(2027, 1, 4), "Dining points", {}, "Benson"));
+    CHECK(w.lastMessage() == "Expense saved. 2,604.50 points left.");
     CHECK(w.controller.updateDiningBalance("100.00", d(2027, 3, 19), false));
     CHECK(w.lastMessage() == "Balance updated.");
-    CHECK(w.model.diningEntries().size() == 2);
+    CHECK(w.model.expenses().size() == 3);
+    CHECK(w.model.diningEntries().size() == 1);
 
-    // Dining Plus never expires, so its entries need no quarter.
+    // Dining Plus never expires, so its expenses and updates need no quarter.
     Wired plus;
-    CHECK(plus.controller.logDiningPurchase("4.50", kFeb2, "The Cellar Market", true));
     CHECK(plus.controller.updateDiningBalance("20.00", kFeb2, true));
-    CHECK(plus.model.diningEntries().size() == 2);
+    CHECK(plus.controller.addExpense("4.50", kFeb2, "Dining points", {}, "The Cellar Market", true));
+    CHECK(plus.model.expenses().size() == 1);
+    CHECK(plus.model.diningEntries().size() == 1);
 }
 
-TEST_CASE("logDiningPurchase and updateDiningBalance store the amounts and never touch spending or budgets") {
+TEST_CASE("points expenses and balance updates store the amounts and never touch spending or budgets") {
+    // 12.50 points and 4.50 Dining Plus on Feb 1, then the wallet says 2,000.00 points: the balance
+    // at the end of Feb 1 is 2,617.00 - 12.50 = 2,604.50, so the adjustment is -604.50.
     Wired w;
     addQuarter(w.model, winter());
-    REQUIRE(w.controller.createBudget("Meal plan", "250.00", d(2027, 1, 4), d(2027, 3, 19)));
+    REQUIRE(w.controller.createBudget("Dining points", "250.00", d(2027, 1, 4), d(2027, 3, 19)));
 
-    CHECK(w.controller.logDiningPurchase("12.50", d(2027, 2, 1), "  Benson ", false));
-    CHECK(w.controller.logDiningPurchase("4.50", d(2027, 2, 1), "The Cellar Market", true));
+    CHECK(w.controller.addExpense("12.50", d(2027, 2, 1), "Dining points", {}, "  Benson "));
+    CHECK(w.controller.addExpense("4.50", d(2027, 2, 1), "Dining points", {}, "The Cellar Market", true));
     CHECK(w.controller.updateDiningBalance("2000.00", d(2027, 2, 1), false));
 
-    REQUIRE(w.model.diningEntries().size() == 3);
-    CHECK(w.model.diningEntries().at(0).cents == 1250);
-    CHECK(w.model.diningEntries().at(0).place == "Benson");
+    REQUIRE(w.model.expenses().size() == 2);
+    CHECK(w.model.expenses().at(0).amountCents.toString() == "1250");
+    CHECK(w.model.expenses().at(0).name == "Benson");
+    CHECK(w.model.expenses().at(0).paidWith == ExpensePayment::DiningPoints);
+    CHECK(w.model.expenses().at(1).paidWith == ExpensePayment::DiningPlus);
+    REQUIRE(w.model.diningEntries().size() == 1);
+    CHECK(w.model.diningEntries().at(0).kind == DiningEntryKind::Adjustment);
     CHECK(w.model.diningEntries().at(0).wallet == DiningWallet::Resident);
-    CHECK(w.model.diningEntries().at(1).wallet == DiningWallet::DiningPlus);
-    CHECK(w.model.diningEntries().at(2).kind == DiningEntryKind::BalanceUpdate);
-    CHECK(w.model.diningEntries().at(2).cents == 200000);
+    CHECK(w.model.diningEntries().at(0).cents == -60450);
+    CHECK(screenOf(w.model, kFeb2).pointsLeft == "2,000.00");
 
-    CHECK(w.model.expenses().isEmpty());
     REQUIRE(w.model.budgets().size() == 1);
     CHECK(w.model.budgets().at(0).amountCents == 25000);
     CHECK(w.controller.screen().totalSpending == "$0.00");
@@ -947,7 +976,7 @@ TEST_CASE("logDiningPurchase and updateDiningBalance store the amounts and never
     CHECK(w.controller.spendingScreen(SpendingPeriod::Month, kFeb2).totalSpent == "$0.00");
 }
 
-TEST_CASE("a Dining Plus top-up adds an entry and a Meal plan expense, and only the expense counts as spending") {
+TEST_CASE("a Dining Plus top-up adds an entry and a Dining points expense, and only the expense counts as spending") {
     Wired w;
     CHECK(w.controller.addDiningPlus("25.00", d(2027, 2, 1)));
     CHECK(w.lastMessage() == "Dining Plus added.");
@@ -962,7 +991,8 @@ TEST_CASE("a Dining Plus top-up adds an entry and a Meal plan expense, and only 
     REQUIRE(w.model.expenses().size() == 1);
     const Expense &x = w.model.expenses().at(0);
     CHECK(x.name == "Dining Plus");
-    CHECK(x.category == "Meal plan");
+    CHECK(x.category == "Dining points");
+    CHECK(x.paidWith == ExpensePayment::Card);
     CHECK(x.date == d(2027, 2, 1));
     CHECK(x.amountCents.toString() == "2500");
 
@@ -971,36 +1001,49 @@ TEST_CASE("a Dining Plus top-up adds an entry and a Meal plan expense, and only 
     CHECK(w.controller.spendingScreen(SpendingPeriod::Month, kFeb2).totalSpent == "$25.00");
 }
 
-TEST_CASE("entry forms give the entry back, and an update changes it") {
+TEST_CASE("entry forms give a balance update back, and an update changes it") {
+    // Winter, 12.50 purchase Feb 1, then the wallet says 2,000.00 on Feb 1 (adjustment -604.50).
     Wired w;
     addQuarter(w.model, winter());
-    REQUIRE(w.controller.logDiningPurchase("12.50", d(2027, 2, 1), "Benson", false));
-    const int row = screenOf(w.model, kFeb2).recent.at(0).row;
+    addPurchase(w.model, d(2027, 2, 1), 1250, "Benson");
+    REQUIRE(w.controller.updateDiningBalance("2000.00", d(2027, 2, 1), false));
+    const DiningEntryRow update = screenOf(w.model, kFeb2).recent.at(0);
+    CHECK(update.title == "Balance update");
 
-    const std::optional<DiningEntryForm> form = w.controller.diningEntryForm(row);
+    const std::optional<DiningEntryForm> form = w.controller.diningEntryForm(update.row);
     REQUIRE(form.has_value());
-    CHECK(form->type == DiningEntryType::Purchase);
+    CHECK(form->type == DiningEntryType::BalanceUpdate);
     CHECK_FALSE(form->diningPlus);
     CHECK(form->date == d(2027, 2, 1));
-    CHECK(form->place == "Benson");
-    CHECK(form->amount.toDouble() == doctest::Approx(12.5));
+    CHECK(form->amount.toDouble() == doctest::Approx(2000.0));
     CHECK_FALSE(w.controller.diningEntryForm(-1).has_value());
     CHECK_FALSE(w.controller.diningEntryForm(50).has_value());
 
-    // Edit: amount, date, a trimmed place, and the other wallet.
-    REQUIRE(w.controller.updateDiningEntry(row, "20.00", d(2027, 2, 3), "  The Cellar Market ", true));
+    // Edit: a new number on a new date.
+    REQUIRE(w.controller.updateDiningEntry(update.row, "1500.00", d(2027, 2, 2), QString(), false));
+    CHECK(screenOf(w.model, kFeb2).pointsLeft == "1,500.00");
     REQUIRE(w.model.diningEntries().size() == 1);
-    const DiningEntry &e = w.model.diningEntries().at(0);
-    CHECK(e.cents == 2000);
-    CHECK(e.date == d(2027, 2, 3));
-    CHECK(e.place == "The Cellar Market");
-    CHECK(e.wallet == DiningWallet::DiningPlus);
+    CHECK(w.model.diningEntries().at(0).date == d(2027, 2, 2));
 
-    // A Resident entry moved outside the quarter is refused and stays where it was.
-    REQUIRE(w.controller.updateDiningEntry(row, "20.00", d(2027, 2, 3), "Benson", false));
-    CHECK_FALSE(w.controller.updateDiningEntry(row, "20.00", d(2027, 4, 1), "Benson", false));
+    // A Resident update moved outside the quarter is refused and stays where it was.
+    CHECK_FALSE(w.controller.updateDiningEntry(update.row, "1500.00", d(2027, 4, 1), QString(), false));
     CHECK(w.lastMessage() == "That date is outside your quarter.");
-    CHECK(w.model.diningEntries().at(0).date == d(2027, 2, 3));
+    CHECK(w.model.diningEntries().at(0).date == d(2027, 2, 2));
+}
+
+TEST_CASE("a purchase row has no entry form and is edited and deleted from its expense") {
+    Wired w;
+    addQuarter(w.model, winter());
+    addPurchase(w.model, d(2027, 2, 1), 1250, "Benson");
+    const int row = screenOf(w.model, kFeb2).recent.at(0).row;
+
+    CHECK_FALSE(w.controller.diningEntryForm(row).has_value());
+    CHECK_FALSE(w.controller.updateDiningEntry(row, "20.00", d(2027, 2, 3), "Benson", false));
+    CHECK(w.lastMessage() == "Edit this purchase from its expense.");
+    CHECK_FALSE(w.controller.requestDeleteDiningEntry(row));
+    CHECK(w.lastMessage() == "Edit this purchase from its expense.");
+    CHECK(w.display.deletions.empty());
+    CHECK(w.model.expenses().size() == 1);
 }
 
 TEST_CASE("editing a top-up moves its linked expense to the new amount and date") {
@@ -1084,12 +1127,19 @@ TEST_CASE("Cancel on the linked question deletes nothing") {
 TEST_CASE("an entry with no linked expense asks the plain question") {
     Wired w;
     addQuarter(w.model, winter());
-    addPurchase(w.model, d(2027, 2, 1), 1250, "Benson");
+    // A balance update and a top-up with no expense next to it. The purchase is an expense now,
+    // and the ledger lists it after both entries, so it is row 0 (newest on the same date).
     addEntry(w.model, DiningWallet::DiningPlus, DiningEntryKind::DiningPlusTopUp, d(2027, 2, 1), 2500);
-    const DiningScreen s = screenOf(w.model, kFeb2);
+    addAdjustment(w.model, DiningWallet::Resident, d(2027, 1, 20), -500);
+    addPurchase(w.model, d(2027, 2, 1), 1250, "Benson");
+    const auto rowTitled = [&](const QString &title) {
+        for (const DiningEntryRow &r : screenOf(w.model, kFeb2).recent)
+            if (r.title == title) return r.row;
+        return -1;
+    };
 
-    // The purchase.
-    CHECK(w.controller.requestDeleteDiningEntry(s.recent.at(1).row));
+    // The balance update.
+    CHECK(w.controller.requestDeleteDiningEntry(rowTitled("Balance update")));
     REQUIRE(w.display.deletions.size() == 1);
     CHECK(w.display.deletions.at(0) == "Delete this dining entry?");
     CHECK(w.display.linked.empty());
@@ -1099,7 +1149,7 @@ TEST_CASE("an entry with no linked expense asks the plain question") {
 
     // The top-up with no expense next to it.
     w.clear();
-    CHECK(w.controller.requestDeleteDiningEntry(screenOf(w.model, kFeb2).recent.at(0).row));
+    CHECK(w.controller.requestDeleteDiningEntry(rowTitled("Dining Plus added")));
     REQUIRE(w.display.deletions.size() == 1);
     CHECK(w.display.deletions.at(0) == "Delete this dining entry?");
     CHECK(w.display.linked.empty());
@@ -1108,10 +1158,10 @@ TEST_CASE("an entry with no linked expense asks the plain question") {
 TEST_CASE("an expense that differs in date, amount, name or category is not linked") {
     struct Variant { const char *label; QString amount; QDate date; QString category; QString name; };
     const QVector<Variant> variants = {
-        {"another amount", "25.01", d(2027, 2, 1), "Meal plan", "Dining Plus"},
-        {"another date", "25.00", d(2027, 2, 2), "Meal plan", "Dining Plus"},
+        {"another amount", "25.01", d(2027, 2, 1), "Dining points", "Dining Plus"},
+        {"another date", "25.00", d(2027, 2, 2), "Dining points", "Dining Plus"},
         {"another category", "25.00", d(2027, 2, 1), "Groceries", "Dining Plus"},
-        {"another name", "25.00", d(2027, 2, 1), "Meal plan", "Dining plus"},
+        {"another name", "25.00", d(2027, 2, 1), "Dining points", "Dining plus"},
     };
     for (const Variant &v : variants) {
         CAPTURE(v.label);
@@ -1207,9 +1257,12 @@ TEST_CASE("deleteAllData clears quarters, entries and the hidden flag, in memory
     addQuarter(s.model, winter());
     addPurchase(s.model, d(2027, 2, 1), 1250, "Benson");
     REQUIRE(s.controller.addDiningPlus("25.00", d(2027, 2, 1)));
+    REQUIRE(s.controller.updateDiningBalance("2000.00", d(2027, 2, 1), false));
     REQUIRE(s.controller.setDiningCardHidden(true));
     REQUIRE(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM dining_quarters") == 1);
-    REQUIRE(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 2);
+    REQUIRE(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 1);  // the top-up
+    REQUIRE(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM dining_adjustments") == 1);
+    REQUIRE(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM expenses WHERE paid_with = 'dining_points'") == 1);
 
     QString error;
     REQUIRE_MESSAGE(s.controller.deleteAllData(&error), error.toStdString());
@@ -1219,6 +1272,8 @@ TEST_CASE("deleteAllData clears quarters, entries and the hidden flag, in memory
     CHECK_FALSE(s.model.diningCardHidden());
     CHECK(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM dining_quarters") == 0);
     CHECK(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 0);
+    CHECK(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM dining_adjustments") == 0);
+    CHECK(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM expenses WHERE paid_with = 'dining_points'") == 0);
     CHECK(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM app_settings WHERE key = 'dining_card_hidden'") == 0);
     s.closeStore();
     const BudgetModel reloaded = reopen(s.tmp.path());

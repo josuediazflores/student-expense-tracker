@@ -127,7 +127,7 @@ inline QLabel *statusBadge(Status status) {
 // this repeats ruleCategories(); a view test compares the two.
 inline const QStringList &pickerCategories() {
     static const QStringList categories{
-        QStringLiteral("Meal plan"),         QStringLiteral("Groceries"),
+        QStringLiteral("Dining points"),         QStringLiteral("Groceries"),
         QStringLiteral("Dining out"),        QStringLiteral("Rent & utilities"),
         QStringLiteral("Transport"),         QStringLiteral("Travel"),
         QStringLiteral("School supplies"),   QStringLiteral("Shopping"),
@@ -140,7 +140,7 @@ inline const QStringList &pickerCategories() {
 // The SF Symbol a category shows next to its name; "tag" for Other and any unknown name.
 inline QString categoryIconName(const QString &category) {
     static const QHash<QString, QString> icons{
-        {QStringLiteral("Meal plan"), QStringLiteral("fork.knife")},
+        {QStringLiteral("Dining points"), QStringLiteral("fork.knife")},
         {QStringLiteral("Groceries"), QStringLiteral("basket")},
         {QStringLiteral("Dining out"), QStringLiteral("takeoutbag.and.cup.and.straw")},
         {QStringLiteral("Rent & utilities"), QStringLiteral("house")},
@@ -159,7 +159,7 @@ inline QString categoryIconName(const QString &category) {
 // "Uncategorized" and any unknown name share the gray.
 inline const QStringList &paletteCategories() {
     static const QStringList categories{
-        QStringLiteral("Meal plan"),         QStringLiteral("Groceries"),
+        QStringLiteral("Dining points"),         QStringLiteral("Groceries"),
         QStringLiteral("Dining out"),        QStringLiteral("Rent & utilities"),
         QStringLiteral("Transport"),         QStringLiteral("Travel"),
         QStringLiteral("School supplies"),   QStringLiteral("Shopping"),

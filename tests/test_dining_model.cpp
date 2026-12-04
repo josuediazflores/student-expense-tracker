@@ -40,9 +40,11 @@ DiningEntry entry(DiningWallet wallet, DiningEntryKind kind, const QDate &date, 
     return e;
 }
 
+// Purchases and balance updates are no longer added to the model by hand (they are expenses paid
+// with Dining points and adjustments now), so the entry helpers here use Dining Plus top-ups.
 DiningEntry purchase(qint64 cents, const QString &place = QString(),
                      const QDate &date = QDate(2027, 2, 1)) {
-    return entry(DiningWallet::Resident, DiningEntryKind::Purchase, date, cents, place);
+    return entry(DiningWallet::DiningPlus, DiningEntryKind::DiningPlusTopUp, date, cents, place);
 }
 
 // A quarter the model must refuse, with the model left as it was.
@@ -202,31 +204,31 @@ TEST_CASE("updating a quarter replaces it, ignores itself for overlap, and appli
 TEST_CASE("a good entry is stored with every field") {
     BudgetModel model;
     QString error;
-    REQUIRE(model.addDiningEntry(entry(DiningWallet::DiningPlus, DiningEntryKind::Purchase, d(2027, 2, 1), 450, "The Cellar Market"), &error));
+    REQUIRE(model.addDiningEntry(entry(DiningWallet::DiningPlus, DiningEntryKind::DiningPlusTopUp, d(2027, 2, 1), 450, "The Cellar Market"), &error));
 
     REQUIRE(model.diningEntries().size() == 1);
     const DiningEntry &e = model.diningEntries().at(0);
     CHECK(e.wallet == DiningWallet::DiningPlus);
-    CHECK(e.kind == DiningEntryKind::Purchase);
+    CHECK(e.kind == DiningEntryKind::DiningPlusTopUp);
     CHECK(e.date == d(2027, 2, 1));
     CHECK(e.cents == 450);
     CHECK(e.place == "The Cellar Market");
 }
 
-TEST_CASE("an entry with an invalid date, a negative amount, or a zero purchase or top-up is rejected") {
-    checkEntryRejected(entry(DiningWallet::Resident, DiningEntryKind::Purchase, QDate(), 500));
-    checkEntryRejected(entry(DiningWallet::Resident, DiningEntryKind::BalanceUpdate, QDate(), 500));
-    checkEntryRejected(entry(DiningWallet::Resident, DiningEntryKind::Purchase, d(2027, 2, 1), -1));
-    checkEntryRejected(entry(DiningWallet::Resident, DiningEntryKind::BalanceUpdate, d(2027, 2, 1), -1));
+TEST_CASE("an entry with an invalid date, a negative top-up, or a zero top-up is rejected") {
+    checkEntryRejected(entry(DiningWallet::DiningPlus, DiningEntryKind::DiningPlusTopUp, QDate(), 500));
+    checkEntryRejected(entry(DiningWallet::Resident, DiningEntryKind::Adjustment, QDate(), 500));
+    checkEntryRejected(entry(DiningWallet::DiningPlus, DiningEntryKind::Adjustment, QDate(), -500));
     checkEntryRejected(entry(DiningWallet::DiningPlus, DiningEntryKind::DiningPlusTopUp, d(2027, 2, 1), -1));
-    checkEntryRejected(entry(DiningWallet::Resident, DiningEntryKind::Purchase, d(2027, 2, 1), 0));
-    checkEntryRejected(entry(DiningWallet::DiningPlus, DiningEntryKind::Purchase, d(2027, 2, 1), 0));
     checkEntryRejected(entry(DiningWallet::DiningPlus, DiningEntryKind::DiningPlusTopUp, d(2027, 2, 1), 0));
+}
 
-    // A balance of zero is a real balance.
+TEST_CASE("an adjustment may be negative, zero or positive, on either wallet") {
     BudgetModel model;
-    CHECK(model.addDiningEntry(entry(DiningWallet::Resident, DiningEntryKind::BalanceUpdate, d(2027, 2, 1), 0)));
-    CHECK(model.addDiningEntry(entry(DiningWallet::DiningPlus, DiningEntryKind::BalanceUpdate, d(2027, 2, 1), 0)));
+    for (const DiningWallet wallet : {DiningWallet::Resident, DiningWallet::DiningPlus})
+        for (const qint64 cents : {qint64(-1), qint64(0), qint64(1)})
+            CHECK(model.addDiningEntry(entry(wallet, DiningEntryKind::Adjustment, d(2027, 2, 1), cents)));
+    CHECK(model.diningEntries().size() == 6);
 }
 
 TEST_CASE("a Dining Plus top-up must be in the Dining Plus wallet") {
@@ -306,7 +308,7 @@ TEST_CASE("a replacement that breaks a rule is refused and the old entry stays")
     CHECK_FALSE(error.isEmpty());
     CHECK_FALSE(model.replaceDiningEntry(0, purchase(500, QString(41, 'x'))));
     CHECK_FALSE(model.replaceDiningEntry(0, entry(DiningWallet::Resident, DiningEntryKind::DiningPlusTopUp, d(2027, 2, 1), 500)));
-    CHECK_FALSE(model.replaceDiningEntry(0, entry(DiningWallet::Resident, DiningEntryKind::Purchase, QDate(), 500)));
+    CHECK_FALSE(model.replaceDiningEntry(0, entry(DiningWallet::Resident, DiningEntryKind::Adjustment, QDate(), 500)));
 
     REQUIRE(model.diningEntries().size() == 1);
     CHECK(model.diningEntries().at(0).cents == 500);

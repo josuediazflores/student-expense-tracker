@@ -9,10 +9,11 @@
 #include <limits>
 
 namespace {
-// The same rule as the controller's budget matching: the budget's category, any case, on a
-// day the budget covers.
+// The same rule as the controller's budget matching: a card expense in the budget's category,
+// any case, on a day the budget covers.
 bool countsToward(const Expense &expense, const Budget &budget) {
-    return expense.date >= budget.startDate && expense.date <= budget.endDate &&
+    return countsAsSpending(expense) && expense.date >= budget.startDate &&
+           expense.date <= budget.endDate &&
            expense.category.compare(budget.category, Qt::CaseInsensitive) == 0;
 }
 
@@ -130,7 +131,7 @@ std::optional<QuarterWeek> buildQuarterWeek(const BudgetModel &model, const QDat
     DecimalCents spentToday;
     for (const Expense &expense : model.expenses()) {
         const QDate &date = expense.date;
-        if (date < quarter->start || date > quarter->end) continue;
+        if (!countsAsSpending(expense) || date < quarter->start || date > quarter->end) continue;
         week.spentCents = week.spentCents + expense.amountCents;
         if (date < week.weekStart) spentBeforeWeek = spentBeforeWeek + expense.amountCents;
         if (date < week.weekStart || date > week.weekEnd) continue;
@@ -174,7 +175,8 @@ BudgetMonthSummary buildBudgetMonth(const BudgetModel &model, int year, int mont
     summary.paceFraction = paceThrough(summary.firstDay, summary.lastDay, today);
 
     for (const Expense &expense : model.expenses()) {
-        if (expense.date >= summary.firstDay && expense.date <= summary.lastDay)
+        if (countsAsSpending(expense) && expense.date >= summary.firstDay &&
+            expense.date <= summary.lastDay)
             summary.spentCents = summary.spentCents + expense.amountCents;
     }
 

@@ -38,7 +38,7 @@ ImportPreview makePreview() {
     p.notSpending = 5;
     p.badRows = 6;
     p.badNotes = {"Line 7: no date"};
-    p.categories = {"Meal plan", "Groceries", "Dining out", "Other"};
+    p.categories = {"Dining points", "Groceries", "Dining out", "Other"};
     p.rows = {makeRow(2, "STARBUCKS STORE 123", "20.54", "Dining out", 5),
               makeRow(3, "TRADER JOE'S #123", "45.67", "Groceries", 6),
               makeRow(5, "ZZZ UNKNOWN VENDOR", "9.00", "Other", 7)};
@@ -246,12 +246,12 @@ TEST_CASE("the Import button names the count and hands the edited preview to onI
         ++calls;
         got = preview;
     };
-    sheet.chooseCategory(3, "Meal plan");
+    sheet.chooseCategory(3, "Dining points");
     confirm->click();
     CHECK(calls == 1);
     REQUIRE(got.rows.size() == 3);
     CHECK(got.rows[1].line == 3);
-    CHECK(got.rows[1].category == "Meal plan");
+    CHECK(got.rows[1].category == "Dining points");
     CHECK(got.rows[0].category == "Dining out");
 }
 
