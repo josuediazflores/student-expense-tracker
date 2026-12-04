@@ -387,9 +387,6 @@ void BudgetView::openIncomeSetup() {
                                 {QStringLiteral("Utilities"), QString()},
                                 {QStringLiteral("Phone"), QString()}}});
     setInlineMessage(incomeSetupFeedback_, {}, false);
-    QRect bounds = rect();
-    bounds.setTop(pages_->y());
-    incomeSetupSheet_->setGeometry(bounds);
     incomeSetupSheet_->open(this, incomeSetupForm_->incomeField());
 }
 

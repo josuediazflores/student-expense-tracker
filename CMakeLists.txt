@@ -15,6 +15,7 @@ find_package(Qt6 COMPONENTS Core Widgets Sql REQUIRED)
 # Each MVC layer is its own target, so a Model or Controller that touches a
 # Widgets symbol fails to link instead of quietly depending on the GUI.
 add_library(budget_model STATIC src/BudgetModel.cpp src/DecimalCents.cpp)
+target_sources(budget_model PRIVATE src/CategoryRules.cpp)
 target_include_directories(budget_model PUBLIC src)
 target_link_libraries(budget_model PUBLIC Qt6::Core)
 
@@ -30,10 +31,12 @@ target_link_libraries(budget_controller PUBLIC budget_model budget_store Qt6::Co
 add_library(budget_charts STATIC src/view/Charts.cpp src/view/ChartCarousel.cpp)
 target_include_directories(budget_charts PUBLIC src/view)
 target_link_libraries(budget_charts PUBLIC Qt6::Widgets)
+target_sources(budget_charts PRIVATE src/view/SpendingWidgets.cpp)
 
 add_executable(app src/main.cpp src/BudgetView.cpp src/view/Theme.cpp src/view/HomePage.cpp
     src/view/BudgetsPage.cpp src/view/TransactionsPage.cpp src/view/ExpenseSheet.cpp
     src/view/SpendingPage.cpp src/ui.qrc)
+target_sources(app PRIVATE src/view/TransactionDetailPage.cpp src/view/RulesPage.cpp)
 target_link_libraries(app PRIVATE budget_controller budget_charts Qt6::Widgets)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

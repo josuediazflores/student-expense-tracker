@@ -19,8 +19,8 @@ void BudgetView::applyAppearance() {
 #else
     const QColor accent = colors.color(QPalette::Active, QPalette::Highlight);
 #endif
-    const QColor canvas(dark ? "#151518" : "#f2f2f7");
-    const QColor card(dark ? "#222226" : "#ffffff");
+    const QColor canvas = Theme::canvasColor(dark);
+    const QColor card = Theme::cardColor(dark);
     const QColor grid(dark ? "#414148" : "#dcdce3");
     const QColor muted(dark ? "#b5b5bf" : "#60606b");
     QPalette windowPalette = colors;
@@ -45,8 +45,20 @@ void BudgetView::applyAppearance() {
         QPushButton[weekButton="true"]:focus { border-color: @link; }
         QPushButton[weekButton="true"]:pressed { background: @grid; }
         QLabel[muted="true"] { color: @muted; }
+        QToolBar#activeTransactionFilters { background: transparent; border: none; spacing: 6px; padding: 0; }
+        QToolButton[filterChip="true"] {
+            background: @tagFill; color: @tagInk; border: 1px solid @grid;
+            border-radius: 11px; padding: 4px 9px; min-height: 18px; font-size: 11pt;
+        }
+        QToolButton[filterChip="true"]:hover, QToolButton[filterChip="true"]:focus { border-color: @link; }
         QLabel[negative="true"], QLabel[error="true"] { color: @negative; }
         QLabel[warning="true"] { color: @warning; }
+        QLabel#statusBadge {
+            border: 1px solid; border-radius: 9px; padding: 1px 8px; font-size: 11pt; font-weight: 600;
+        }
+        QLabel#statusBadge[status="onTrack"] { color: @statusOnTrack; border-color: @statusOnTrack; }
+        QLabel#statusBadge[status="watch"] { color: @statusWatch; border-color: @statusWatch; }
+        QLabel#statusBadge[status="over"] { color: @statusOver; border-color: @statusOver; }
         QTabWidget#navigationTabs::pane { background: @canvas; border: none; }
         QTabWidget#navigationTabs::tab-bar { alignment: center; }
         QWidget#periodSegments { background: @fill; border-radius: 10px; }
@@ -209,8 +221,6 @@ void BudgetView::applyAppearance() {
             selection-background-color: @tint; selection-color: palette(text);
         }
         QTableWidget::item { padding: 5px 6px; border: none; border-bottom: 1px solid @grid; }
-        QTableWidget#expenseHistory { border: none; }
-        QTableWidget#expenseHistory::item { padding: 0 6px; }
         QHeaderView::section {
             background: @card; color: @muted;
             border: none; border-bottom: 1px solid @grid; padding: 7px 6px;
@@ -227,6 +237,9 @@ void BudgetView::applyAppearance() {
     style.replace("@hero", dark ? "#212e45" : "#192a46");
     style.replace("@negative", negativeColor().name());
     style.replace("@warning", warningColor().name());
+    style.replace("@statusOnTrack", Theme::statusColor(Theme::Status::OnTrack, dark).name());
+    style.replace("@statusWatch", Theme::statusColor(Theme::Status::Watch, dark).name());
+    style.replace("@statusOver", Theme::statusColor(Theme::Status::Over, dark).name());
     style.replace("@accent", accent.name());
     style.replace("@onAccent", textOnAccent(accent));
     style.replace("@hover", accent.lighter(105).name());

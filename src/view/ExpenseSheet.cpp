@@ -5,6 +5,7 @@
 #include "BudgetsPage.h"
 #include "ExpenseSheet.h"
 #include "Theme.h"
+#include "TransactionsPage.h"
 
 QWidget *BudgetView::makeExpenseForm() {
     auto *expenseBox = new QWidget;
@@ -20,6 +21,13 @@ QWidget *BudgetView::makeExpenseForm() {
     heading->addWidget(cancel);
     expenseLayout->addLayout(heading);
     connect(cancel, &QPushButton::clicked, this, [this] { expenseSheet_->dismiss(); });
+
+    // Optional, so an expense can still be logged with just an amount.
+    expenseName_ = makeExpenseNameEdit();
+    expenseName_->setObjectName(QStringLiteral("quickExpenseName"));
+    auto *nameField = makeForm();
+    addField(nameField, QStringLiteral("Name"), expenseName_);
+    expenseLayout->addLayout(nameField);
 
     auto *amountCard = new QWidget;
     amountCard->setObjectName(QStringLiteral("quickExpenseAmountCard"));
@@ -86,7 +94,15 @@ QWidget *BudgetView::makeExpenseForm() {
     saveExpenseButton->setMinimumHeight(44);
     connect(saveExpenseButton, &QPushButton::clicked, this, &BudgetView::saveExpense);
     connect(expenseAmount_, &QLineEdit::returnPressed, this, &BudgetView::saveExpense);
+    connect(expenseName_, &QLineEdit::returnPressed, this, &BudgetView::saveExpense);
+    // CategoryAutofill keeps a category the student picked by hand: activated fires only for
+    // a pick, and textEdited only for typing, never for the sheet's own changes.
+    connect(expenseCategory_, &QComboBox::activated, this, [this] {
+        expenseAutofill_.pick(expenseCategory_->currentData().toString());
+    });
+    connect(expenseName_, &QLineEdit::textEdited, this, &BudgetView::suggestExpenseCategory);
     expenseLayout->addWidget(saveExpenseButton);
+    QWidget::setTabOrder(expenseName_, expenseAmount_);
     QWidget::setTabOrder(expenseAmount_, expenseCategory_);
     QWidget::setTabOrder(expenseCategory_, expenseDate_);
     QWidget::setTabOrder(expenseDate_, addTag);
@@ -98,21 +114,37 @@ void BudgetView::openExpenseSheet(QWidget *source) {
     setInlineMessage(expenseFeedback_, {}, false);
     const int uncategorized = expenseCategory_->findData(QString(), Qt::UserRole);
     if (uncategorized >= 0) expenseCategory_->setCurrentIndex(uncategorized);
-    QRect bounds = rect();
-    bounds.setTop(pages_->y());
-    expenseSheet_->setGeometry(bounds);
+    expenseAutofill_.reset(expenseCategory_->currentData().toString());
+    // A name left from a cancelled sheet still gets its rule's category.
+    if (!expenseName_->text().isEmpty()) suggestExpenseCategory();
     expenseSheet_->open(source, expenseAmount_);
+}
+
+void BudgetView::suggestExpenseCategory() {
+    const QString suggestion = controller_.suggestCategory(expenseName_->text());
+    const QString category = expenseAutofill_.nameChanged(
+        suggestion.isEmpty() ? std::nullopt : std::optional<QString>(suggestion));
+    // An empty category is the Uncategorized entry.
+    const int index = expenseCategory_->findData(category);
+    if (index >= 0) expenseCategory_->setCurrentIndex(index);
 }
 
 void BudgetView::saveExpense() {
     if (!expenseSheet_->acceptsInput()) return;
     if (controller_.addExpense(expenseAmount_->text(), expenseDate_->date(),
-                               expenseCategory_->currentData().toString(), pendingExpenseTags_)) {
+                               expenseCategory_->currentData().toString(), pendingExpenseTags_,
+                               expenseName_->text())) {
         pendingExpenseTags_.clear();
         refreshExpenseTags();
+        expenseName_->clear();
         expenseAmount_->clear();
-        setInlineMessage(feedback_, expenseFeedback_->text(), expenseFeedback_->property("error").toBool());
+        // The sheet closes, so its message moves to the Transactions list when that is
+        // showing, else under the header.
+        const QString message = expenseFeedback_->text();
+        const bool isError = expenseFeedback_->property("error").toBool();
         expenseSheet_->dismiss();
+        if (!transactionsPage_->showMessage(message, isError))
+            setInlineMessage(feedback_, message, isError);
     } else {
         expenseAmount_->setFocus();
     }

@@ -26,6 +26,35 @@ Budget withTrimmedCategory(Budget budget) {
     budget.category = budget.category.trimmed();
     return budget;
 }
+
+// The rule as it is stored (match text simplified, category as ruleCategories() spells it),
+// or nothing with the reason in *error. skipIndex is the rule being replaced, if any.
+std::optional<CategoryRule> checkedRule(const CategoryRule &rule,
+                                        const QVector<CategoryRule> &existing, qsizetype skipIndex,
+                                        QString *error) {
+    auto reject = [error](const QString &message) -> std::optional<CategoryRule> {
+        if (error) *error = message;
+        return std::nullopt;
+    };
+    const QString matchText = rule.matchText.simplified();
+    if (matchText.size() < minRuleMatchLength)
+        return reject(QStringLiteral("A rule needs at least %1 characters to match.")
+                          .arg(minRuleMatchLength));
+    if (matchText.size() > maxRuleMatchLength)
+        return reject(QStringLiteral("A rule can match at most %1 characters.")
+                          .arg(maxRuleMatchLength));
+    const QString wanted = rule.category.trimmed();
+    QString category;
+    for (const QString &candidate : ruleCategories())
+        if (candidate.compare(wanted, Qt::CaseInsensitive) == 0) category = candidate;
+    if (category.isEmpty()) return reject(QStringLiteral("Choose a category for the rule."));
+    for (qsizetype i = 0; i < existing.size(); ++i) {
+        if (i != skipIndex &&
+            normalizedRuleText(existing.at(i).matchText) == normalizedRuleText(matchText))
+            return reject(QStringLiteral("A rule for %1 already exists.").arg(matchText));
+    }
+    return CategoryRule{matchText, category};
+}
 }
 
 double Budget::amountPerDay() const {
@@ -335,4 +364,59 @@ bool BudgetModel::removeExpense(qsizetype index, QString *error) {
 
 DecimalCents BudgetModel::remainingBudgetCents() const {
     return DecimalCents(totalCents()) - spendingCents_;
+}
+
+bool BudgetModel::addRule(const CategoryRule &rule, QString *error) {
+    const auto checked = checkedRule(rule, rules_, -1, error);
+    if (!checked) return false;
+    rules_.append(*checked);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::updateRule(qsizetype index, const CategoryRule &rule, QString *error) {
+    if (index < 0 || index >= rules_.size()) {
+        if (error) *error = QStringLiteral("Choose a rule.");
+        return false;
+    }
+    const auto checked = checkedRule(rule, rules_, index, error);
+    if (!checked) return false;
+    rules_[index] = *checked;
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::moveRule(qsizetype from, qsizetype to, QString *error) {
+    if (from < 0 || from >= rules_.size() || to < 0 || to >= rules_.size()) {
+        if (error) *error = QStringLiteral("Choose a rule.");
+        return false;
+    }
+    rules_.move(from, to);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::removeRule(qsizetype index, QString *error) {
+    if (index < 0 || index >= rules_.size()) {
+        if (error) *error = QStringLiteral("Choose a rule.");
+        return false;
+    }
+    rules_.remove(index);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::setBuiltInRuleEnabled(const QString &matchText, bool enabled, QString *error) {
+    QString spelled;
+    for (const CategoryRule &rule : builtInCategoryRules())
+        if (normalizedRuleText(rule.matchText) == normalizedRuleText(matchText))
+            spelled = rule.matchText;
+    if (spelled.isEmpty()) {
+        if (error) *error = QStringLiteral("Choose a rule.");
+        return false;
+    }
+    disabledBuiltInRules_.removeAll(spelled);
+    if (!enabled) disabledBuiltInRules_.append(spelled);
+    if (error) error->clear();
+    return true;
 }

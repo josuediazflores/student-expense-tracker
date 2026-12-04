@@ -5,9 +5,9 @@
 
 #include "BudgetView.h"
 
-#include "ExpenseAmountFilter.h"
 #include "ExpenseTagRules.h"
 #include "ExpenseTagStrip.h"
+#include "ThemeTokens.h"
 
 #include <QApplication>
 #include <QBitmap>
@@ -29,7 +29,6 @@
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QImage>
-#include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -54,7 +53,6 @@
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyleHints>
-#include <QStyledItemDelegate>
 #include <QStyleOptionTab>
 #include <QStyleOptionToolButton>
 #include <QTabBar>
@@ -85,7 +83,6 @@ const QString kAnimateTabChanges = QStringLiteral("navigation/animateTabChanges"
 const QString kAppearance = QStringLiteral("appearance/colorScheme");
 constexpr int kNavigationFadeDuration = 140;
 constexpr int kBudgetEntranceDuration = 280;
-constexpr int kExpenseHistoryRowHeight = 54;
 constexpr int kSheetRadius = 20;
 
 inline QSettings navigationSettings() {
@@ -154,43 +151,6 @@ inline bool confirmDeletion(QWidget *parent, const QString &title, const QString
     box.exec();
     return box.clickedButton() == remove;
 }
-
-class ExpenseHistoryDelegate : public QStyledItemDelegate {
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option,
-               const QModelIndex &index) const override {
-        QStyleOptionViewItem cell(option);
-        initStyleOption(&cell, index);
-        const QString category = std::exchange(cell.text, QString());
-        const QStyle *style = cell.widget ? cell.widget->style() : QApplication::style();
-        style->drawControl(QStyle::CE_ItemViewItem, &cell, painter, cell.widget);
-
-        QFont categoryFont = cell.font;
-        categoryFont.setBold(true);
-        QFont dateFont = cell.font;
-        dateFont.setPointSizeF(qMax<qreal>(9, dateFont.pointSizeF() - 1));
-        const QFontMetrics categoryMetrics(categoryFont);
-        const QFontMetrics dateMetrics(dateFont);
-        const auto bounds = cell.rect.adjusted(6, 0, -6, 0);
-        const int top = bounds.top() + (bounds.height() - categoryMetrics.height() - dateMetrics.height()) / 2;
-        const QRect categoryLine(bounds.left(), top, bounds.width(), categoryMetrics.height());
-        const QRect dateLine(bounds.left(), top + categoryMetrics.height(), bounds.width(), dateMetrics.height());
-
-        painter->save();
-        painter->setClipRect(cell.rect, Qt::IntersectClip);
-        painter->setFont(categoryFont);
-        painter->setPen(cell.palette.color(QPalette::Text));
-        painter->drawText(categoryLine, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
-                          categoryMetrics.elidedText(category, Qt::ElideRight, bounds.width()));
-        painter->setFont(dateFont);
-        painter->setPen(cell.palette.color(QPalette::PlaceholderText));
-        painter->drawText(dateLine, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
-                          dateMetrics.elidedText(index.data(Qt::UserRole).toString(), Qt::ElideRight, bounds.width()));
-        painter->restore();
-    }
-};
 
 class CircularToolButton : public QToolButton {
 public:
@@ -793,6 +753,15 @@ inline QDateEdit *makeDateEdit(const QDate &date) {
     return edit;
 }
 
+// The optional name of an expense, in the expense sheet and the expense editor.
+inline QLineEdit *makeExpenseNameEdit() {
+    auto *edit = new QLineEdit;
+    edit->setProperty("formField", true);
+    edit->setPlaceholderText(QStringLiteral("Optional, like Walmart or Rent"));
+    edit->setMaxLength(kExpenseNameMaxLength);
+    return edit;
+}
+
 // Both pickers share named categories; expenses can also be left uncategorized.
 inline QComboBox *makeCategoryPicker() {
     auto *picker = new QComboBox;
@@ -850,13 +819,6 @@ inline QWidget *makeEmptyState(QTableWidget *table, const QString &title, const 
     viewportLayout->setContentsMargins(0, 0, 0, 0);
     viewportLayout->addWidget(empty);
     return empty;
-}
-
-// The highlighted row, or -1. currentRow() can be set by keyboard focus or a Ctrl+click
-// deselect with nothing highlighted, so a destructive action must use the selection instead.
-inline int selectedRow(const QTableWidget *table) {
-    const QModelIndexList rows = table->selectionModel()->selectedRows();
-    return rows.isEmpty() ? -1 : rows.first().row();
 }
 
 inline void fillRow(QTableWidget *table, int row, const QStringList &values) {

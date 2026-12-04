@@ -4,8 +4,8 @@
 
 #include "Theme.h"
 
-// A sheet that slides up from the bottom over the pages: the expense form and the first-run
-// income setup both use it.
+// A sheet that slides up from the bottom over the pages: the expense form, the first-run
+// income setup, and the Transactions sheets (filters, rules, editing) all use it.
 class ExpenseSheet : public QWidget {
 public:
     ExpenseSheet(QWidget *background, QWidget *form, QWidget *parent,
@@ -43,8 +43,17 @@ public:
 
     bool acceptsInput() const { return isVisible() && !closing_; }
 
+    // Covers the window below its header, where the pages are. The window calls it again
+    // when it is resized.
+    void dock() {
+        QRect bounds = parentWidget()->rect();
+        bounds.setTop(background_->y());
+        setGeometry(bounds);
+    }
+
     void open(QWidget *source, QWidget *firstField) {
         if (isVisible()) return;
+        dock();
         source_ = source;
         closing_ = false;
         progress_ = 0;
@@ -56,6 +65,10 @@ public:
         firstField->setFocus();
         animateTo(1);
     }
+
+    // Where the focus goes when the sheet has closed, in place of the control that opened it:
+    // a save can rebuild or hide that control while the sheet is still open.
+    void setReturnFocus(QWidget *widget) { source_ = widget; }
 
     void dismiss() {
         if (!acceptsInput()) return;

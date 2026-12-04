@@ -56,7 +56,7 @@ std::optional<int> schemaVersion(QSqlDatabase &db, QString *error) {
 }
 
 // Version 4's tables: category rules in the order the student set, and app settings as text
-// by key. Nothing reads them yet; they exist so the pages built on this file need no upgrade.
+// by key.
 bool createVersion4Tables(QSqlDatabase &db, QString *error) {
     return run(db,
                QStringLiteral("CREATE TABLE category_rules("
@@ -233,6 +233,45 @@ bool readExpenses(QSqlDatabase &db, BudgetModel &model, QString *error) {
     return !query.lastError().isValid() || fail(error, query.lastError().text());
 }
 
+bool readCategoryRules(QSqlDatabase &db, BudgetModel &model, QString *error) {
+    QSqlQuery query(db);
+    if (!query.exec(QStringLiteral(
+            "SELECT match_text, category FROM category_rules ORDER BY position")))
+        return fail(error, query.lastError().text());
+    for (int row = 1; query.next(); ++row) {
+        QString modelError;
+        if (!model.addRule({query.value(0).toString(), query.value(1).toString()}, &modelError))
+            return fail(error,
+                        QStringLiteral("Saved rule %1 was rejected. %2").arg(row).arg(modelError));
+    }
+    return !query.lastError().isValid() || fail(error, query.lastError().text());
+}
+
+// The turned-off built-in rules, kept as a JSON list of match texts.
+const QString kDisabledRulesKey = QStringLiteral("disabled_builtin_rules");
+
+bool readDisabledBuiltInRules(QSqlDatabase &db, BudgetModel &model, QString *error) {
+    const QString rejected = QStringLiteral("The saved list of turned-off rules was rejected. ");
+    QSqlQuery query(db);
+    if (!query.prepare(QStringLiteral("SELECT value FROM app_settings WHERE key = ?")))
+        return fail(error, query.lastError().text());
+    query.bindValue(0, kDisabledRulesKey);
+    if (!query.exec()) return fail(error, query.lastError().text());
+    if (!query.next()) return !query.lastError().isValid() || fail(error, query.lastError().text());
+    QJsonParseError parseError;
+    const QJsonDocument document =
+        QJsonDocument::fromJson(query.value(0).toString().toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isArray())
+        return fail(error, rejected + QStringLiteral("It is not a valid list."));
+    for (const QJsonValue &item : document.array()) {
+        if (!item.isString()) return fail(error, rejected + QStringLiteral("An item is not text."));
+        // A name no built-in rule has any more (a later version renamed or dropped it) is
+        // skipped: the built-in list is app code, so this is not a damaged file.
+        model.setBuiltInRuleEnabled(item.toString(), false);
+    }
+    return true;
+}
+
 // No income_plan row means the setup was never answered; its bills are then not read.
 bool readIncomePlan(QSqlDatabase &db, BudgetModel &model, QString *error) {
     const QString rejected = QStringLiteral("The saved income and bills were rejected. ");
@@ -286,6 +325,36 @@ bool writeIncomePlan(QSqlDatabase &db, const std::optional<IncomePlan> &plan, QS
         if (!insertBill.exec()) return fail(error, insertBill.lastError().text());
     }
     return true;
+}
+
+bool writeCategoryRules(QSqlDatabase &db, const BudgetModel &model, QString *error) {
+    if (!run(db, QStringLiteral("DELETE FROM category_rules"), error)) return false;
+    QSqlQuery insert(db);
+    if (!insert.prepare(QStringLiteral(
+            "INSERT INTO category_rules(position, match_text, category) VALUES(?, ?, ?)")))
+        return fail(error, insert.lastError().text());
+    for (qsizetype i = 0; i < model.rules().size(); ++i) {
+        insert.bindValue(0, static_cast<qint64>(i));
+        insert.bindValue(1, model.rules().at(i).matchText);
+        insert.bindValue(2, model.rules().at(i).category);
+        if (!insert.exec()) return fail(error, insert.lastError().text());
+    }
+
+    QSqlQuery setting(db);
+    if (model.disabledBuiltInRules().isEmpty()) {
+        if (!setting.prepare(QStringLiteral("DELETE FROM app_settings WHERE key = ?")))
+            return fail(error, setting.lastError().text());
+        setting.bindValue(0, kDisabledRulesKey);
+    } else {
+        if (!setting.prepare(
+                QStringLiteral("INSERT OR REPLACE INTO app_settings(key, value) VALUES(?, ?)")))
+            return fail(error, setting.lastError().text());
+        setting.bindValue(0, kDisabledRulesKey);
+        setting.bindValue(1, QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(
+                                                                 model.disabledBuiltInRules()))
+                                                   .toJson(QJsonDocument::Compact)));
+    }
+    return setting.exec() || fail(error, setting.lastError().text());
 }
 
 bool writeBudgets(QSqlDatabase &db, const QVector<Budget> &budgets, QString *error) {
@@ -385,7 +454,9 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
     BudgetModel saved;
     const auto replay = [&] {
         return ensureIncomeTables(db, error) && readBudgets(db, saved, error) &&
-               readExpenses(db, saved, error) && readIncomePlan(db, saved, error);
+               readExpenses(db, saved, error) && readIncomePlan(db, saved, error) &&
+               readCategoryRules(db, saved, error) &&
+               readDisabledBuiltInRules(db, saved, error);
     };
     bool replayed = false;
     if (*version == 0) {
@@ -421,7 +492,8 @@ bool BudgetStore::save(const BudgetModel &model, QString *error) {
                run(db, QStringLiteral("DELETE FROM expenses"), error) &&
                writeBudgets(db, model.budgets(), error) &&
                writeExpenses(db, model.expenses(), error) &&
-               writeIncomePlan(db, model.incomePlan(), error);
+               writeIncomePlan(db, model.incomePlan(), error) &&
+               writeCategoryRules(db, model, error);
     });
     if (saved && error) error->clear();
     return saved;

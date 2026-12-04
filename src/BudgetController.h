@@ -28,12 +28,14 @@ public:
     bool deleteAllData(QString *error = nullptr);
     BudgetScreen screen() const;
     DailySpendingWeek dailySpending(const QDate &ending) const;
-    // The Spending page for the period of this kind that holds anchor. selected picks one
-    // bar for the totals and the breakdown, or -1 for the whole period.
     // The first day of the same kind of period, moves steps earlier (moves < 0) or later.
     QDate shiftSpendingPeriod(SpendingPeriod period, const QDate &anchor, int moves) const;
+    // The Spending page for the period of this kind that holds anchor. selected picks one
+    // bar for the totals and the breakdown, or -1 for the whole period. compare picks what
+    // the breakdown shows; a selected bar always shows This period.
     SpendingScreen spendingScreen(SpendingPeriod period, const QDate &anchor, int selected = -1,
-                                  bool includeBills = true) const;
+                                  bool includeBills = true,
+                                  SpendingCompare compare = SpendingCompare::ThisPeriod) const;
     // Expenses matching the displayed budget's category and inclusive dates.
     std::optional<BudgetDetails> budgetDetails(int shownRow) const;
     // The displayed budget's values for the editing form, or nothing for a bad row.
@@ -81,6 +83,29 @@ public:
     // Carries out the answer to the pending delete question. True when the choice was carried
     // out; false when nothing was pending or the named item is no longer where it was.
     bool resolveDelete(DeleteChoice choice);
+
+    // Sets every field of the expense, including its note.
+    bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
+                       const QString &category, const QStringList &tags, const QString &name,
+                       const QString &note);
+
+    // The Transactions page: matching expenses grouped by month, newest first.
+    TransactionsScreen transactionsScreen(const TransactionFilter &filter = {}) const;
+    // The category the rules suggest for a typed name, or empty when none matches.
+    QString suggestCategory(const QString &name) const;
+    RulesScreen rulesScreen() const;
+    // How many saved expenses a rule would match, before it is saved.
+    RulePreview previewRule(const QString &matchText, const QString &category) const;
+    // Adds a rule at the end of the student's rules. With changeExisting, every saved
+    // expense the rule matches moves to its category in the same save.
+    bool addRule(const QString &matchText, const QString &category, bool changeExisting);
+    bool updateRule(int row, const QString &matchText, const QString &category);
+    bool moveRule(int from, int to);
+    bool removeRule(int row);
+    bool setBuiltInRuleEnabled(const QString &matchText, bool enabled);
+    // True when changing this expense's category should offer "Use X for all Y?": it has a
+    // name and none of the student's own rules matches that name.
+    bool offersRuleFor(int shownRow) const;
 
 private:
     // A successful action shows successMessage, in error style when it carries a warning.
