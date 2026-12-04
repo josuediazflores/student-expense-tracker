@@ -620,11 +620,16 @@ ImportSheet *TransactionsPage::makeImportForm() {
     form->onImport = [this](const ImportPreview &preview) {
         const ImportResult result = controller_.importCsvRows(preview, QDate::currentDate());
         importSheet_->dismiss();
-        // A kept bank import moves the cursor on, so the next one fetches only what is new.
-        if (!result.message.isEmpty() && preview.formatName == QLatin1String("Plaid sandbox"))
-            PlaidSettings::saveCursor(plaidSettings_, bankCursor_);
         // A failed import says why on the page's own message line and has no summary.
-        if (!result.message.isEmpty()) showImportSummary(result);
+        if (result.message.isEmpty()) return;
+        // Only the latest import can be undone, so a CSV import forgets an earlier bank cursor.
+        cursorBeforeBankImport_.reset();
+        // A kept bank import moves the cursor on, so the next one fetches only what is new.
+        if (preview.formatName == QLatin1String("Plaid sandbox")) {
+            cursorBeforeBankImport_ = PlaidSettings::cursor(plaidSettings_);
+            PlaidSettings::saveCursor(plaidSettings_, bankCursor_);
+        }
+        showImportSummary(result);
     };
     return form;
 }
@@ -680,7 +685,13 @@ void TransactionsPage::showBankImport(const PlaidFetch &fetched) {
     importButton_->setText(QStringLiteral("Import"));
     importButton_->setEnabled(true);
     if (!fetched.error.isEmpty()) {
-        AskSheet sheet(this, QStringLiteral("Bank import"), fetched.error);
+        QString message = fetched.error;
+        // Rejected saved keys would fail the same way every time, so ask for them again.
+        if (message == kInvalidApiKeysSentence && !PlaidSettings::keys(plaidSettings_).fromEnvironment) {
+            PlaidSettings::removeKeys(plaidSettings_);
+            message += QStringLiteral(" Enter them again on the next import.");
+        }
+        AskSheet sheet(this, QStringLiteral("Bank import"), message);
         sheet.setAnimated(sheetsAnimate(*this));
         sheet.setDefaultChoice(sheet.addChoice(QStringLiteral("OK"), AskSheet::Role::Primary));
         sheet.ask();
@@ -722,5 +733,6 @@ void TransactionsPage::showImportSummary(const ImportResult &result) {
                                        : nullptr;
     sheet.setDefaultChoice(done);
     const QPushButton *clicked = sheet.ask();
-    if (undo && clicked == undo) controller_.undoLastImport();
+    if (undo && clicked == undo && controller_.undoLastImport() && cursorBeforeBankImport_)
+        PlaidSettings::saveCursor(plaidSettings_, *cursorBeforeBankImport_);
 }

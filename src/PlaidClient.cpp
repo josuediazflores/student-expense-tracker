@@ -26,7 +26,7 @@ const QString kDisconnected = QStringLiteral(
 // Plaid's error_message can echo what was sent, so only the code reaches the sentence.
 QString errorSentence(const QString &code) {
     if (code == QLatin1String("INVALID_API_KEYS"))
-        return QStringLiteral("Plaid didn't accept those keys. Check the sandbox client ID and secret.");
+        return kInvalidApiKeysSentence;
     return QStringLiteral("Plaid couldn't finish the import (%1). Try again.").arg(code);
 }
 }  // namespace

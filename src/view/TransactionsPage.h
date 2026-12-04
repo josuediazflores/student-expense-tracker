@@ -6,6 +6,8 @@
 #include "PlaidClient.h"
 #include "Theme.h"
 
+#include <optional>
+
 class BudgetPageStack;
 class ExpenseSheet;
 class ImportSheet;
@@ -168,4 +170,7 @@ private:
     PlaidClient plaidClient_{plaidTransport_, plaidSettings_};
     // The bank's cursor after the shown preview, saved once its rows are imported.
     QString bankCursor_;
+    // The saved cursor from before the last kept bank import, so Undo import can put it back.
+    // Empty after any later import.
+    std::optional<QString> cursorBeforeBankImport_;
 };

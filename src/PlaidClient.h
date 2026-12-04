@@ -63,6 +63,10 @@ bool connected(const QSettings &settings);
 void disconnect(QSettings &settings);
 }  // namespace PlaidSettings
 
+// What PlaidFetch::error says when Plaid rejects the keys; the page matches on it.
+inline const QString kInvalidApiKeysSentence =
+    QStringLiteral("Plaid didn't accept those keys. Check the sandbox client ID and secret.");
+
 struct PlaidFetch {
     QString error;  // one sentence for the student; empty when the fetch worked
     QJsonArray added;
