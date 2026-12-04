@@ -1,4 +1,4 @@
-// Budgets: the month page, a budget's overview and editor, and the first-run month setup.
+// Monthly budgets, a budget's overview and editor, and the first-run month setup.
 #include "BudgetView.h"
 
 #include "BudgetPageStack.h"
@@ -133,33 +133,8 @@ void BudgetView::closeBudgetOverview() {
     overviewRow_ = -1;
 }
 
-QWidget *BudgetView::makeBudgetsPage() {
-    auto *scroll = new QScrollArea;
-    scroll->setObjectName(QStringLiteral("budgetsScroll"));
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    // Fade only the visible list. Cards stay clickable and keep their scroll position.
-    auto *opacity = new QGraphicsOpacityEffect(scroll);
-    opacity->setEnabled(false);
-    scroll->viewport()->setGraphicsEffect(opacity);
-    auto *entrance = new QPropertyAnimation(opacity, "opacity", scroll);
-    entrance->setDuration(kBudgetEntranceDuration);
-    entrance->setStartValue(0.15);
-    entrance->setEndValue(1.0);
-    entrance->setEasingCurve(QEasingCurve::OutQuad);
-    connect(entrance, &QAbstractAnimation::stateChanged, opacity,
-            [opacity](QAbstractAnimation::State state) {
-                opacity->setEnabled(state == QAbstractAnimation::Running);
-            });
-    connect(tabs_, &QTabWidget::currentChanged, scroll, [this, scroll, entrance](int tab) {
-        entrance->stop();
-        if (tabs_->widget(tab) == scroll && scroll->isVisible() &&
-            navigationSettings().value(kAnimateTabChanges, true).toBool() &&
-            allowsNavigationAnimation(*scroll))
-            entrance->start();
-    });
-    budgetsPage_ = new BudgetsPage(
+BudgetsPage *BudgetView::makeBudgetsSection() {
+    return new BudgetsPage(
         controller_,
         {[this](int row, QPushButton *source) { openBudgetOverview(row, source, true); },
          [this] { openBudgetEditor(-1); },
@@ -168,21 +143,23 @@ QWidget *BudgetView::makeBudgetsPage() {
          },
          [this](int row, QWidget *source) { subscriptionSheet_->openEdit(source, row); },
          [this](QWidget *source) { subscriptionSheet_->openAdd(source); }});
-    scroll->setWidget(budgetsPage_);
-    return scroll;
 }
 
 BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions actions)
     : controller_(controller), actions_(std::move(actions)) {
     setObjectName(QStringLiteral("budgetsPage"));
+    setAccessibleName(QStringLiteral("Monthly budgets"));
     const QDate today = QDate::currentDate();
     month_ = QDate(today.year(), today.month(), 1);
     currentMonth_ = month_;
     icons_ = makeCategoryPicker();
     icons_->setParent(this);
     icons_->hide();
-    auto *layout = makePageLayout(this);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 6, 0, 0);
     layout->setSpacing(12);
+
+    layout->addWidget(makeLabel(QStringLiteral("Monthly budgets"), 21, true));
 
     // ‹ December 2026 ›
     auto *monthRow = new QHBoxLayout;
@@ -222,7 +199,6 @@ BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions action
     layout->addWidget(add);
     layout->addWidget(makePlanCard());
     layout->addWidget(makeSubscriptionsCard());
-    layout->addStretch();
 }
 
 void BudgetsPage::moveMonth(int moves) {

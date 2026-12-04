@@ -45,6 +45,10 @@ public:
     SpendingScreen spendingScreen(SpendingPeriod period, const QDate &anchor, int selected = -1,
                                   bool includeBills = true,
                                   SpendingCompare compare = SpendingCompare::ThisPeriod) const;
+    QVector<SpendingChartBudget> spendingChartBudgets(SpendingPeriod period, const QDate &anchor) const;
+    // An empty budget selects expenses matching any budget. selected is a chart step or -1.
+    BudgetSpendingChart budgetSpendingChart(SpendingPeriod period, const QDate &anchor, int selected,
+                                           const std::optional<SpendingChartBudget> &budget) const;
     // Expenses matching the displayed budget's category and inclusive dates.
     std::optional<BudgetDetails> budgetDetails(int shownRow) const;
     // The displayed budget's values for the editing form, or nothing for a bad row.

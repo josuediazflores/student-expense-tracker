@@ -1092,6 +1092,47 @@ void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDa
 }
 }  // namespace
 
+QVector<SpendingChartBudget> BudgetController::spendingChartBudgets(SpendingPeriod period,
+                                                                   const QDate &anchor) const {
+    const QDate start = shiftPeriod(period, anchor, 0);
+    const QDate next = shiftPeriod(period, anchor, 1);
+    QVector<SpendingChartBudget> choices;
+    for (const Budget &budget : model_.budgets()) {
+        if (budget.endDate < start || budget.startDate >= next) continue;
+        choices.append({budget.category, budget.startDate, budget.endDate,
+                        QStringLiteral("%1 · %2").arg(budget.category,
+                                                       shortPeriod(budget.startDate, budget.endDate))});
+    }
+    return choices;
+}
+
+BudgetSpendingChart BudgetController::budgetSpendingChart(
+    SpendingPeriod period, const QDate &anchor, int selected,
+    const std::optional<SpendingChartBudget> &budget) const {
+    const QDate start = shiftPeriod(period, anchor, 0);
+    const QDate next = shiftPeriod(period, anchor, 1);
+    QVector<const Budget *> budgets;
+    for (const Budget &candidate : model_.budgets()) {
+        if (candidate.endDate < start || candidate.startDate >= next) continue;
+        if (budget && (candidate.category != budget->category || candidate.startDate != budget->startDate ||
+                       candidate.endDate != budget->endDate)) continue;
+        budgets.append(&candidate);
+    }
+    const SpendingReport report = buildSpendingReport(model_, period, anchor, [&budgets](const Expense &expense) {
+        return std::any_of(budgets.cbegin(), budgets.cend(),
+                           [&expense](const Budget *entry) { return matchesBudget(expense, *entry); });
+    });
+    BudgetSpendingChart chart;
+    DecimalCents total;
+    for (const SpendingStep &step : report.steps) {
+        chart.steps.append({formatMoney(step.spend), dollarsAsDouble(step.spend)});
+        total = total + step.spend;
+    }
+    if (selected >= 0 && selected < report.steps.size()) total = report.steps.at(selected).spend;
+    chart.amount = formatMoney(total);
+    return chart;
+}
+
 SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDate &anchor,
                                                 int selected, bool includeBills,
                                                 SpendingCompare compare) const {

@@ -243,6 +243,52 @@ TEST_CASE("Spending screen: an empty week has no spending and zero-height bars")
     for (const SpendingBar &bar : screen.bars) CHECK(bar.spendFraction == 0);
 }
 
+TEST_CASE("Budget spending chart: uses category and inclusive dates without counting overlaps twice") {
+    BudgetModel model = withIncome(150000, {{QStringLiteral("Rent"), 90000, 1}});
+    const QDate december(2026, 12, 1);
+    REQUIRE(model.addBudget({"Groceries", 4000, december, december.addDays(5)}));
+    REQUIRE(model.restoreBudget({"Groceries", 3000, december.addDays(2), december.addDays(8)}));
+    REQUIRE(model.addBudget({"Transport", 3000, december.addMonths(-1), december.addDays(-1)}));
+    REQUIRE(model.addExpense("2.50", december, "Groceries"));
+    REQUIRE(model.addExpense("4.00", december.addDays(3), "groceries"));
+    REQUIRE(model.addExpense("1.00", december.addDays(5), "Groceries"));
+    REQUIRE(model.addExpense("3.00", december.addDays(8), "Groceries"));
+    REQUIRE(model.addExpense("18.00", december.addDays(9), "Groceries"));
+    REQUIRE(model.addExpense("28.00", december, "Transport"));
+    BudgetController controller(model);
+
+    const auto choices = controller.spendingChartBudgets(SpendingPeriod::Month, december);
+    REQUIRE(choices.size() == 2);
+    CHECK(choices.at(0).label != choices.at(1).label);
+    const auto all = controller.budgetSpendingChart(SpendingPeriod::Month, december, -1, std::nullopt);
+    REQUIRE(all.steps.size() == 5);
+    CHECK(all.steps.at(0).amount == "$6.50");
+    CHECK(all.steps.at(1).amount == "$4.00");
+    CHECK(all.amount == "$10.50");
+    CHECK(controller.budgetSpendingChart(SpendingPeriod::Month, december, -1, choices.at(0)).amount ==
+          "$7.50");
+    CHECK(controller.budgetSpendingChart(SpendingPeriod::Month, december, -1, choices.at(1)).amount ==
+          "$8.00");
+    CHECK(controller.budgetSpendingChart(SpendingPeriod::Month, december, 1, choices.at(0)).amount ==
+          "$1.00");
+    CHECK(controller.spendingScreen(SpendingPeriod::Month, december).spend == "$56.50");
+}
+
+TEST_CASE("Budget spending chart: a period without budgets still shows its time steps") {
+    BudgetModel model;
+    const QDate december(2026, 12, 1);
+    REQUIRE(model.addExpense("8.00", december, "Groceries"));
+    BudgetController controller(model);
+    CHECK(controller.spendingChartBudgets(SpendingPeriod::Week, december).isEmpty());
+    const auto chart = controller.budgetSpendingChart(SpendingPeriod::Week, december, -1, std::nullopt);
+    REQUIRE(chart.steps.size() == 7);
+    CHECK(chart.amount == "$0.00");
+    for (const auto &step : chart.steps) {
+        CHECK(step.amount == "$0.00");
+        CHECK(step.value == 0.0);
+    }
+}
+
 TEST_CASE("Spending report: the weeks of a month add up to exactly the monthly income") {
     // $1,200 over 31 days doesn't divide evenly; rounding each week on its own came to $1,200.01.
     const BudgetModel model = withIncome(120000);

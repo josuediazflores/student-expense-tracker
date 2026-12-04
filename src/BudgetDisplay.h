@@ -127,6 +127,23 @@ struct SpendingBar {
     double spendFraction = 0;
 };
 
+struct SpendingChartBudget {
+    QString category;
+    QDate startDate;
+    QDate endDate;
+    QString label;
+};
+
+struct BudgetSpendingChart {
+    struct Step {
+        QString amount;
+        double value = 0;
+    };
+
+    QVector<Step> steps;
+    QString amount;
+};
+
 struct SpendingSlice {
     QString category;
     QString amount;

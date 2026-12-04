@@ -16,10 +16,12 @@ QDate monthEnd(const QDate &day) { return QDate(day.year(), day.month(), day.day
 
 QDate quarterStart(const QDate &day) { return QDate(day.year(), (day.month() - 1) / 3 * 3 + 1, 1); }
 
-DecimalCents spendBetween(const QVector<Expense> &expenses, const QDate &start, const QDate &end) {
+DecimalCents spendBetween(const QVector<Expense> &expenses, const QDate &start, const QDate &end,
+                          const std::function<bool(const Expense &)> &include) {
     DecimalCents total;
     for (const Expense &expense : expenses)
-        if (expense.date >= start && expense.date <= end) total = total + expense.amountCents;
+        if (expense.date >= start && expense.date <= end && (!include || include(expense)))
+            total = total + expense.amountCents;
     return total;
 }
 
@@ -62,7 +64,8 @@ qint64 spreadMonthly(qint64 monthlyCents, const QDate &start, const QDate &end) 
     return total;
 }
 
-SpendingReport buildSpendingReport(const BudgetModel &model, PeriodKind kind, const QDate &anchor) {
+SpendingReport buildSpendingReport(const BudgetModel &model, PeriodKind kind, const QDate &anchor,
+                                  const std::function<bool(const Expense &)> &include) {
     SpendingReport report;
     report.kind = kind;
     const auto addStep = [&report](const QDate &start, const QDate &end) {
@@ -96,7 +99,7 @@ SpendingReport buildSpendingReport(const BudgetModel &model, PeriodKind kind, co
     const std::optional<qint64> income =
         plan ? plan->monthlyMoneyCents : std::optional<qint64>();
     for (SpendingStep &step : report.steps) {
-        step.spend = spendBetween(model.expenses(), step.start, step.end);
+        step.spend = spendBetween(model.expenses(), step.start, step.end, include);
         if (income) step.incomeCents = spreadMonthly(*income, step.start, step.end);
     }
     return report;

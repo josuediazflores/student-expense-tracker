@@ -9,8 +9,7 @@ A desktop app for students to set category budgets, log purchases, and see what 
 ## What you can do
 
 - **Home** shows what’s left to spend today and this week, upcoming bills, and your SCU dining points balance.
-- **Budgets** lets you switch the circular chart between all budgets and individual budgets for the selected month.
-- **Spending** shows how your spending breaks down by category and lets you compare weeks, months, quarters, or years.
+- **Budgets** shows your spending by category and lets you compare weeks, months, quarters, or years. Use the picker above the doughnut to see all expenses, expenses across all budgets, or one budget. Select **View budgets** to jump to the monthly budget summary.
 - **Transactions** lets you search by name, view notes, import a CSV, and manage **Category Rules**. Use **Filters** to narrow the list by date range, category, tag, or amount.
 
 ## Build and run
@@ -30,7 +29,7 @@ On macOS, open `build/SCU Student Budget.app` or run `./build/app`. On Linux, ru
 
 1. In **Budgets**, select **Add budget** and choose a category, amount, and date range.
 2. Use **+** to log a purchase in that category.
-3. Return to **Home** to see the updated allowance. Open the budget in **Budgets** to see the matching purchase.
+3. Return to **Home** to see the updated allowance. Open the budget under **Monthly budgets** to see the matching purchase.
 
 The [saved budget example](docs/example/README.md) includes a fictional budget and instructions for opening it in a separate demo profile.
 

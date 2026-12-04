@@ -1,6 +1,6 @@
 #pragma once
 
-// The Budgets tab shows a selectable spending chart and a list for each month.
+// The Budgets section shows a selectable spending chart and a list for each month.
 // The overview and editor pages are built by BudgetView.
 
 #include "Theme.h"
@@ -8,7 +8,7 @@
 class RingChart;
 
 // One budget's row: its glyph, name, status badge, bullet bar and amounts, drawn like a list
-// row. The Budgets tab and Home share it; the caller connects clicked.
+// row. Spending and Home share it; the caller connects clicked.
 QPushButton *makeBudgetRow(const BudgetMonthRow &row, const QIcon &icon, bool dark, const QColor &track);
 
 // What the page asks the window to do.

@@ -58,22 +58,20 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     const int homeTab = tabs_->addTab(makeHomePage(), QIcon::fromTheme(QStringLiteral("house")),
                                       QStringLiteral("Home"));
     spendingTab_ = tabs_->addTab(makeSpendingPage(), QIcon::fromTheme(QStringLiteral("chart.pie")),
-                                 QStringLiteral("Spending"));
-    // Reserve the middle slot for the action so two tabs sit on each side of the +.
-    const int expenseSlot = tabs_->addTab(new QWidget, QString());
-    tabs_->setTabEnabled(expenseSlot, false);
-    budgetsTab_ = tabs_->addTab(makeBudgetsPage(), QIcon::fromTheme(QStringLiteral("wallet.bifold")),
-                                QStringLiteral("Budgets"));
+                                 QStringLiteral("Budgets"));
     transactionsPage_ = new TransactionsPage(controller_, pages_, mainPage_, this);
     transactionsTab_ = tabs_->addTab(transactionsPage_,
                                      QIcon::fromTheme(QStringLiteral("list.bullet.rectangle")),
                                      QStringLiteral("Transactions"));
+    // The trailing slot is an action. The three destinations share the rest of the bar.
+    const int expenseSlot = tabs_->addTab(new QWidget, QString());
+    tabs_->setTabEnabled(expenseSlot, false);
     auto *expenseButton = navigation->addExpenseButton(expenseSlot);
     connect(expenseButton, &QToolButton::clicked, this, [this, expenseButton] {
         openExpenseSheet(expenseButton);
     });
     connect(addBudgetAction_, &QPushButton::clicked, this, [this] {
-        tabs_->setCurrentIndex(budgetsTab_);
+        openBudgets();
         openBudgetEditor(-1);
     });
     connect(tabs_, &QTabWidget::currentChanged, this, [this, homeTab](int tab) {
@@ -90,19 +88,49 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     feedback_->setWordWrap(true);
     feedback_->hide();
     auto *header = new QHBoxLayout;
-    header->setContentsMargins(8, 0, 8, 0);
+    header->setContentsMargins(6, 0, 4, 0);
+    header->setSpacing(4);
     auto *pageTitle = makeLabel(tabs_->tabText(homeTab), 28, true);
+    pageTitle->setObjectName(QStringLiteral("mainPageTitle"));
     connect(tabs_, &QTabWidget::currentChanged, pageTitle, [pageTitle, navigation](int index) {
         pageTitle->setText(navigation->tabText(index));
     });
     header->addWidget(pageTitle);
     header->addStretch();
+    auto *viewBudgets = makeButton(QStringLiteral("View budgets"));
+    viewBudgets->setObjectName(QStringLiteral("viewBudgets"));
+    viewBudgets->setAccessibleName(QStringLiteral("View budgets"));
+    viewBudgets->setProperty("pageBack", true);
+    viewBudgets->hide();
+    auto *spendingPosition = spendingScroll_->verticalScrollBar();
+    const auto atBudgets = [this, spendingPosition] {
+        return spendingPosition->value() > 0 &&
+               spendingPosition->value() >= qMin(budgetsPage_->y(), spendingPosition->maximum());
+    };
+    const auto updateJump = [viewBudgets, atBudgets] {
+        const bool showingBudgets = atBudgets();
+        viewBudgets->setText(showingBudgets ? QStringLiteral("Back to top")
+                                            : QStringLiteral("View budgets"));
+        viewBudgets->setAccessibleName(showingBudgets ? QStringLiteral("Back to top of Budgets")
+                                                      : QStringLiteral("View budgets"));
+    };
+    connect(spendingPosition, &QScrollBar::valueChanged, viewBudgets, updateJump);
+    connect(spendingPosition, &QScrollBar::rangeChanged, viewBudgets, updateJump);
+    connect(viewBudgets, &QPushButton::clicked, this, [this, atBudgets] {
+        if (atBudgets()) scrollToSpending();
+        else openBudgets();
+    });
+    header->addWidget(viewBudgets);
     newBudgetAction_ = makeButton(QStringLiteral("Add budget"));
     newBudgetAction_->setObjectName(QStringLiteral("newBudgetAction"));
     newBudgetAction_->hide();
-    connect(newBudgetAction_, &QPushButton::clicked, this, [this] { openBudgetEditor(-1); });
-    connect(tabs_, &QTabWidget::currentChanged, this, [this](int tab) {
-        newBudgetAction_->setVisible(tab == budgetsTab_);
+    connect(newBudgetAction_, &QPushButton::clicked, this, [this] {
+        openBudgets();
+        openBudgetEditor(-1);
+    });
+    connect(tabs_, &QTabWidget::currentChanged, this, [this, viewBudgets](int tab) {
+        viewBudgets->setVisible(tab == spendingTab_);
+        newBudgetAction_->setVisible(tab == spendingTab_);
     });
     header->addWidget(newBudgetAction_);
     header->addWidget(navigation->makeSettingsButton(controller_), 0, Qt::AlignTop);
@@ -119,7 +147,7 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
         if (pages_->currentWidget() == diningPage_) diningPage_->setMessage(text, isError);
         else setInlineMessage(feedback_, text, isError);
     });
-    // Its saved message lands under the header: the Subscriptions card is on the Budgets tab.
+    // Its saved message lands under the header, above the scrollable Spending page.
     subscriptionSheet_ = new SubscriptionSheet(controller_, pages_, this, [this](const QString &text, bool isError) {
         setInlineMessage(feedback_, text, isError);
     });
@@ -353,8 +381,8 @@ void BudgetView::answerDecision(DecisionChoice choice) {
 
     if (resolve ? resolve(choice) : controller_.resolveDecision(choice)) {
         if (choice == DecisionChoice::Left && decisionPrompt_.leftOpensBudget) {
-            tabs_->setCurrentIndex(budgetsTab_);
-            // The sheet that asked closes onto the Budgets tab, not the control that opened it.
+            openBudgets();
+            // The sheet returns focus to the Add budget action.
             bool sliding = false;
             for (ExpenseSheet *sheet : sheets()) {
                 if (!sheet->isVisible()) continue;
