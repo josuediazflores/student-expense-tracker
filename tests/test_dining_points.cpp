@@ -192,18 +192,36 @@ TEST_CASE("your pace and the projection round to the nearest cent, not down") {
     CHECK(*down.projectedEndCents == 97247);
 }
 
-TEST_CASE("the run-out day is today plus the whole days the balance lasts, only when before the end") {
+TEST_CASE("the run-out day is today plus the whole days the balance lasts, only when on or before the end") {
     const DiningQuarter q = quarter(100000);
     // Jan 7, 4 days elapsed. Used 60000, balance 40000: 40000 * 4 / 60000 = 2.67, down to 2 -> Jan 9.
     CHECK(diningPace(q, {buy(jan(5), 60000)}, jan(7)).runsOutOn == jan(9));
     // Used 50000, balance 50000: 50000 * 4 / 50000 = 4 -> Jan 11.
     CHECK(diningPace(q, {buy(jan(5), 50000)}, jan(7)).runsOutOn == jan(11));
-    // Used 40000, balance 60000: 6 days -> Jan 13, the last day itself, so it does not run out early.
-    CHECK_FALSE(diningPace(q, {buy(jan(5), 40000)}, jan(7)).runsOutOn.has_value());
+    // Used 40000, balance 60000: 6 days -> Jan 13, the last day itself. Round 2 rule change: this
+    // used to be empty ("before the end"); now the run-out day exists when it is on or before the
+    // end, exactly when the projection is below 0 (60000 - 40000 * 7 / 4 = -10000).
+    CHECK(diningPace(q, {buy(jan(5), 40000)}, jan(7)).runsOutOn == jan(13));
     // Used 30000, balance 70000: 9.33 -> 9 days -> Jan 16, after the end.
     CHECK_FALSE(diningPace(q, {buy(jan(5), 30000)}, jan(7)).runsOutOn.has_value());
     // Day 3 is still in the warm-up, however fast the spending.
     CHECK_FALSE(diningPace(q, {buy(jan(5), 90000)}, jan(6)).runsOutOn.has_value());
+}
+
+TEST_CASE("running out exactly on the last day still gives a run-out day, and the status is Watch") {
+    const DiningQuarter q = quarter(100000);  // Jan 4 to Jan 13; today Jan 7 is day 4 with 7 days left
+    // Used 39000, balance 61000: floor(61000 * 4 / 39000) = floor(6.26) = 6 -> Jan 13, the end.
+    // Projection 61000 - 39000 * 7 / 4 = 61000 - 68250 = -7250, below 0.
+    const DiningPace onEnd = diningPace(q, {buy(jan(5), 39000)}, jan(7));
+    CHECK(onEnd.balanceCents == 61000);
+    CHECK(*onEnd.projectedEndCents == -7250);
+    CHECK(onEnd.runsOutOn == jan(13));
+    CHECK(onEnd.status == DiningStatus::Watch);  // 0 days early is not more than 3, and the balance is not below 0
+    // Used 34000, balance 66000: floor(66000 * 4 / 34000) = floor(7.76) = 7 -> Jan 14, after the end.
+    // Projection 66000 - 34000 * 7 / 4 = 66000 - 59500 = 6500, not below 0.
+    const DiningPace pastEnd = diningPace(q, {buy(jan(5), 34000)}, jan(7));
+    CHECK(*pastEnd.projectedEndCents == 6500);
+    CHECK_FALSE(pastEnd.runsOutOn.has_value());
 }
 
 // ---- Status ------------------------------------------------------------------------------
@@ -407,6 +425,14 @@ TEST_CASE("only a Fall or Winter quarter that is not Custom carries points over"
     CHECK_FALSE(diningQuarterCarriesOver(quarter(1, 0, 0, "Spring 2027")));
     CHECK_FALSE(diningQuarterCarriesOver(quarter(1, 0, 0, "Winter 2027", "Custom")));
     CHECK_FALSE(diningQuarterCarriesOver(quarter(1, 0, 0, "Summer")));
+}
+
+TEST_CASE("Grad and Law quarters never carry points over, however they are named") {
+    CHECK_FALSE(diningQuarterCarriesOver(quarter(1, 0, 0, "Winter 2027", "Grad")));
+    CHECK_FALSE(diningQuarterCarriesOver(quarter(1, 0, 0, "Fall 2026", "Grad")));
+    CHECK_FALSE(diningQuarterCarriesOver(quarter(1, 0, 0, "Fall 2026 semester", "Law")));
+    // An Apartment Fall quarter still carries over.
+    CHECK(diningQuarterCarriesOver(quarter(1, 0, 0, "Fall 2026", "Apartment")));
 }
 
 // ---- Carry-over into the next quarter ----------------------------------------------------

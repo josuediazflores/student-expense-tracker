@@ -100,8 +100,8 @@ TEST_CASE("a quarter's name is stored trimmed; empty, spaces only and 41 charact
     CHECK(forty.diningQuarters().at(0).name.size() == 40);
 }
 
-TEST_CASE("only the five plans are accepted") {
-    for (const char *plan : {"Preferred", "Basic", "Junior/Senior", "Apartment", "Custom"}) {
+TEST_CASE("only the seven plans are accepted") {
+    for (const char *plan : {"Preferred", "Basic", "Junior/Senior", "Apartment", "Grad", "Law", "Custom"}) {
         CAPTURE(plan);
         BudgetModel model;
         QString error;

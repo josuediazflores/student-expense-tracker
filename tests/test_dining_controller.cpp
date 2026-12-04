@@ -16,6 +16,7 @@
 #include <QString>
 #include <QVector>
 
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -56,14 +57,25 @@ struct Wired {
 // The same, saving to a real file (declaration order: the file, then the store that uses it).
 struct Stored {
     TempDir tmp;
-    BudgetStore store{tmp.path()};
+    std::unique_ptr<BudgetStore> store = std::make_unique<BudgetStore>(tmp.path());
     BudgetModel model;
     BudgetController controller{model};
     LinkedFake display;
     Stored() {
-        controller.setStore(&store);
+        controller.setStore(store.get());
         controller.setDisplay(&display);
         REQUIRE(controller.loadSaved());
+    }
+    // Ends this fixture's hold on the file (the store's single-instance lock) so reopen() can load it.
+    void closeStore() {
+        controller.setStore(nullptr);
+        store.reset();
+    }
+    // Takes the file again after closeStore(), so the test can keep saving.
+    void openStore() {
+        store = std::make_unique<BudgetStore>(tmp.path());
+        controller.setStore(store.get());
+        REQUIRE(controller.loadSaved());  // a store saves only after it has loaded the file
     }
 };
 
@@ -311,6 +323,37 @@ TEST_CASE("a Custom quarter named Fall uses the Spring rule") {
           "All points left after Dec 11 are lost. At this pace that's 149 points, about $149.");
 }
 
+TEST_CASE("a Grad Winter quarter uses the Spring wording, every point lost") {
+    // Grad 336.00 in Winter (Jan 4 to Mar 19, 75 days), 183.00 used on Jan 10. Mar 5 is day 61, 15 left
+    // (inside the 20-day window). Balance 33600 - 18300 = 15300. Projection 15300 - 18300 * 15 / 61
+    // = 15300 - 4500 = 10800 -> 108 points. Grad never carries over, so all 108 are lost.
+    Wired w;
+    addQuarter(w.model, winter(0, 0, "Grad", 33600));
+    addPurchase(w.model, d(2027, 1, 10), 18300);
+    const DiningScreen s = screenOf(w.model, d(2027, 3, 5));
+
+    CHECK(s.title == "Winter 2027" + kDot + "Grad");
+    CHECK(s.pointsLeft == "153.00");
+    CHECK(s.projection == "At this pace you'll end with 108 points");
+    CHECK(s.headsUp == "All points left after Mar 19 are lost. At this pace that's 108 points, about $108.");
+}
+
+TEST_CASE("a projection below zero shows the run out around form, even when it lands on the last day") {
+    // Winter, Preferred 2617.00 = 261700, 104680 used on Jan 10, today Feb 2 (day 30, 46 days left).
+    // Balance 157020. Runs out after floor(157020 * 30 / 104680) = floor(45.0) = 45 days: Feb 2 + 45 = Fri,
+    // Mar 19, the last day. Projection 157020 - 104680 * 46 / 30 = -3485.33, below 0, so the run-out
+    // date is shown (round 2: it used to be shown only before the end). 0 days early is Watch.
+    Wired w;
+    addQuarter(w.model, winter());
+    addPurchase(w.model, d(2027, 1, 10), 104680);
+    const DiningScreen s = screenOf(w.model, kFeb2);
+
+    CHECK(s.pointsLeft == "1,570.20");
+    CHECK(s.projection == "At this pace you'll run out around Fri, Mar 19");
+    CHECK(s.status == BudgetStatus::Watch);
+    CHECK(s.statusText == "Watch");
+}
+
 TEST_CASE("the chart has the quarter's days, points left per day, and the opening points as its start") {
     // Winter: 75 days. Day 1 is Jan 4, so Feb 2 is day 30. 2,617.00 until the 300.00 purchase on
     // Jan 10 (day 7, index 6), then 2,317.00, then 1,717.00 from Jan 20 (day 17, index 16).
@@ -515,23 +558,26 @@ TEST_CASE("setDiningCardHidden saves the flag, shows the screen, and the card re
     CHECK(s.controller.setDiningCardHidden(true));
     CHECK(s.controller.diningCardHidden());
     CHECK_FALSE(s.display.screens.empty());
+    s.closeStore();
     CHECK(reopen(s.tmp.path()).diningCardHidden());
+    s.openStore();
     CHECK(s.controller.homeScreen(kDec3).dining.state == DiningCard::State::Hidden);
 
     CHECK(s.controller.setDiningCardHidden(false));
     CHECK_FALSE(s.controller.diningCardHidden());
+    s.closeStore();
     CHECK_FALSE(reopen(s.tmp.path()).diningCardHidden());
     CHECK(s.controller.homeScreen(kDec3).dining.state == DiningCard::State::Prompt);
 }
 
 // ---- Setting up a quarter -------------------------------------------------------------
 
-TEST_CASE("the setup form lists the four presets then Custom and fills in today's preset quarter") {
+TEST_CASE("the setup form lists the six presets then Custom and fills in today's preset quarter") {
     Wired w;
     const DiningSetupForm f = w.controller.diningSetupForm(kDec3);
 
     CHECK(f.editing == -1);
-    REQUIRE(f.plans.size() == 5);
+    REQUIRE(f.plans.size() == 7);
     CHECK(f.plans.at(0).plan == "Preferred");
     CHECK(f.plans.at(0).points == "2617.00");
     CHECK(f.plans.at(1).plan == "Basic");
@@ -540,8 +586,12 @@ TEST_CASE("the setup form lists the four presets then Custom and fills in today'
     CHECK(f.plans.at(2).points == "1536.00");
     CHECK(f.plans.at(3).plan == "Apartment");
     CHECK(f.plans.at(3).points == "336.00");
-    CHECK(f.plans.at(4).plan == "Custom");
-    CHECK(f.plans.at(4).points.isEmpty());
+    CHECK(f.plans.at(4).plan == "Grad");
+    CHECK(f.plans.at(4).points == "336.00");
+    CHECK(f.plans.at(5).plan == "Law");
+    CHECK(f.plans.at(5).points == "504.00");
+    CHECK(f.plans.at(6).plan == "Custom");
+    CHECK(f.plans.at(6).points.isEmpty());
     CHECK(f.name == "Fall 2026");
     CHECK(f.start == d(2026, 9, 21));
     CHECK(f.end == d(2026, 12, 11));
@@ -550,10 +600,32 @@ TEST_CASE("the setup form lists the four presets then Custom and fills in today'
     CHECK(w.controller.diningSetupForm(d(2026, 12, 20)).name == "Winter 2027");
 }
 
+TEST_CASE("each setup plan option carries the term it fills in: Grad the quarter, Law the semester, Custom none") {
+    // Today 2026-10-01 is inside Fall 2026 (Sep 21 to Dec 11) and inside the Law Fall semester (Aug 17 to Dec 18).
+    Wired w;
+    const DiningSetupForm f = w.controller.diningSetupForm(d(2026, 10, 1));
+    REQUIRE(f.plans.size() == 7);
+    for (int i : {0, 1, 2, 3, 4}) {  // Preferred, Basic, Junior/Senior, Apartment, Grad
+        CAPTURE(i);
+        CHECK(f.plans.at(i).name == "Fall 2026");
+        CHECK(f.plans.at(i).start == d(2026, 9, 21));
+        CHECK(f.plans.at(i).end == d(2026, 12, 11));
+    }
+    CHECK(f.plans.at(5).plan == "Law");
+    CHECK(f.plans.at(5).name == "Fall 2026 semester");
+    CHECK(f.plans.at(5).start == d(2026, 8, 17));
+    CHECK(f.plans.at(5).end == d(2026, 12, 18));
+    CHECK(f.plans.at(6).plan == "Custom");
+    CHECK(f.plans.at(6).name.isEmpty());
+    CHECK_FALSE(f.plans.at(6).start.isValid());
+    CHECK_FALSE(f.plans.at(6).end.isValid());
+    CHECK(f.plans.at(6).points.isEmpty());
+}
+
 TEST_CASE("outside the preset dates the setup form fills in no name or dates") {
     Wired w;
     const DiningSetupForm f = w.controller.diningSetupForm(d(2028, 1, 10));
-    CHECK(f.plans.size() == 5);
+    CHECK(f.plans.size() == 7);
     CHECK(f.name.isEmpty());
     CHECK_FALSE(f.start.isValid());
     CHECK_FALSE(f.end.isValid());
@@ -842,6 +914,7 @@ TEST_CASE("deleting a linked top-up asks the linked question, and Delete both re
     CHECK(s.controller.resolveDelete(DeleteChoice::DeleteBoth));
     CHECK(s.model.diningEntries().isEmpty());
     CHECK(s.model.expenses().isEmpty());
+    s.closeStore();
     const BudgetModel reloaded = reopen(s.tmp.path());
     CHECK(reloaded.diningEntries().isEmpty());
     CHECK(reloaded.expenses().isEmpty());
@@ -1007,6 +1080,7 @@ TEST_CASE("deleteAllData clears quarters, entries and the hidden flag, in memory
     CHECK(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM dining_quarters") == 0);
     CHECK(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 0);
     CHECK(rawInt(s.tmp.path(), "SELECT COUNT(*) FROM app_settings WHERE key = 'dining_card_hidden'") == 0);
+    s.closeStore();
     const BudgetModel reloaded = reopen(s.tmp.path());
     CHECK(reloaded.diningQuarters().isEmpty());
     CHECK_FALSE(reloaded.diningCardHidden());
