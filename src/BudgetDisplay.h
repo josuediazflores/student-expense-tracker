@@ -51,6 +51,10 @@ struct BillRow {
 // The longest expense name a form accepts. The controller checks it matches the Model's limit.
 constexpr int kExpenseNameMaxLength = 60;
 
+// How an expense was paid; mirrors the Model's ExpensePayment, which this header may not
+// include. An expense in Dining points is paid with points or Dining Plus; any other is Card.
+enum class PaidWith { Card, DiningPoints, DiningPlus };
+
 struct ExpenseForm {
     QString amount;  // plain dollar text, including any fractional cents
     QDate date;
@@ -59,6 +63,7 @@ struct ExpenseForm {
     QString name;  // empty when the expense has no name
     QString note;
     QString subscriptionName;  // the active subscription this expense is a charge of; empty when none
+    PaidWith paidWith = PaidWith::Card;
 };
 
 struct ExpenseRow {
@@ -490,6 +495,7 @@ struct DiningEntryRow {
     QString title;  // the place, "Purchase", "Balance update" or "Dining Plus added"
     QString detail; // "Thu, Dec 3", plus " · Dining Plus" and " · 12.30 unlogged" when they apply
     QString amount; // "-12.50", "+25.00" or "= 1,204.50"
+    int expenseRow = -1;  // a purchase row: the expense's shown row (what expenseForm takes); -1 otherwise
 };
 
 // The Dining page's pace chart; maps onto LineChartData.
@@ -519,6 +525,7 @@ struct DiningScreen {
     QString headsUp;        // empty unless points lost round to at least 1 point in the last 21 days or after the end
     DiningChart chart;
     QString diningPlus;     // "45.00"
+    bool diningPlusNegative = false;
     QVector<DiningEntryRow> recent;  // at most 10, newest date first (same date: later entry first)
     QString nextQuarter;    // after the end: "Set up Winter 2027" (a Law plan: its next semester) when a preset follows, else "Set up next quarter"; empty otherwise
 };
@@ -556,7 +563,8 @@ struct DiningQuarterEntry {
     QDate start, end;
 };
 
-// Mirrors the Model's entry kinds, which this header may not include.
+// Mirrors the Model's entry kinds, which this header may not include. An adjustment row's form
+// is a BalanceUpdate: the sheet asks for the balance, and the controller saves the change.
 enum class DiningEntryType { Purchase, BalanceUpdate, DiningPlusTopUp };
 
 // A dining entry's values for the edit sheet.

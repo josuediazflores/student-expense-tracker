@@ -342,13 +342,12 @@ QWidget *DiningSheets::makePurchaseForm() {
         const bool plus = purchaseWallet_.diningPlus->isChecked();
         const bool topUp = entryType_ == DiningEntryType::DiningPlusTopUp;
         save(purchase_, purchaseAmount_, entryRow_ >= 0 && topUp, [this, plus] {
-            // A top-up's wallet is fixed: it only ever adds to Dining Plus.
-            return entryRow_ < 0
-                       ? controller_.logDiningPurchase(purchaseAmount_->text(), purchaseDate_->date(),
-                                                       purchasePlace_->text(), plus)
-                       : controller_.updateDiningEntry(entryRow_, purchaseAmount_->text(),
-                                                       purchaseDate_->date(), purchasePlace_->text(),
-                                                       plus || entryType_ == DiningEntryType::DiningPlusTopUp);
+            // Purchases are expenses now, so this sheet only edits entries. A top-up's wallet is
+            // fixed: it only ever adds to Dining Plus.
+            return entryRow_ >= 0 &&
+                   controller_.updateDiningEntry(entryRow_, purchaseAmount_->text(),
+                                                 purchaseDate_->date(), purchasePlace_->text(),
+                                                 plus || entryType_ == DiningEntryType::DiningPlusTopUp);
         });
     };
     connect(saveButton, &QPushButton::clicked, this, savePurchase);
@@ -420,7 +419,7 @@ QWidget *DiningSheets::makeAddMoneyForm() {
     addLabeled(layout, QStringLiteral("Amount ($)"), addMoneyAmount_);
     addMoneyDate_ = makeDateField(QStringLiteral("diningAddMoneyDate"), QDate::currentDate());
     addLabeled(layout, QStringLiteral("Date"), addMoneyDate_);
-    layout->addWidget(makeHint(QStringLiteral("This also saves a Dining Plus expense in Meal plan, because it is real money.")));
+    layout->addWidget(makeHint(QStringLiteral("This also saves a Dining Plus expense in Dining points, because it is real money.")));
 
     addMoney_.feedback = makeFeedbackLabel(QStringLiteral("diningAddMoneyFeedback"));
     layout->addWidget(addMoney_.feedback);
