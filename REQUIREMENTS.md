@@ -108,3 +108,6 @@ The walking skeleton proves the full path from the Qt user interface through the
 | Add, edit, and view expense tags | Done in the GUI. Tags are attached to individual expenses and remain separate from category. |
 | Prevent a second budget for the same category and dates | Done. Adding a budget that clashes with an existing one asks whether to update the existing budget, choose another category, or cancel. |
 | Delete a budget or an expense | Done in the GUI: select a row and click Delete budget or Delete expense, then confirm. There is no undo. |
+| Keep a separate budget and balance for dining points | Done. The Dining page tracks the quarter's points, the safe pace, the student's pace and the projected end balance, with Dining Plus as its own balance. |
+| Separate dining point spending between Benson and the Cellar Market, and set points aside | Done. Each purchase records its place (Benson, The Cellar Market or any other), and the quarter can keep some points for later, which lowers the safe pace. |
+| Import transactions from the SCU dining account | Not done. SCU offers no export or API. **Update balance** copies the balance from the phone wallet instead. |
