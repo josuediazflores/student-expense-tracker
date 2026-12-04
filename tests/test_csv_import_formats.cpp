@@ -339,3 +339,68 @@ TEST_CASE("headers match by name, trimmed and ignoring case") {
     REQUIRE(p.rows.size() == 1);
     checkSpending(p.rows[0], QDate(2025, 1, 7), "LABYRINTH BOOKS", 11780);
 }
+
+// ---- Round 2: review findings ---------------------------------------------------------
+
+TEST_CASE("a row with a 20-digit amount is Bad because it is too large") {
+    const Parsed p = run(
+        "Transaction Date,Post Date,Description,Category,Type,Amount,Memo\n"
+        "01/05/2025,01/06/2025,HUGE ROW,Food,Sale,-12345678901234567890.00,\n"
+        "01/06/2025,01/07/2025,OK ROW,Food,Sale,-5.00,\n");
+    REQUIRE(p.rows.size() == 2);
+    CHECK(p.rows[0].kind == RowKind::Bad);
+    CHECK(p.rows[0].reason.contains(S("too large"), Qt::CaseInsensitive));
+    CHECK(p.rows[1].kind == RowKind::Spending);
+}
+
+TEST_CASE("SCU Student Budget: an amount with a fraction of a cent is spending with that exact amount") {
+    const Parsed p = run(
+        "Type,Category,Amount (USD),Expense date,Budget start,Budget end,Tags\n"
+        "Expense,Groceries,12.345,2025-01-05,,,\n");
+    CHECK(p.layout.formatName == S("SCU Student Budget"));
+    REQUIRE(p.rows.size() == 1);
+    CHECK(p.rows[0].kind == RowKind::Spending);
+    const std::optional<DecimalCents> expected = DecimalCents::fromDollars(S("12.345"));
+    REQUIRE(expected.has_value());
+    CHECK(p.rows[0].amount == *expected);
+}
+
+TEST_CASE("bank formats still reject an amount with three decimals") {
+    const Parsed p = run(
+        "Transaction Date,Post Date,Description,Category,Type,Amount,Memo\n"
+        "01/05/2025,01/06/2025,THREE DECIMALS,Food,Sale,-12.345,\n");
+    REQUIRE(p.rows.size() == 1);
+    CHECK(p.rows[0].kind == RowKind::Bad);
+}
+
+TEST_CASE("a bare Category column does not make Date, Description, Amount American Express") {
+    const Parsed p = run(
+        "Date,Description,Amount,Category\n"
+        "01/05/2025,Coffee,-5.25,Food\n"
+        "01/06/2025,Refund,3.00,Food\n");
+    CHECK(p.layout.formatName.isEmpty());
+    CHECK(p.layout.sign == Sign::Unknown);
+    CHECK_FALSE(p.layout.complete());
+}
+
+TEST_CASE("a bare Type column does not make Date, Description, Amount American Express") {
+    const Parsed p = run(
+        "Date,Description,Amount,Type\n"
+        "01/05/2025,Coffee,-5.25,Debit\n"
+        "01/06/2025,Refund,3.00,Credit\n");
+    CHECK(p.layout.formatName.isEmpty());
+    CHECK(p.layout.sign == Sign::Unknown);
+    CHECK_FALSE(p.layout.complete());
+}
+
+TEST_CASE("American Express: the documented header with Extended Details, Card Member, Account # and Reference is recognised") {
+    const Parsed p = run(
+        "Date,Description,Card Member,Account #,Amount,Extended Details,Appears On Your Statement As,Address,City/State,Zip Code,Country,Reference,Category\n"
+        "01/05/2025,STARBUCKS STORE 123,HUY TRAN,-12345,5.25,Details,STARBUCKS,1 MAIN ST,SAN JOSE CA,95050,UNITED STATES,'320250050000000001',Restaurant-Restaurant\n"
+        "01/10/2025,AUTOPAY PAYMENT - THANK YOU,HUY TRAN,-12345,-500.00,,,,,,,'320250100000000002',\n");
+    CHECK(p.layout.formatName == S("American Express"));
+    CHECK(p.layout.complete());
+    REQUIRE(p.rows.size() == 2);
+    checkSpending(p.rows[0], QDate(2025, 1, 5), "STARBUCKS STORE 123", 525);
+    CHECK(p.rows[1].kind == RowKind::NotSpending);
+}

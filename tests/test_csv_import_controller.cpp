@@ -641,3 +641,96 @@ TEST_CASE("bad rows are counted with Line N notes, at most five") {
     CHECK(p.badNotes[4] == S("Line 7: no date"));
     CHECK(p.rows.size() == 1);
 }
+
+// ---- Round 2: review findings ---------------------------------------------------------
+
+TEST_CASE("re-importing the app's own export adds nothing, uncategorized included") {
+    Wired w;
+    w.addExisting("12.50", kJan5, "", "Groceries");
+    w.addExisting("7.25", kJan5, "", "");           // no category
+    w.addExisting("30.00", kJan6, "", "Textbooks");  // outside ruleCategories()
+    REQUIRE(w.count() == 3);
+    const QString path = w.dir.filePath(S("own-export.csv"));
+    QString error;
+    REQUIRE_MESSAGE(w.controller.exportCsv(path, &error), error.toStdString());
+
+    const ImportPreview p = w.controller.previewCsvImport(path);
+    CHECK(p.error.isEmpty());
+    CHECK(p.formatName == S("SCU Student Budget"));
+    CHECK(p.duplicates == 3);
+    CHECK(p.rows.isEmpty());
+}
+
+TEST_CASE("a row with a 20-digit amount is one bad row and the other rows still import") {
+    Wired w;
+    const QString path = w.csv(chaseRow("01/05/2025", "CORNER CAFE", "-4.50") +
+                               chaseRow("01/06/2025", "HUGE ROW", "-12345678901234567890.00") +
+                               chaseRow("01/07/2025", "GYM", "-20.00"));
+    const ImportPreview p = w.controller.previewCsvImport(path);
+    CHECK(p.badRows == 1);
+    REQUIRE(p.rows.size() == 2);
+
+    const ImportResult r = w.controller.importCsvRows(p, kDec3);
+    CHECK(r.added == 2);
+    CHECK(r.badRows == 1);
+    CHECK(w.count() == 2);
+    CHECK(w.find("CORNER CAFE") != nullptr);
+    CHECK(w.find("GYM") != nullptr);
+}
+
+TEST_CASE("an import whose rows all became duplicates saves nothing, shows no not-saved message and keeps the earlier undo") {
+    TempDir tmp;
+    Session s(tmp.path(), kDec3);
+    const QString path = writeFile(tmp.dir, S("chase.csv"),
+                                   QByteArray(kChaseHeader) + chaseRow("01/05/2025", "CORNER CAFE", "-4.50") +
+                                       chaseRow("01/06/2025", "GYM", "-20.00"));
+    const ImportPreview first = s.controller.previewCsvImport(path);
+    REQUIRE(first.rows.size() == 2);
+    REQUIRE(s.controller.importCsvRows(first, kDec3).added == 2);
+    REQUIRE(s.model.expenses().size() == 2);
+
+    // From here every save fails, so an import that saves anything shows a not-saved message.
+    REQUIRE(rawExec(tmp.path(), {S("CREATE TRIGGER block_expenses BEFORE INSERT ON expenses "
+                                   "BEGIN SELECT RAISE(ABORT, 'disk is full'); END")}));
+    s.display = FakeDisplay();
+
+    const ImportResult again = s.controller.importCsvRows(first, kDec3);  // all duplicates now
+    CHECK(again.added == 0);
+    CHECK(again.duplicates == 2);
+    for (const auto &message : s.display.messages)
+        CHECK_FALSE(message.first.contains(S("not saved"), Qt::CaseInsensitive));
+
+    // The first import can still be undone, and undo removes that whole batch.
+    s.display = FakeDisplay();
+    CHECK(s.controller.undoLastImport());
+    CHECK(s.model.expenses().isEmpty());
+}
+
+TEST_CASE("Money out columns holding minus amounts still import as spending with positive amounts") {
+    Wired w;
+    const QString path = writeFile(w.dir, S("split-minus.csv"),
+                                   "Posted,Memo,Money out,Money in\n"
+                                   "01/05/2025,Coffee,-4.50,\n"
+                                   "01/06/2025,Paycheck,,100.00\n"
+                                   "01/07/2025,Books,-12.00,\n");
+    CsvColumns columns;
+    columns.hasHeader = true;
+    columns.date = 0;
+    columns.name = 1;
+    columns.debit = 2;
+    columns.credit = 3;
+    const ImportPreview p = w.controller.previewCsvImport(path, columns);
+    CHECK_FALSE(p.needsColumns);
+    CHECK(p.badRows == 0);
+    CHECK(p.notSpending == 1);  // the Money in row
+    REQUIRE(p.rows.size() == 2);
+    CHECK(p.rows[0].name == S("Coffee"));
+    CHECK(p.rows[0].amountText == S("4.50"));
+    CHECK(p.rows[1].name == S("Books"));
+    CHECK(p.rows[1].amountText == S("12.00"));
+
+    const ImportResult r = w.controller.importCsvRows(p, kDec3);
+    CHECK(r.added == 2);
+    REQUIRE(w.find("Coffee") != nullptr);
+    CHECK(w.find("Coffee")->amountCents == 450);
+}

@@ -316,3 +316,103 @@ TEST_CASE("at 390 px wide nothing in the Match the columns step is wider than th
         CHECK_MESSAGE(right <= sheet.width(), kid->objectName().toStdString());
     }
 }
+
+// ---- Round 2: review findings ---------------------------------------------------------
+
+namespace {
+void pick(QComboBox *box, const char *title) {
+    for (int i = 0; i < box->count(); ++i)
+        if (box->itemText(i).contains(title)) {
+            box->setCurrentIndex(i);
+            return;
+        }
+    FAIL("no column titled " << title);
+}
+void pickNone(QComboBox *box) { box->setCurrentIndex(box->findText("None")); }
+}  // namespace
+
+TEST_CASE("Continue starts enabled when the guess has a date and an amount column") {
+    ImportSheet sheet;
+    sheet.showPreview(makeColumnsPreview());
+    CHECK(child<QPushButton>(sheet, "importColumnsContinue")->isEnabled());
+}
+
+TEST_CASE("Continue is disabled while there is no date column and enabled once one is picked") {
+    ImportSheet sheet;
+    sheet.showPreview(makeColumnsPreview());
+    QPushButton *go = child<QPushButton>(sheet, "importColumnsContinue");
+    QComboBox *date = child<QComboBox>(sheet, "importDateColumn");
+    pickNone(date);
+    CHECK_FALSE(go->isEnabled());
+    pick(date, "When");
+    CHECK(go->isEnabled());
+}
+
+TEST_CASE("Continue is disabled while there is neither an amount nor a debit column") {
+    ImportSheet sheet;
+    sheet.showPreview(makeColumnsPreview());
+    QPushButton *go = child<QPushButton>(sheet, "importColumnsContinue");
+    QComboBox *amount = child<QComboBox>(sheet, "importAmountColumn");
+    pickNone(amount);
+    CHECK_FALSE(go->isEnabled());
+    pick(amount, "How much");
+    CHECK(go->isEnabled());
+}
+
+TEST_CASE("Continue is enabled with a date, a Money out and a Money in column and no Amount column") {
+    ImportSheet sheet;
+    sheet.showPreview(makeColumnsPreview());
+    QPushButton *go = child<QPushButton>(sheet, "importColumnsContinue");
+    pickNone(child<QComboBox>(sheet, "importAmountColumn"));
+    REQUIRE_FALSE(go->isEnabled());
+    pick(child<QComboBox>(sheet, "importDebitColumn"), "How much");
+    pick(child<QComboBox>(sheet, "importCreditColumn"), "Who");
+    CHECK(go->isEnabled());
+}
+
+TEST_CASE("Continue is disabled from the start when the guess found no date column") {
+    ImportPreview p = makeColumnsPreview();
+    p.columns.date = -1;
+    ImportSheet sheet;
+    sheet.showPreview(p);
+    CHECK_FALSE(child<QPushButton>(sheet, "importColumnsContinue")->isEnabled());
+}
+
+TEST_CASE("a disabled Continue does not call onColumnsChosen") {
+    ImportSheet sheet;
+    sheet.showPreview(makeColumnsPreview());
+    int calls = 0;
+    sheet.onColumnsChosen = [&](const CsvColumns &) { ++calls; };
+    pickNone(child<QComboBox>(sheet, "importDateColumn"));
+    child<QPushButton>(sheet, "importColumnsContinue")->click();
+    CHECK(calls == 0);
+}
+
+TEST_CASE("a preview row with an empty name shows its category as the row title and a pill name that does not end in for") {
+    ImportPreview p = makePreview();
+    p.rows = {makeRow(2, "", "12.50", "Groceries", 5)};
+    ImportSheet sheet;
+    sheet.showPreview(p);
+    QList<QWidget *> rows = sheet.findChildren<QWidget *>("importSheetRow");
+    REQUIRE(rows.size() == 1);
+    const QList<QLabel *> labels = rows[0]->findChildren<QLabel *>();
+    REQUIRE_FALSE(labels.isEmpty());
+    CHECK(labels.first()->text() == QString("Groceries"));  // the first line is not blank
+    for (QLabel *label : labels) CHECK_FALSE(label->text().isEmpty());
+
+    QPushButton *pill = pillFor(sheet, 2);
+    REQUIRE(pill != nullptr);
+    CHECK_FALSE(pill->accessibleName().isEmpty());
+    CHECK_FALSE(pill->accessibleName().trimmed().endsWith("for"));
+}
+
+TEST_CASE("a preview row with a name keeps the name as its title") {
+    ImportSheet sheet;
+    sheet.showPreview(makePreview());
+    QList<QWidget *> rows = sheet.findChildren<QWidget *>("importSheetRow");
+    REQUIRE(rows.size() == 3);
+    const QList<QLabel *> labels = rows[0]->findChildren<QLabel *>();
+    REQUIRE_FALSE(labels.isEmpty());
+    CHECK(labels.first()->text() == QString("STARBUCKS STORE 123"));
+    CHECK(pillFor(sheet, 2)->accessibleName().contains("STARBUCKS STORE 123"));
+}
