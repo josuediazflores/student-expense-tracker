@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BudgetAlerts.h"
 #include "BudgetDisplay.h"
 
 #include <QDate>
@@ -271,4 +272,9 @@ public:
     ImportResult importCsvRows(const ImportPreview &preview, const QDate &today);
     // Removes what the last import added. False when there is nothing to undo.
     bool undoLastImport();
+
+    // Category budgets near or past their limit and bills due in the next 3 days, as of today.
+    // thresholdPercent goes through validAlertPercent. Order: Passed (most over first), then
+    // BillDue (soonest first), then Nearing (highest share first); ties by name A–Z.
+    QVector<BudgetAlert> alerts(const QDate &today, int thresholdPercent) const;
 };
