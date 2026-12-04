@@ -26,7 +26,8 @@ TEST_CASE("editing a history row moves exact spending between periods and catego
     CHECK(form->category == "Groceries");
     CHECK(form->tags == tags);
     const QStringList editedTags{"Textbook", "On campus"};
-    REQUIRE(controller.updateExpense(2, "9.005", feb1.addDays(1), " Transport ", editedTags));
+    CHECK_FALSE(controller.updateExpense(2, "9.005", feb1.addDays(1), " Transport ", editedTags));  // takes it over: asks
+    REQUIRE(controller.resolveDecision(DecisionChoice::Left));
 
     REQUIRE(model.expenses().size() == 3);
     CHECK(model.expenses()[0].amountCents.toDollarsString() == "9.005");

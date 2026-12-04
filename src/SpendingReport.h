@@ -20,8 +20,8 @@ struct SpendingStep {
     QDate start;
     QDate end;  // inclusive
     DecimalCents spend;
-    // The monthly income spread evenly over the step's days, to the nearest cent. Empty
-    // without an income plan.
+    // The plan's monthly money spread evenly over the step's days, to the nearest cent.
+    // Empty without monthly money.
     std::optional<qint64> incomeCents;
 };
 

@@ -60,8 +60,63 @@ QCheckBox *makeFilterCheck(const QString &value, const QString &name, bool check
     return check;
 }
 
-// Two columns of checkboxes; returns them in the order given.
-QList<QCheckBox *> fillChecks(QGridLayout *grid, const QStringList &values, const QString &name,
+// Checkboxes in two columns when the widest label fits twice across, else in one, so a long
+// name like "Health & wellness" is never clipped at the narrowest window. Its minimum width is
+// one column; the sheet asks for the height that goes with the width it has.
+class CheckGrid : public QLayout {
+public:
+    ~CheckGrid() override { qDeleteAll(items_); }
+
+    void addItem(QLayoutItem *item) override {
+        items_.append(item);
+        invalidate();
+    }
+    int count() const override { return int(items_.size()); }
+    QLayoutItem *itemAt(int index) const override { return items_.value(index); }
+    QLayoutItem *takeAt(int index) override {
+        if (index < 0 || index >= items_.size()) return nullptr;
+        invalidate();
+        return items_.takeAt(index);
+    }
+
+    Qt::Orientations expandingDirections() const override { return {}; }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override { return rowsFor(columnsFor(width)) * rowHeight(); }
+    QSize sizeHint() const override { return {2 * columnWidth() + kGap, heightForWidth(2 * columnWidth() + kGap)}; }
+    // The height is the shortest it can be (two columns); heightForWidth() gives the real one.
+    QSize minimumSize() const override { return {columnWidth(), rowsFor(2) * rowHeight()}; }
+
+    void setGeometry(const QRect &rect) override {
+        QLayout::setGeometry(rect);
+        const int columns = columnsFor(rect.width());
+        const int cellWidth = (rect.width() - (columns - 1) * kGap) / columns;
+        for (int i = 0; i < items_.size(); ++i)
+            items_[i]->setGeometry(QRect(rect.x() + (i % columns) * (cellWidth + kGap),
+                                         rect.y() + (i / columns) * rowHeight(), cellWidth,
+                                         rowHeight()));
+    }
+
+private:
+    static constexpr int kGap = 12;
+
+    int columnWidth() const {
+        int widest = 0;
+        for (const QLayoutItem *item : items_) widest = qMax(widest, item->sizeHint().width());
+        return widest;
+    }
+    int rowHeight() const {
+        int tallest = 0;
+        for (const QLayoutItem *item : items_) tallest = qMax(tallest, item->sizeHint().height());
+        return tallest;
+    }
+    int columnsFor(int width) const { return width >= 2 * columnWidth() + kGap ? 2 : 1; }
+    int rowsFor(int columns) const { return (int(items_.size()) + columns - 1) / columns; }
+
+    QList<QLayoutItem *> items_;
+};
+
+// The checkboxes, in the order given.
+QList<QCheckBox *> fillChecks(QLayout *grid, const QStringList &values, const QString &name,
                               const std::function<bool(const QString &)> &checked) {
     while (QLayoutItem *item = grid->takeAt(0)) {
         delete item->widget();
@@ -70,7 +125,7 @@ QList<QCheckBox *> fillChecks(QGridLayout *grid, const QStringList &values, cons
     QList<QCheckBox *> checks;
     for (const QString &value : values) {
         auto *check = makeFilterCheck(value, name, checked(value));
-        grid->addWidget(check, int(checks.size()) / 2, int(checks.size()) % 2);
+        grid->addWidget(check);
         checks.append(check);
     }
     return checks;
@@ -96,7 +151,7 @@ QString dateFilterLabel(const QDate &from, const QDate &to) {
 }  // namespace
 
 TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack *pages,
-                                   QWidget *mainPage, QWidget *sheetHost)
+                                   QWidget *mainPage, BudgetView *sheetHost)
     : controller_(controller) {
     setObjectName(QStringLiteral("transactionsPage"));
     auto *layout = makePageLayout(this);
@@ -395,9 +450,7 @@ QWidget *TransactionsPage::makeFilterForm() {
     connect(sheet.cancel, &QPushButton::clicked, this, [this] { filterSheet_->dismiss(); });
 
     layout->addWidget(makeLabel(QStringLiteral("Categories"), 13, true));
-    categoryGrid_ = new QGridLayout;
-    categoryGrid_->setHorizontalSpacing(12);
-    categoryGrid_->setVerticalSpacing(0);
+    categoryGrid_ = new CheckGrid;
     layout->addLayout(categoryGrid_);
 
     tagsSection_ = new QWidget;
@@ -405,9 +458,7 @@ QWidget *TransactionsPage::makeFilterForm() {
     tags->setContentsMargins(0, 0, 0, 0);
     tags->setSpacing(8);
     tags->addWidget(makeLabel(QStringLiteral("Tags"), 13, true));
-    tagGrid_ = new QGridLayout;
-    tagGrid_->setHorizontalSpacing(12);
-    tagGrid_->setVerticalSpacing(0);
+    tagGrid_ = new CheckGrid;
     tags->addLayout(tagGrid_);
     layout->addWidget(tagsSection_);
 

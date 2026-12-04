@@ -29,15 +29,15 @@ QVector<QColor> chartCategoryColors(bool dark) {
     return colors;
 }
 
-namespace {
-// Room kept beside a selected group when scrolling to it, so its wider label shows too.
-constexpr int kSelectionMargin = 80;
-
 QFont chartFont(const QWidget *widget) {
     QFont font = widget->font();
     font.setPointSize(11);
     return font;
 }
+
+namespace {
+// Room kept beside a selected group when scrolling to it, so its wider label shows too.
+constexpr int kSelectionMargin = 80;
 
 // The plot area's top and bottom, shared by the axis and the bars so the ticks line up.
 // Room above for an amount label and below for the group label.
@@ -58,6 +58,38 @@ QPainterPath barShape(const QRectF &bar) {
     shape.lineTo(bar.right(), bar.bottom());
     shape.closeSubpath();
     return shape;
+}
+
+// Keep the radial ends inside their category's angular span. A narrow slice gets
+// smaller corners so its neighbors cannot cover it.
+QPainterPath roundedRingSlice(const QRectF &ring, qreal thickness, qreal start, qreal sweep) {
+    const qreal half = thickness / 2;
+    const QRectF outer = ring.adjusted(-half, -half, half, half);
+    const QRectF inner = ring.adjusted(half, half, -half, -half);
+    const qreal innerRadius = inner.width() / 2;
+    const qreal outerRadius = outer.width() / 2;
+    const qreal corner = qMin(0.45 * thickness, innerRadius * qDegreesToRadians(sweep) / 2);
+    const qreal outerTrim = qRadiansToDegrees(corner / outerRadius);
+    const qreal innerTrim = qRadiansToDegrees(corner / innerRadius);
+    const qreal end = start - sweep;
+    const QPointF first = QLineF::fromPolar(1, start).p2();
+    const QPointF last = QLineF::fromPolar(1, end).p2();
+    const QPointF center = ring.center();
+
+    QPainterPath path;
+    path.arcMoveTo(outer, start - outerTrim);
+    const QPointF outerStart = path.currentPosition();
+    path.arcTo(outer, start - outerTrim, -(sweep - 2 * outerTrim));
+    path.quadTo(center + last * outerRadius, center + last * (outerRadius - corner));
+    path.lineTo(center + last * (innerRadius + corner));
+    const QPointF innerEnd = center + QLineF::fromPolar(innerRadius, end + innerTrim).p2();
+    path.quadTo(center + last * innerRadius, innerEnd);
+    path.arcTo(inner, end + innerTrim, qMax(0.0, sweep - 2 * innerTrim));
+    path.quadTo(center + first * innerRadius, center + first * (innerRadius + corner));
+    path.lineTo(center + first * (outerRadius - corner));
+    path.quadTo(center + first * outerRadius, outerStart);
+    path.closeSubpath();
+    return path;
 }
 
 QString groupSummary(const BarGroup &group, const QStringList &seriesNames) {
@@ -469,16 +501,20 @@ void RingChart::paintEvent(QPaintEvent *) {
     int visible = 0;
     for (const RingSlice &slice : slices_) visible += slice.value > 0 ? 1 : 0;
     // A small gap between neighboring slices keeps them apart without relying on color.
-    const double gap = visible > 1 ? 1.5 : 0;
     for (int i = 0; i < slices_.size(); ++i) {
         const auto [start, end] = sliceSpan(i);
+        const double gap = visible > 1 ? qMin(1.5, (end - start) / 2) : 0;
         const double sweep = end - start - gap;
         if (sweep <= 0) continue;
         QColor color = i < colors_.size() ? colors_.at(i) : palette().color(QPalette::Highlight);
         if (selected_ >= 0 && selected_ != i) color.setAlphaF(color.alphaF() * 0.35);
         const qreal sliceWidth = i == selected_ ? width + 6 : width;
+        if (visible > 1) {
+            painter.fillPath(roundedRingSlice(ring, sliceWidth, 90 - start - gap / 2, sweep), color);
+            continue;
+        }
         // A lone slice on its track gets round ends, like a progress ring.
-        const Qt::PenCapStyle cap = visible == 1 && sweep < 359 ? Qt::RoundCap : Qt::FlatCap;
+        const Qt::PenCapStyle cap = sweep < 359 ? Qt::RoundCap : Qt::FlatCap;
         painter.setPen(QPen(color, sliceWidth, Qt::SolidLine, cap));
         // Qt counts 1/16 degrees counter-clockwise from 3 o'clock.
         painter.drawArc(ring, int((90 - start - gap / 2) * 16), int(-sweep * 16));
@@ -575,4 +611,48 @@ void RingChart::updateDescription() {
     if (selected_ >= 0)
         parts.append(QStringLiteral("Selected: %1").arg(slices_.at(selected_).label));
     setAccessibleDescription(parts.join(QStringLiteral(". ")));
+}
+
+BulletBar::BulletBar(QWidget *parent)
+    : QWidget(parent),
+      fill_(palette().color(QPalette::Highlight)),
+      track_(palette().color(QPalette::Mid)),
+      tick_(palette().color(QPalette::WindowText)) {}
+
+void BulletBar::setValues(double fraction, double pace) {
+    fraction_ = std::clamp(fraction, 0.0, 1.0);
+    pace_ = pace < 0 ? -1 : std::min(pace, 1.0);
+    update();
+}
+
+void BulletBar::setColors(const QColor &fill, const QColor &track, const QColor &tick) {
+    fill_ = fill;
+    track_ = track;
+    tick_ = tick;
+    update();
+}
+
+void BulletBar::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    // The tick stands a little taller than the bar so it reads as a mark across it.
+    constexpr qreal tickOverhang = 2;
+    constexpr qreal tickWidth = 2;
+    const qreal barHeight = std::max<qreal>(2, height() - 2 * tickOverhang);
+    const QRectF bar(0, (height() - barHeight) / 2, width(), barHeight);
+
+    QPainterPath track;
+    track.addRoundedRect(bar, barHeight / 2, barHeight / 2);
+    painter.fillPath(track, track_);
+
+    painter.save();
+    painter.setClipPath(track);
+    painter.fillRect(QRectF(bar.left(), bar.top(), bar.width() * fraction_, bar.height()), fill_);
+    painter.restore();
+
+    if (!hasTick()) return;
+    // Kept inside the widget so a pace of 0 or 1 still shows its whole tick.
+    const qreal x = std::clamp(pace_ * width(), tickWidth / 2, width() - tickWidth / 2);
+    painter.fillRect(QRectF(x - tickWidth / 2, 0, tickWidth, height()), tick_);
 }

@@ -10,7 +10,7 @@ namespace {
 BudgetModel withIncome(qint64 incomeCents, QVector<FixedBill> bills = {}) {
     BudgetModel model;
     IncomePlan plan;
-    plan.monthlyIncomeCents = incomeCents;
+    plan.monthlyMoneyCents = incomeCents;
     plan.bills = bills;
     REQUIRE(model.setIncomePlan(plan));
     return model;
@@ -549,12 +549,17 @@ TEST_CASE("Spending screen: compare vs. average shows more, less, same, and New"
     CHECK(dining->change == QStringLiteral("New"));
     CHECK(misc->change == QStringLiteral("Same"));
 
-    // Largest change first; bar lengths are the change against the largest change.
+    // Largest change first; bar lengths are each amount against the largest amount on either
+    // side of any row (Groceries' $122.00), so December's bars and the average's share a scale.
     CHECK(screen.slices.at(0).category == QStringLiteral("Groceries"));
     CHECK(groceries->fraction == doctest::Approx(1.0));
-    CHECK(transport->fraction == doctest::Approx(1800.0 / 4200.0));
-    CHECK(dining->fraction == doctest::Approx(1500.0 / 4200.0));
-    CHECK(misc->fraction == doctest::Approx(0.0));
+    CHECK(transport->fraction == doctest::Approx(2.0 / 122.0));
+    CHECK(dining->fraction == doctest::Approx(15.0 / 122.0));
+    CHECK(misc->fraction == doctest::Approx(10.0 / 122.0));
+    CHECK(groceries->otherFraction == doctest::Approx(80.0 / 122.0));
+    CHECK(transport->otherFraction == doctest::Approx(20.0 / 122.0));
+    CHECK(dining->otherFraction == doctest::Approx(0.0));
+    CHECK(misc->otherFraction == doctest::Approx(10.0 / 122.0));
 
     // December $149.00 against an average month of $110.00.
     CHECK(screen.compareTotal == QStringLiteral("+$39.00 more than average"));

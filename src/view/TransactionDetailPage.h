@@ -16,7 +16,7 @@ public:
     // listFocus names the control on the list to focus when the page closes: the rebuilt
     // row with that shownRow, or the list itself.
     TransactionDetailPage(BudgetController &controller, BudgetPageStack *pages, QWidget *mainPage,
-                          QWidget *sheetHost, RulesPage *rules,
+                          BudgetView *sheetHost, RulesPage *rules,
                           std::function<QWidget *(int shownRow)> listFocus);
 
     void open(const TransactionRow &row);
@@ -34,7 +34,9 @@ private:
     // Runs one of the page's own saves. Its refresh keeps the page open, and the page then
     // shows the saved expense.
     bool saveOwn(const std::function<bool()> &change);
-    bool saveFields(QString category, QStringList tags, QString name, QString note);
+    // afterDecision runs instead of focusing the category when a decision saves the change.
+    bool saveFields(QString category, QStringList tags, QString name, QString note,
+                    std::function<void()> afterDecision = {});
     void fillCategoryPicker();
     void changeCategory();
     void rebuildTags();
@@ -48,6 +50,8 @@ private:
     void addRuleFromOffer();
 
     BudgetController &controller_;
+    // sheetHost: the window, which also shows any decision an update asks.
+    BudgetView *view_;
     BudgetPageStack *pages_;
     QWidget *mainPage_;
     RulesPage *rules_;

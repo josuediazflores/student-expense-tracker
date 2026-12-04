@@ -429,7 +429,7 @@ TEST_CASE("Graph card: one trackpad flick, momentum and all, turns one page") {
     CHECK(card.carousel.currentIndex() == 2);
 }
 
-TEST_CASE("Graph card: a long title is shortened instead of widening the card") {
+TEST_CASE("Graph card: a long title wraps instead of widening the card") {
     ChartCarousel carousel;
     carousel.addChart("a", "Spending by category this semester so far, week by week", new QWidget);
     carousel.addChart("b", "Short", new QWidget);
@@ -439,8 +439,15 @@ TEST_CASE("Graph card: a long title is shortened instead of widening the card") 
     CHECK(carousel.minimumSizeHint().width() <= 375);
     CHECK(carousel.width() == 375);
     auto *title = carousel.findChild<QLabel *>("chartCarouselTitle");
-    CHECK(title->text().endsWith(QChar(0x2026)));
-    CHECK(title->accessibleName() == "Spending by category this semester so far, week by week");
+    REQUIRE(title != nullptr);
+    const QString full = "Spending by category this semester so far, week by week";
+    CHECK(title->text() == full);
+    CHECK(title->wordWrap());
+    CHECK(title->width() <= carousel.width());
+    // Nothing is clipped: the label is tall enough for the whole wrapped title, and it did wrap.
+    CHECK(title->height() >= title->heightForWidth(title->width()));
+    CHECK(title->height() > title->fontMetrics().lineSpacing());
+    CHECK(title->accessibleName() == full);
 }
 
 TEST_CASE("Graph card: swiping across a ring doesn't also select a slice") {

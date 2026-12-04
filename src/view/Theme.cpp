@@ -13,16 +13,12 @@ void BudgetView::applyAppearance() {
     appearancePalette_ = colors;
     // Drop resolved stylesheet colors before applying a changed system palette.
     setStyleSheet(QString());
-    const bool dark = colors.color(QPalette::Window).lightness() < 128;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-    const QColor accent = colors.color(QPalette::Active, QPalette::Accent);
-#else
-    const QColor accent = colors.color(QPalette::Active, QPalette::Highlight);
-#endif
+    const bool dark = Theme::isDark(colors);
+    const QColor accent = Theme::accentColor(colors);
     const QColor canvas = Theme::canvasColor(dark);
     const QColor card = Theme::cardColor(dark);
-    const QColor grid(dark ? "#414148" : "#dcdce3");
-    const QColor muted(dark ? "#b5b5bf" : "#60606b");
+    const QColor grid = Theme::gridColor(dark);
+    const QColor muted = Theme::mutedColor(dark);
     QPalette windowPalette = colors;
     windowPalette.setColor(QPalette::Window, canvas);
     setPalette(windowPalette);
@@ -31,10 +27,14 @@ void BudgetView::applyAppearance() {
     // The Home graphs and the Spending page pick their colors for light or dark as they fill.
     if (homeRing_) showHome(controller_.screen());
     refreshSpending();
+    if (budgetsPage_) budgetsPage_->refresh();
     auto *navigation = static_cast<NavigationTabBar *>(tabs_->tabBar());
     navigation->setCapsuleColors(card, grid);
     navigation->setTabColors(QColor(dark ? "#293a55" : "#e8f0fc"), QColor(dark ? "#95c1ff" : "#1158b3"),
-                             muted, QColor(dark ? "#323237" : "#ededf2"));
+                             muted, Theme::fillColor(dark));
+    // A calendar keeps the colors it was made with until it is styled again.
+    for (auto *edit : findChildren<QDateEdit *>())
+        if (QCalendarWidget *calendar = edit->calendarWidget()) RoundedPopups::styleCalendar(calendar, dark);
 
     QString style = QStringLiteral(R"(
         QPushButton[weekButton="true"] {
@@ -61,7 +61,7 @@ void BudgetView::applyAppearance() {
         QLabel#statusBadge[status="over"] { color: @statusOver; border-color: @statusOver; }
         QTabWidget#navigationTabs::pane { background: @canvas; border: none; }
         QTabWidget#navigationTabs::tab-bar { alignment: center; }
-        QWidget#periodSegments { background: @fill; border-radius: 10px; }
+        QWidget#periodSegments, QWidget#monthSourceChoices { background: @fill; border-radius: 10px; }
         QPushButton[periodSegment="true"] {
             min-height: 0; padding: 6px 0; border: 1px solid transparent; border-radius: 8px;
             background: transparent; color: palette(text); font-size: 12pt;
@@ -70,24 +70,17 @@ void BudgetView::applyAppearance() {
         QPushButton[periodSegment="true"]:focus { border-color: @link; }
         QScrollArea#spendingScroll, QWidget#spendingPage,
         QScrollArea#homeScroll, QScrollArea#budgetsScroll, QWidget#homePage, QWidget#budgetsPage,
-        QScrollArea#recurringScroll, QWidget#recurringPage,
         QDialog#settingsSheet { background: @canvas; border: none; }
-        QScrollArea#homeScroll QScrollBar:vertical, QScrollArea#budgetsScroll QScrollBar:vertical, QScrollArea#recurringScroll QScrollBar:vertical, QScrollArea#spendingScroll QScrollBar:vertical {
-            background: @canvas; width: 7px; margin: 2px 0; border: none;
+        QScrollBar:vertical {
+            background: transparent; width: 7px; margin: 2px 0; border: none;
         }
-        QScrollArea#homeScroll QScrollBar::handle:vertical, QScrollArea#budgetsScroll QScrollBar::handle:vertical, QScrollArea#recurringScroll QScrollBar::handle:vertical, QScrollArea#spendingScroll QScrollBar::handle:vertical {
-            background: @scrollThumb; min-height: 26px; border-radius: 3px;
+        QScrollBar:horizontal {
+            background: transparent; height: 7px; margin: 0 2px; border: none;
         }
-        QScrollArea#homeScroll QScrollBar::add-line:vertical, QScrollArea#homeScroll QScrollBar::sub-line:vertical,
-        QScrollArea#budgetsScroll QScrollBar::add-line:vertical, QScrollArea#recurringScroll QScrollBar::add-line:vertical, QScrollArea#budgetsScroll QScrollBar::sub-line:vertical, QScrollArea#recurringScroll QScrollBar::sub-line:vertical,
-        QScrollArea#spendingScroll QScrollBar::add-line:vertical, QScrollArea#spendingScroll QScrollBar::sub-line:vertical {
-            height: 0;
-        }
-        QScrollArea#homeScroll QScrollBar::add-page:vertical, QScrollArea#homeScroll QScrollBar::sub-page:vertical,
-        QScrollArea#budgetsScroll QScrollBar::add-page:vertical, QScrollArea#recurringScroll QScrollBar::add-page:vertical, QScrollArea#budgetsScroll QScrollBar::sub-page:vertical, QScrollArea#recurringScroll QScrollBar::sub-page:vertical,
-        QScrollArea#spendingScroll QScrollBar::add-page:vertical, QScrollArea#spendingScroll QScrollBar::sub-page:vertical {
-            background: @canvas;
-        }
+        QScrollBar::handle:vertical { background: @scrollThumb; min-height: 26px; border-radius: 3px; }
+        QScrollBar::handle:horizontal { background: @scrollThumb; min-width: 26px; border-radius: 3px; }
+        QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
+        QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
         QFrame#categoryGlyph { background: @fill; border: none; border-radius: 10px; }
         QScrollArea#expenseSheetPanel {
             background: @card; border: 1px solid @grid; border-radius: @sheetRadius;
@@ -106,20 +99,11 @@ void BudgetView::applyAppearance() {
         QPushButton#expenseTagOverflow:hover { background: @link; color: @onAccent; }
         QPushButton#expenseTagOverflow:focus { border-width: 2px; }
         QPushButton#expenseEditTagPill, QPushButton#removeExpenseEditTag {
-            background: transparent; color: @tagInk; border: none;
-            border-radius: 0; padding: 0; min-height: 0;
+            background: transparent; color: @tagInk; border: none; padding: 0; min-height: 0;
         }
         QPushButton#removeExpenseEditTag[hovered="true"] {
             background: @tagInk; color: @tagFill; border-radius: 9px;
         }
-        QPushButton#budgetCard {
-            background: @card; border: 1px solid @grid; border-radius: 15px; padding: 0;
-        }
-        QPushButton#budgetCard:hover { border-color: @scrollThumb; }
-        QPushButton#budgetCard:focus { border: 2px solid @link; }
-        QPushButton#budgetCard:pressed { background: @fill; }
-        QPushButton#budgetCard QFrame#categoryGlyph { background: transparent; }
-        QPushButton#budgetCard QProgressBar { border-radius: 3px; }
         QPushButton#newBudgetAction {
             color: @link; background: transparent; border: 1px solid transparent;
             font-weight: 600; padding: 0 6px;
@@ -133,13 +117,28 @@ void BudgetView::applyAppearance() {
         QWidget#balanceCard QLabel[negative="true"], QWidget#budgetOverviewSummary QLabel[negative="true"] {
             color: #ffa8a3;
         }
-        QWidget#quickExpenseAmountCard, QWidget#incomeAmountCard { background: @fill; border-radius: 12px; }
-        QWidget#incomeSetupForm { background: @card; }
-        QLineEdit#monthlyIncome {
+        QWidget#quickExpenseAmountCard, QWidget#monthlyMoneyCard {
+            background: @fill; border-radius: 12px;
+        }
+        QLineEdit#monthlyMoney {
             background: @fill; color: palette(text); border: 1px solid @fill;
             border-radius: 6px; padding: 0 3px;
         }
-        QLineEdit#monthlyIncome:focus { border-color: @accent; }
+        QLineEdit#monthlyMoney:focus { border-color: @accent; }
+        QLineEdit {
+            background: @fill; color: palette(text);
+            border: 1px solid @fill; border-radius: 9px; padding: 0 10px;
+        }
+        QLineEdit:focus { border-color: @accent; }
+        QAbstractSpinBox QLineEdit, QAbstractSpinBox QLineEdit:focus,
+        QComboBox QLineEdit, QComboBox QLineEdit:focus {
+            background: transparent; border: none; padding: 0;
+        }
+        QPlainTextEdit {
+            background: @fill; color: palette(text);
+            border: 1px solid @fill; border-radius: 12px; padding: 6px 8px;
+        }
+        QPlainTextEdit:focus { border-color: @accent; }
         QLineEdit[formField="true"] {
             background: @fill; color: palette(text);
             border: 1px solid @fill; border-radius: 9px; padding: 0 10px;
@@ -179,6 +178,53 @@ void BudgetView::applyAppearance() {
             image: url(:/ui/chevron-down.png); width: 12px; height: 12px;
         }
         QLineEdit[amountField="true"]:focus, QComboBox:focus, QDateEdit:focus { border-color: @accent; }
+        QComboBox { combobox-popup: 0; }
+        QComboBoxPrivateContainer { background: transparent; border: none; }
+        QComboBox QAbstractItemView {
+            background: @card; color: palette(text); border: 1px solid @grid; border-radius: 12px;
+            padding: 4px; outline: 0; selection-background-color: @tint; selection-color: palette(text);
+        }
+        QComboBox QAbstractItemView::item {
+            min-height: 34px; border-radius: 8px; padding: 0 10px; color: palette(text);
+        }
+        QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected {
+            background: @tint; color: palette(text);
+        }
+        QMenu {
+            background: @card; color: palette(text); border: 1px solid @grid; border-radius: 12px;
+            padding: 6px;
+        }
+        QMenu::item { padding: 8px 14px 8px 28px; border-radius: 8px; background: transparent; }
+        QMenu::item:selected { background: @tint; color: palette(text); }
+        QMenu::item:disabled { color: @disabled; }
+        QMenu::indicator { width: 14px; height: 14px; left: 8px; }
+        QMenu::separator { height: 1px; background: @grid; margin: 4px 8px; }
+        QCalendarWidget { background: @card; border: 1px solid @grid; border-radius: 12px; }
+        QCalendarWidget QWidget#qt_calendar_navigationbar { background: @card; border: none; }
+        QCalendarWidget QToolButton {
+            background: transparent; color: palette(text); border: 1px solid transparent;
+            border-radius: 8px; padding: 4px 8px; font-weight: 600;
+        }
+        QCalendarWidget QToolButton:hover { background: @fill; }
+        QCalendarWidget QToolButton:focus { border-color: @accent; }
+        QCalendarWidget QToolButton#qt_calendar_prevmonth, QCalendarWidget QToolButton#qt_calendar_nextmonth {
+            color: @link; font-size: 20px; padding: 0 10px;
+        }
+        QCalendarWidget QToolButton::menu-indicator { image: none; width: 0; }
+        QCalendarWidget QSpinBox {
+            background: @fill; color: palette(text); border: 1px solid @fill; border-radius: 8px;
+            padding: 0 6px; selection-background-color: @accent; selection-color: @onAccent;
+        }
+        QCalendarWidget QSpinBox:focus { border-color: @accent; }
+        QCalendarWidget QSpinBox::up-button, QCalendarWidget QSpinBox::down-button { width: 0; border: none; }
+        QCalendarWidget QAbstractItemView {
+            background: @card; color: palette(text); border: none; outline: 0;
+            selection-background-color: transparent; selection-color: palette(text);
+        }
+        QToolTip {
+            background: @card; color: @text; border: 1px solid @grid; border-radius: 8px;
+            padding: 4px 8px;
+        }
         QLineEdit#quickExpenseAmount {
             background: @fill; color: palette(text); border: 1px solid @fill;
             border-radius: 6px; padding: 0 3px;
@@ -198,17 +244,16 @@ void BudgetView::applyAppearance() {
         QPushButton[primary="true"]:pressed { background: @pressed; }
         QPushButton[primary="true"]:focus { border: 2px solid @onAccent; }
         QPushButton:disabled { color: @disabled; background: @fill; border-color: @fill; }
-        QPushButton#recentExpensesAction, QPushButton#homeBudgetLink, QPushButton#budgetOverviewBack,
-        QPushButton[pageBack="true"], QPushButton#cancelExpense, QPushButton#skipIncomeSetup, QPushButton#monthlyMoneyAction {
+        QPushButton#recentExpensesAction, QPushButton#budgetOverviewBack,
+        QPushButton[pageBack="true"], QPushButton#cancelExpense {
             min-height: 28px; color: @link; background: none; border: 1px solid transparent; padding: 0 2px;
         }
-        QPushButton#homeBudgetLink { font-size: 13pt; font-weight: 600; text-align: left; }
-        QPushButton#recentExpensesAction:hover, QPushButton#homeBudgetLink:hover,
+        QPushButton#recentExpensesAction:hover,
         QPushButton#budgetOverviewBack:hover, QPushButton[pageBack="true"]:hover,
-        QPushButton#cancelExpense:hover, QPushButton#skipIncomeSetup:hover, QPushButton#monthlyMoneyAction:hover { text-decoration: underline; }
-        QPushButton#recentExpensesAction:focus, QPushButton#homeBudgetLink:focus,
+        QPushButton#cancelExpense:hover { text-decoration: underline; }
+        QPushButton#recentExpensesAction:focus,
         QPushButton#budgetOverviewBack:focus, QPushButton[pageBack="true"]:focus,
-        QPushButton#cancelExpense:focus, QPushButton#skipIncomeSetup:focus, QPushButton#monthlyMoneyAction:focus { border-color: @accent; }
+        QPushButton#cancelExpense:focus { border-color: @accent; }
         QFrame#settingsDivider { background: @grid; border: none; }
         QPushButton#exportCsvAction, QPushButton#deleteDataAction {
             background: @card; text-align: left; padding: 0 15px; border-radius: 12px;
@@ -232,8 +277,9 @@ void BudgetView::applyAppearance() {
     style.replace("@card", card.name());
     style.replace("@canvas", canvas.name());
     style.replace("@grid", grid.name());
-    style.replace("@scrollThumb", dark ? "#67676f" : "#aaaab3");
-    style.replace("@fill", dark ? "#323237" : "#ededf2");
+    style.replace("@scrollThumb", Theme::scrollThumbColor(dark).name());
+    style.replace("@text", Theme::textColor(dark).name());
+    style.replace("@fill", Theme::fillColor(dark).name());
     style.replace("@hero", dark ? "#212e45" : "#192a46");
     style.replace("@negative", negativeColor().name());
     style.replace("@warning", warningColor().name());

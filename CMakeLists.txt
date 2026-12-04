@@ -25,6 +25,8 @@ target_link_libraries(budget_store PUBLIC budget_model Qt6::Core Qt6::Sql)
 
 add_library(budget_controller STATIC src/BudgetController.cpp src/SpendingReport.cpp)
 target_link_libraries(budget_controller PUBLIC budget_model budget_store Qt6::Core)
+target_sources(budget_controller PRIVATE src/BudgetSummary.cpp)
+target_sources(budget_controller PRIVATE src/BudgetDecisions.cpp)
 
 # The GUI application.
 # Painted chart widgets, shared by the pages and tested on their own.
@@ -32,11 +34,17 @@ add_library(budget_charts STATIC src/view/Charts.cpp src/view/ChartCarousel.cpp)
 target_include_directories(budget_charts PUBLIC src/view)
 target_link_libraries(budget_charts PUBLIC Qt6::Widgets)
 target_sources(budget_charts PRIVATE src/view/SpendingWidgets.cpp)
+target_sources(budget_charts PRIVATE src/view/DecisionSheet.cpp)
+# The in-app question sheet and the rounded pop-up windows and calendar.
+target_sources(budget_charts PRIVATE src/view/AskSheet.cpp src/view/RoundedPopups.cpp)
+# The decision sheet shows BudgetDisplay.h's prompt, which lives in src.
+target_include_directories(budget_charts PUBLIC src)
 
 add_executable(app src/main.cpp src/BudgetView.cpp src/view/Theme.cpp src/view/HomePage.cpp
     src/view/BudgetsPage.cpp src/view/TransactionsPage.cpp src/view/ExpenseSheet.cpp
     src/view/SpendingPage.cpp src/ui.qrc)
 target_sources(app PRIVATE src/view/TransactionDetailPage.cpp src/view/RulesPage.cpp)
+target_sources(app PRIVATE src/view/MonthSetupSheet.cpp)
 target_link_libraries(app PRIVATE budget_controller budget_charts Qt6::Widgets)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -82,3 +90,10 @@ if(BUILD_TESTING)
              COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
                      -P ${CMAKE_SOURCE_DIR}/tests/CheckLayering.cmake)
 endif()
+
+if(BUILD_TESTING)
+    # The palette test compares the view's category list with the model's.
+    target_link_libraries(view_tests PRIVATE budget_model)
+endif()
+target_sources(budget_charts PRIVATE src/view/HomeCharts.cpp)
+target_sources(budget_controller PRIVATE src/HomeScreen.cpp)

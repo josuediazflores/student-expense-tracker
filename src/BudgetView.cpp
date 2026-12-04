@@ -2,7 +2,9 @@
 
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
+#include "DecisionSheet.h"
 #include "ExpenseSheet.h"
+#include "MonthSetupSheet.h"
 #include "SpendingPage.h"
 #include "TransactionsPage.h"
 #include "Theme.h"
@@ -28,8 +30,6 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     pages_->addWidget(budgetOverviewPage_);
     budgetEditorPage_ = makeBudgetEditor();
     pages_->addWidget(budgetEditorPage_);
-    recurringPage_ = makeRecurringPage();
-    pages_->addWidget(recurringPage_);
     layout->addWidget(pages_, 1);
 
     auto *navigation = new NavigationTabs;
@@ -49,8 +49,8 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
         if (controller_.screen().expenses.isEmpty()) openExpenseSheet(recentExpensesAction_);
         else openTransactions({});
     });
-    const int budgetsTab = tabs_->addTab(makeBudgetsPage(), QIcon::fromTheme(QStringLiteral("wallet.bifold")),
-                                         QStringLiteral("Budgets"));
+    budgetsTab_ = tabs_->addTab(makeBudgetsPage(), QIcon::fromTheme(QStringLiteral("wallet.bifold")),
+                                QStringLiteral("Budgets"));
     transactionsPage_ = new TransactionsPage(controller_, pages_, mainPage_, this);
     transactionsTab_ = tabs_->addTab(transactionsPage_,
                                      QIcon::fromTheme(QStringLiteral("list.bullet.rectangle")),
@@ -59,8 +59,8 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     connect(expenseButton, &QToolButton::clicked, this, [this, expenseButton] {
         openExpenseSheet(expenseButton);
     });
-    connect(addBudgetAction_, &QPushButton::clicked, this, [this, budgetsTab] {
-        tabs_->setCurrentIndex(budgetsTab);
+    connect(addBudgetAction_, &QPushButton::clicked, this, [this] {
+        tabs_->setCurrentIndex(budgetsTab_);
         openBudgetEditor(-1);
     });
     connect(tabs_, &QTabWidget::currentChanged, this, [this, homeTab](int tab) {
@@ -88,8 +88,8 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     newBudgetAction_->setObjectName(QStringLiteral("newBudgetAction"));
     newBudgetAction_->hide();
     connect(newBudgetAction_, &QPushButton::clicked, this, [this] { openBudgetEditor(-1); });
-    connect(tabs_, &QTabWidget::currentChanged, this, [this, budgetsTab](int tab) {
-        newBudgetAction_->setVisible(tab == budgetsTab);
+    connect(tabs_, &QTabWidget::currentChanged, this, [this](int tab) {
+        newBudgetAction_->setVisible(tab == budgetsTab_);
     });
     header->addWidget(newBudgetAction_);
     header->addWidget(navigation->makeSettingsButton(controller_), 0, Qt::AlignTop);
@@ -97,12 +97,24 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     mainLayout->addWidget(feedback_);
     mainLayout->addWidget(tabs_, 1);
     expenseSheet_ = new ExpenseSheet(pages_, makeExpenseForm(), this);
-    incomeSetupSheet_ = new ExpenseSheet(pages_, makeIncomeSetupForm(), this,
-                                         QStringLiteral("Set up your month"));
-    incomeSetupSheet_->setDismissHandler([this] { skipIncomeSetup(); });
+    monthSetup_ = new MonthSetupSheet(controller_, pages_, this, feedback_);
+    decision_ = new DecisionSheet;
+    decision_->onChoice = [this](DecisionChoice choice) { answerDecision(choice); };
+    decisionSheet_ = new ExpenseSheet(pages_, decision_, this, QStringLiteral("Decision"));
+    decisionSheet_->setObjectName(QStringLiteral("decisionSheet"));
+    decisionSheet_->setDismissHandler([this] { answerDecision(DecisionChoice::Dismiss); });
+    // The panel is sized to fit the whole decision. On the first open the scroll area judges
+    // the fit at a stale, narrow width, shows a scrollbar, and the narrower text then needs
+    // it; without a scrollbar the decision lays out at the width it was measured for.
+    decisionSheet_->findChild<QScrollArea *>(QStringLiteral("expenseSheetPanel"))
+        ->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    pages_->installEventFilter(this);
+    // Narrower than this the Budgets rows and status badges clip (they need about 386 px).
+    setMinimumWidth(390);
     const QSize startupSize(500, 700);
     updateResponsiveLayout(startupSize.width());
     applyAppearance();
+    decision_->setDark(appearanceIsDark());
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     if (isWindow()) {
         setWindowFlags(windowFlags() | Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint);
@@ -117,8 +129,27 @@ void BudgetView::changeEvent(QEvent *event) {
     QWidget::changeEvent(event);
     if ((event->type() == QEvent::PaletteChange ||
          event->type() == QEvent::ApplicationPaletteChange) &&
-        appearancePalette_ != QApplication::palette())
+        appearancePalette_ != QApplication::palette()) {
         applyAppearance();
+        decision_->setDark(appearanceIsDark());
+    }
+}
+
+bool BudgetView::eventFilter(QObject *watched, QEvent *event) {
+    // A tap on Home's pace graph opens Spending; the line has no parts of its own to select.
+    if (watched == homePace_ && event->type() == QEvent::MouseButtonRelease &&
+        static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton)
+        openSpendingMonth(-1);
+    // Each sheet enables the pages when it closes, so the decision sheet closing over an
+    // editor sheet would free the pages under that editor. They stay disabled while any
+    // sheet takes input.
+    if (watched == pages_ && event->type() == QEvent::EnabledChange && pages_->isEnabled()) {
+        const QList<ExpenseSheet *> open = sheets();
+        if (std::any_of(open.cbegin(), open.cend(),
+                        [](const ExpenseSheet *sheet) { return sheet->acceptsInput(); }))
+            pages_->setEnabled(false);
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void BudgetView::mousePressEvent(QMouseEvent *event) {
@@ -138,11 +169,14 @@ void BudgetView::mousePressEvent(QMouseEvent *event) {
 void BudgetView::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
     updateResponsiveLayout(event->size().width());
-    const QList<ExpenseSheet *> sheets =
-        QList<ExpenseSheet *>{expenseSheet_, incomeSetupSheet_} + transactionsPage_->sheets();
-    for (ExpenseSheet *sheet : sheets) {
+    for (ExpenseSheet *sheet : sheets()) {
         if (sheet && sheet->isVisible()) sheet->dock();
     }
+}
+
+QList<ExpenseSheet *> BudgetView::sheets() const {
+    return QList<ExpenseSheet *>{expenseSheet_, monthSetup_->sheet(), decisionSheet_} +
+           transactionsPage_->sheets();
 }
 
 void BudgetView::updateResponsiveLayout(int width) {
@@ -167,20 +201,9 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
     budgetOverviewSource_.clear();
     showHome(screen);
     refreshSpending();
-    while (auto *item = budgetCards_->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
-    QHash<QString, int> categoryCounts;
-    for (const auto &budget : screen.budgets) ++categoryCounts[budget.category.toCaseFolded()];
-    for (int row = 0; row < screen.budgets.size(); ++row) {
-        const auto &budget = screen.budgets.at(row);
-        const bool repeatedCategory = categoryCounts.value(budget.category.toCaseFolded()) > 1;
-        budgetCards_->addWidget(makeBudgetCard(budget, row, repeatedCategory));
-    }
+    budgetsPage_->refresh();
     // Also closes the detail page unless its own save caused this refresh.
     transactionsPage_->refresh();
-    budgetsEmpty_->setVisible(screen.budgets.isEmpty());
 }
 
 void BudgetView::showMessage(const QString &text, bool isError) {
@@ -188,17 +211,14 @@ void BudgetView::showMessage(const QString &text, bool isError) {
     if (expenseSheet_->acceptsInput()) {
         setInlineMessage(expenseFeedback_, text, isError);
         expenseSheet_->positionPanel();
-    } else if (incomeSetupSheet_->acceptsInput()) {
-        setInlineMessage(incomeSetupFeedback_, text, isError);
-        incomeSetupSheet_->positionPanel();
+    } else if (monthSetup_->showMessage(text, isError)) {
+        return;
     } else if (transactionsPage_->showMessage(text, isError)) {
         return;
     } else if (pages_->currentWidget() == budgetEditorPage_) {
         setInlineMessage(editorFeedback_, text, isError);
     } else if (pages_->currentWidget() == budgetOverviewPage_) {
         setInlineMessage(overviewFeedback_, text, isError);
-    } else if (pages_->currentWidget() == recurringPage_) {
-        setInlineMessage(recurringFeedback_, text, isError);
     } else {
         setInlineMessage(feedback_, text, isError);
     }
@@ -214,6 +234,67 @@ void BudgetView::askDeleteConfirmation(const QString &message) {
     // Queued so the controller's requestDelete has returned before the box's event loop starts.
     QMetaObject::invokeMethod(this, [this, message] { showDeleteConfirmation(message); },
                               Qt::QueuedConnection);
+}
+
+void BudgetView::expectDecision(QWidget *field, std::function<bool(DecisionChoice)> resolve) {
+    decisionField_ = field;
+    decisionResolve_ = std::move(resolve);
+}
+
+void BudgetView::askDecision(const DecisionPrompt &prompt) {
+    // Queued so the controller call has returned and its editor has handled the false.
+    QMetaObject::invokeMethod(this, [this, prompt] { showDecision(prompt); },
+                              Qt::QueuedConnection);
+}
+
+void BudgetView::showDecision(const DecisionPrompt &prompt) {
+    decisionPrompt_ = prompt;
+    decision_->setPrompt(prompt);
+    decisionSheet_->setAccessibleName(prompt.title);
+    // An answer can bring the next question while the last sheet is still sliding away, and
+    // open() ignores a sheet that is still visible. Hiding it ends the slide; the pages stay
+    // disabled, and open() takes it from there.
+    if (decisionSheet_->isVisible()) decisionSheet_->hide();
+    decisionSheet_->open(decisionField_, decision_);
+    // It sits on top of an open editor sheet, which waits so Tab stays in the decision.
+    for (ExpenseSheet *sheet : sheets()) {
+        if (sheet != decisionSheet_ && sheet->isVisible()) sheet->setEnabled(false);
+    }
+}
+
+void BudgetView::answerDecision(DecisionChoice choice) {
+    if (!decisionSheet_->acceptsInput()) return;
+    const QPointer<QWidget> field = decisionField_;
+    const std::function<bool(DecisionChoice)> resolve = std::exchange(decisionResolve_, {});
+    decisionField_.clear();
+    // The editor and the pages take input again now, while the sheet slides away, so the
+    // follow-up below can move the focus. The filter keeps the pages disabled under an open
+    // editor sheet.
+    for (ExpenseSheet *sheet : sheets()) sheet->setEnabled(true);
+    decisionSheet_->setReturnFocus(nullptr);
+    decisionSheet_->dismiss();
+    pages_->setEnabled(true);
+
+    if (resolve ? resolve(choice) : controller_.resolveDecision(choice)) {
+        if (choice == DecisionChoice::Left && decisionPrompt_.leftOpensBudget) {
+            tabs_->setCurrentIndex(budgetsTab_);
+            // The sheet that asked closes onto the Budgets tab, not the control that opened it.
+            bool sliding = false;
+            for (ExpenseSheet *sheet : sheets()) {
+                if (!sheet->isVisible()) continue;
+                sheet->setReturnFocus(newBudgetAction_);
+                sliding = true;
+            }
+            // Without animations every sheet has already closed.
+            if (!sliding) newBudgetAction_->setFocus();
+        }
+        return;
+    }
+    if (!field) return;
+    auto *amount = qobject_cast<QLineEdit *>(field);
+    if (choice != DecisionChoice::Dismiss && amount && !decisionPrompt_.fitAmount.isEmpty())
+        amount->setText(decisionPrompt_.fitAmount);
+    field->setFocus();
 }
 
 void BudgetView::showDeleteConfirmation(const QString &message) {

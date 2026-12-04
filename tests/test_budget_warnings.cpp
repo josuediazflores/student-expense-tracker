@@ -48,7 +48,8 @@ TEST_CASE("a budget becomes near its limit at 80% spent") {
 
 TEST_CASE("an over-budget budget is over, not near its limit") {
     Wired w;
-    REQUIRE(w.controller.addExpense("80.01", kToday, "Dining out"));
+    CHECK_FALSE(w.controller.addExpense("80.01", kToday, "Dining out"));  // takes it over: asks
+    REQUIRE(w.controller.resolveDecision(DecisionChoice::Left));
     const BudgetScreen screen = w.controller.screen();
     CHECK(screen.activeBudgets.at(0).overBudget);
     CHECK_FALSE(screen.activeBudgets.at(0).nearLimit);
@@ -82,7 +83,8 @@ TEST_CASE("an expense that uses up the whole budget is near the limit, not over"
 
 TEST_CASE("an expense that puts its budget over is saved with an error-style warning") {
     Wired w;
-    REQUIRE(w.controller.addExpense("83.15", kToday, "Dining out"));
+    CHECK_FALSE(w.controller.addExpense("83.15", kToday, "Dining out"));  // takes it over: asks
+    REQUIRE(w.controller.resolveDecision(DecisionChoice::Left));
     CHECK(w.lastMessage() ==
           std::make_pair(QStringLiteral("Expense saved. Dining out is $3.15 over budget."), true));
     CHECK(w.model.expenses().size() == 1);
@@ -104,7 +106,8 @@ TEST_CASE("an expense for a past budget warns about that budget") {
     FakeDisplay display;
     controller.setDisplay(&display);
     REQUIRE(controller.createBudget("Transport", "20", QDate(2026, 1, 1), QDate(2026, 1, 31)));
-    REQUIRE(controller.addExpense("25", QDate(2026, 1, 15), "Transport"));
+    CHECK_FALSE(controller.addExpense("25", QDate(2026, 1, 15), "Transport"));  // takes it over: asks
+    REQUIRE(controller.resolveDecision(DecisionChoice::Left));
     CHECK(display.messages.back() ==
           std::make_pair(QStringLiteral("Expense saved. Transport is $5.00 over budget."), true));
 }

@@ -14,10 +14,11 @@ constexpr int kNoteMaxLength = 500;
 }  // namespace
 
 TransactionDetailPage::TransactionDetailPage(BudgetController &controller, BudgetPageStack *pages,
-                                             QWidget *mainPage, QWidget *sheetHost,
+                                             QWidget *mainPage, BudgetView *sheetHost,
                                              RulesPage *rules,
                                              std::function<QWidget *(int shownRow)> listFocus)
-    : controller_(controller), pages_(pages), mainPage_(mainPage), rules_(rules),
+    : controller_(controller), view_(sheetHost), pages_(pages),
+      mainPage_(mainPage), rules_(rules),
       listFocus_(std::move(listFocus)) {
     setObjectName(QStringLiteral("transactionDetailPage"));
     auto *layout = makePageLayout(this);
@@ -304,7 +305,17 @@ bool TransactionDetailPage::saveOwn(const std::function<bool()> &change) {
     return true;
 }
 
-bool TransactionDetailPage::saveFields(QString category, QStringList tags, QString name, QString note) {
+bool TransactionDetailPage::saveFields(QString category, QStringList tags, QString name, QString note,
+                                       std::function<void()> afterDecision) {
+    // A saved decision is one of the page's own saves too, so the page stays on the expense.
+    // Only a new category asks one: a category change, or a rename a rule fills in.
+    view_->expectDecision(QApplication::focusWidget(),
+                          [this, afterDecision = std::move(afterDecision)](DecisionChoice choice) {
+        if (!saveOwn([&] { return controller_.resolveDecision(choice); })) return false;
+        if (afterDecision) afterDecision();
+        else category_->setFocus();
+        return true;
+    });
     return saveOwn([&] {
         return controller_.updateExpense(row_, form_.amount, form_.date, category, tags, name, note);
     });
@@ -434,16 +445,24 @@ void TransactionDetailPage::finishRename(bool save) {
         const bool differs = !suggested.isEmpty() &&
                              suggested.compare(form_.category, Qt::CaseInsensitive) != 0;
         const bool fill = differs && uncategorized;
-        if (!saveFields(fill ? suggested : form_.category, form_.tags, name, savedNote_)) {
+        // After the save, here or once a decision has saved it.
+        const auto noteRule = [this, differs, fill, suggested] {
+            // A save warning stays as the controller said it.
+            if (differs && !feedback_->property("error").toBool())
+                setInlineMessage(feedback_,
+                                 fill ? QStringLiteral("Renamed. Category set to %1 by a rule.").arg(suggested)
+                                      : QStringLiteral("Rules suggest %1 for this name.").arg(suggested),
+                                 false);
+        };
+        if (!saveFields(fill ? suggested : form_.category, form_.tags, name, savedNote_,
+                        [this, noteRule] {
+                            noteRule();
+                            finishRename(false);
+                        })) {
             renameEdit_->setFocus();
             return;
         }
-        // A save warning stays as the controller said it.
-        if (differs && !feedback_->property("error").toBool())
-            setInlineMessage(feedback_,
-                             fill ? QStringLiteral("Renamed. Category set to %1 by a rule.").arg(suggested)
-                                  : QStringLiteral("Rules suggest %1 for this name.").arg(suggested),
-                             false);
+        noteRule();
     }
     renameRow_->hide();
     title_->show();
@@ -500,7 +519,8 @@ void TransactionDetailPage::openEditSheet(QWidget *source) {
 void TransactionDetailPage::saveEdit() {
     if (!editSheet_->acceptsInput()) return;
     // Not one of the page's own saves: its refresh closes the page and this sheet, and the
-    // list shows the message.
+    // list shows the message. A saved decision refreshes the same way.
+    view_->expectDecision(editAmount_);
     if (!controller_.updateExpense(row_, editAmount_->text(), editDate_->date(), form_.category,
                                    form_.tags, form_.name, savedNote_))
         editAmount_->setFocus();
