@@ -114,8 +114,8 @@ private:
     void suggestExpenseCategory();
     // Shows or hides the Repeats every month hint and keeps its day in step with the date.
     void updateExpenseRepeats();
-    // Adds the subscription charges now due, and again at the next local midnight.
-    void postDueSubscriptions();
+    // Adds the subscription charges now due and returns how many; runs again at the next local midnight.
+    int postDueSubscriptions();
     void armMidnightPost();
     void showHome(const BudgetScreen &screen);
     void applyAppearance();

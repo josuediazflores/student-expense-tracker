@@ -22,12 +22,17 @@ public:
     // Shows a controller message in the open sheet; false when none is open.
     bool showMessage(const QString &text, bool isError);
     QList<ExpenseSheet *> sheets() const;
+    // The card's row for the subscription named like this (ignoring case), or -1. Rows reorder
+    // when a charge posts, so a row number held across a question can point at another one.
+    static int rowNamed(const BudgetController &controller, const QString &name);
 
 private:
     QWidget *buildForm();
     void open(QWidget *source, int row);
     void save();
     void askCancel();
+    // The message for a subscription that is no longer where the sheet found it.
+    void showChanged();
     // A call that worked closes the sheet and moves its message to the page; otherwise the
     // sheet stays open with the message.
     void closeIfDone(bool done);

@@ -29,6 +29,13 @@ SubscriptionSheet::SubscriptionSheet(BudgetController &controller, QWidget *back
 
 QList<ExpenseSheet *> SubscriptionSheet::sheets() const { return {sheet_}; }
 
+int SubscriptionSheet::rowNamed(const BudgetController &controller, const QString &name) {
+    const QVector<SubscriptionRow> rows = controller.subscriptionsScreen(QDate::currentDate()).rows;
+    for (int i = 0; i < rows.size(); ++i)
+        if (rows.at(i).name.compare(name, Qt::CaseInsensitive) == 0) return i;
+    return -1;
+}
+
 QWidget *SubscriptionSheet::buildForm() {
     auto *form = new QWidget;
     const SheetForm sheet = makeSheetForm(form, QStringLiteral("subscriptionForm"),
@@ -117,15 +124,28 @@ bool SubscriptionSheet::showMessage(const QString &text, bool isError) {
 
 void SubscriptionSheet::save() {
     if (!sheet_->acceptsInput()) return;
+    // The row is looked up by the name the sheet opened with, not the number it opened with:
+    // a charge posting since then can reorder the card's rows.
+    const int row = editing_ >= 0 ? rowNamed(controller_, editingName_) : -1;
+    if (editing_ >= 0 && row < 0) return showChanged();
     closeIfDone(controller_.saveSubscription(
-        {editing_, name_->text(), amount_->text(), category_->currentData().toString(), day_->text()},
+        {row, name_->text(), amount_->text(), category_->currentData().toString(), day_->text()},
         QDate::currentDate()));
+}
+
+void SubscriptionSheet::showChanged() {
+    setInlineMessage(feedback_, QStringLiteral("This subscription changed. Close the sheet and open it again."),
+                     true);
+    sheet_->positionPanel();
 }
 
 void SubscriptionSheet::askCancel() {
     if (!sheet_->acceptsInput()) return;
     if (!confirmCancelSubscription(host_, editingName_)) return;
-    closeIfDone(controller_.cancelSubscription(editing_));
+    // Looked up after the question, which runs an event loop in which charges can post.
+    const int row = rowNamed(controller_, editingName_);
+    if (row < 0) return showChanged();
+    closeIfDone(controller_.cancelSubscription(row));
 }
 
 void SubscriptionSheet::closeIfDone(bool done) {

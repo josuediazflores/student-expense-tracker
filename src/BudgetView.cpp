@@ -156,13 +156,18 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     midnightPost_ = new QTimer(this);
     midnightPost_->setSingleShot(true);
     connect(midnightPost_, &QTimer::timeout, this, [this] {
-        postDueSubscriptions();
+        // A post refreshes every screen; with nothing to post, "tomorrow" still turns into
+        // "today" on Home and the Subscriptions card. showScreen would close open pages.
+        if (postDueSubscriptions() == 0) {
+            showHome(controller_.screen());
+            budgetsPage_->refresh();
+        }
         armMidnightPost();
     });
     armMidnightPost();
 }
 
-void BudgetView::postDueSubscriptions() { controller_.postDueSubscriptions(QDate::currentDate()); }
+int BudgetView::postDueSubscriptions() { return controller_.postDueSubscriptions(QDate::currentDate()); }
 
 void BudgetView::armMidnightPost() {
     const QDateTime now = QDateTime::currentDateTime();

@@ -4,6 +4,7 @@
 #include "BudgetPageStack.h"
 #include "ExpenseSheet.h"
 #include "RulesPage.h"
+#include "SubscriptionSheet.h"
 #include "TransactionsPage.h"
 
 namespace {
@@ -188,7 +189,13 @@ TransactionDetailPage::TransactionDetailPage(BudgetController &controller, Budge
     // The charge stays in Expenses, so the page stays on it and shows it without the line.
     connect(cancelSubscription, &QPushButton::clicked, this, [this] {
         if (!confirmCancelSubscription(view_, form_.subscriptionName)) return;
-        saveOwn([this] { return controller_.cancelSubscriptionForExpense(row_); });
+        // Found by name after the question: a charge posting meanwhile can reorder the rows.
+        const int subscriptionRow = SubscriptionSheet::rowNamed(controller_, form_.subscriptionName);
+        if (subscriptionRow < 0) {
+            showMessage(QStringLiteral("This subscription changed. Go back and open the expense again."), true);
+            return;
+        }
+        saveOwn([&] { return controller_.cancelSubscription(subscriptionRow); });
     });
 
     auto *actionsCard = new QWidget;

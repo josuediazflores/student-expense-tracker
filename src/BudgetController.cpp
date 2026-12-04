@@ -2025,17 +2025,23 @@ bool BudgetController::saveSubscription(const SubscriptionEntry &entry, const QD
         const qsizetype index = entry.editing < order.size() ? order.at(entry.editing) : -1;
         if (index >= 0) s.lastChargedMonth = model_.subscriptions().at(index).lastChargedMonth;
         const bool replaced = next.replaceSubscription(index, s, &error);
+        // A new day can make a charge due now; it posts in this save, never through a decision.
+        if (replaced && !chargeDue(next, index, today, &error)) return commitAndShow(false, error, {});
         if (replaced) model_ = std::move(next);
         return commitAndShow(replaced, error,
                              replaced ? QStringLiteral("%1 updated.").arg(model_.subscriptions().at(index).name)
                                       : QString());
     }
     s.lastChargedMonth = subscriptionStartMonth(s.billingDay, today);
-    if (!next.addSubscription(s, &error) ||
-        !chargeDue(next, next.subscriptions().size() - 1, today, &error))
-        return commitAndShow(false, error, {});
+    if (!next.addSubscription(s, &error)) return commitAndShow(false, error, {});
+    const std::optional<int> charged = chargeDue(next, next.subscriptions().size() - 1, today, &error);
+    if (!charged) return commitAndShow(false, error, {});
     model_ = std::move(next);
-    return commitAndShow(true, {}, QStringLiteral("%1 added.").arg(model_.subscriptions().constLast().name));
+    const QString name = model_.subscriptions().constLast().name;
+    return commitAndShow(true, {},
+                         *charged > 0 ? QStringLiteral("%1 added. Today's %2 charge is in Expenses.")
+                                            .arg(name, formatMoney(DecimalCents(*cents)))
+                                      : QStringLiteral("%1 added.").arg(name));
 }
 
 bool BudgetController::removeSubscriptionAndShow(qsizetype index) {
