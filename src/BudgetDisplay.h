@@ -519,7 +519,7 @@ struct DiningScreen {
     DiningChart chart;
     QString diningPlus;     // "45.00"
     QVector<DiningEntryRow> recent;  // at most 10, newest date first (same date: later entry first)
-    QString nextQuarter;    // after the end: "Set up Winter 2027" when a preset follows, else "Set up next quarter"; empty otherwise
+    QString nextQuarter;    // after the end: "Set up Winter 2027" (a Law plan: its next semester) when a preset follows, else "Set up next quarter"; empty otherwise
 };
 
 // Home's dining points card.

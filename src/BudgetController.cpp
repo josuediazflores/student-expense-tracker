@@ -1867,7 +1867,10 @@ DiningScreen BudgetController::diningScreen(const QDate &today) const {
     }
 
     if (ended) {
-        const std::optional<DiningQuarterPreset> preset = diningQuarterPresetFor(today);
+        // A Law plan's next term is the next law semester, not the next quarter.
+        const std::optional<DiningQuarterPreset> preset = q.plan == QStringLiteral("Law")
+                                                              ? diningLawSemesterPresetFor(today)
+                                                              : diningQuarterPresetFor(today);
         screen.nextQuarter = preset ? QStringLiteral("Set up %1").arg(preset->name)
                                     : QStringLiteral("Set up next quarter");
     }
