@@ -211,7 +211,10 @@ ImportSheet::Picker ImportSheet::addPicker(QVBoxLayout *layout, const QString &l
     auto *sample = makeText(QString(), 11, false, true);
     layout->addWidget(sample);
     const Picker picker{box, sample};
-    connect(box, &QComboBox::currentIndexChanged, this, [this, picker] { showSample(picker); });
+    connect(box, &QComboBox::currentIndexChanged, this, [this, picker] {
+        showSample(picker);
+        updateContinue();
+    });
     return picker;
 }
 
@@ -251,6 +254,7 @@ void ImportSheet::chooseCategory(int line, const QString &category) {
     for (ImportPreviewRow &row : preview_.rows) {
         if (row.line != line) continue;
         row.category = category;
+        row.fileCategory.reset();  // the student's pick replaces the file's category
         for (QPushButton *pill : findChildren<QPushButton *>(QStringLiteral("importCategoryPill")))
             if (pill->property("line").toInt() == line)
                 pill->setText(buttonText(category) + QStringLiteral("  ▾"));
@@ -304,6 +308,13 @@ void ImportSheet::fillColumns() {
         choose(box, guesses[i]);
         showSample(pickers[i]);
     }
+    updateContinue();
+}
+
+// Without a date, and an amount or a Money out column, there is nothing to read.
+void ImportSheet::updateContinue() {
+    continue_->setEnabled(columnOf(date_.box) >= 0 &&
+                          (columnOf(amount_.box) >= 0 || columnOf(debit_.box) >= 0));
 }
 
 // With the header turned off the first row is data, so the pickers say "Column 1".
@@ -357,8 +368,13 @@ void ImportSheet::fillList() {
         line->setSpacing(10);
         auto *text = new QVBoxLayout;
         text->setSpacing(2);
-        auto *name = new ElidedLabel(row.name);
-        name->setToolTip(row.name);
+        // A row from the app's own export has no name, so its category is the title.
+        const QString fileCategory = row.fileCategory.value_or(row.category);
+        const QString title =
+            !row.name.isEmpty() ? row.name
+                                : (fileCategory.isEmpty() ? QStringLiteral("Uncategorized") : fileCategory);
+        auto *name = new ElidedLabel(title);
+        name->setToolTip(title);
         text->addWidget(name);
         auto *detail = new ElidedLabel(row.dateText + QStringLiteral(" · ") + row.amount);
         QFont small = detail->font();
@@ -371,7 +387,7 @@ void ImportSheet::fillList() {
                                 QStringLiteral("importCategoryPill"));
         pill->setProperty("choicePill", true);
         pill->setProperty("line", row.line);
-        pill->setAccessibleName(QStringLiteral("Category for %1").arg(row.name));
+        pill->setAccessibleName(QStringLiteral("Category for %1").arg(title));
         connect(pill, &QPushButton::clicked, this,
                 [this, pill, number = row.line] { openCategoryMenu(pill, number); });
         line->addWidget(pill);

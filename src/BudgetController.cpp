@@ -918,12 +918,16 @@ bool BudgetController::resolveDecision(DecisionChoice choice) {
 // On success, saves the change, then shows the new screen and a confirmation, or the save
 // error. A failed save does not undo the change, so the action still succeeds. On failure,
 // nothing is saved and only the error is shown.
-bool BudgetController::commitAndShow(bool succeeded, const QString &error,
-                                     const QString &successMessage, bool successIsWarning) {
-    // Every action ends here, and any action ends a pending question.
+void BudgetController::endPendingQuestions() {
     pending_.reset();
     pendingDelete_.reset();
     pendingDecision_.reset();
+}
+
+bool BudgetController::commitAndShow(bool succeeded, const QString &error,
+                                     const QString &successMessage, bool successIsWarning) {
+    // Every action ends here, and any action ends a pending question.
+    endPendingQuestions();
     if (!succeeded) {
         if (display_) display_->showMessage(error, true);
         return false;
@@ -2169,18 +2173,27 @@ void addRows(ImportPreview &preview, const BudgetModel &model, const CsvImport::
             ++preview.notSpending;
             continue;
         }
+        // The app's own export says "Uncategorized" for an empty category.
+        std::optional<QString> fileCategory;
+        if (layout.category >= 0)
+            fileCategory = row.category.compare(QStringLiteral("Uncategorized"), Qt::CaseInsensitive) == 0
+                               ? QString()
+                               : row.category;
+        // The pill needs a category its menu lists, so any other category shows as Other.
         const QString category =
             ruleCategories().contains(row.category)
                 ? row.category
                 : suggestedCategory(row.name, model.rules(), model.disabledBuiltInRules())
                       .value_or(QStringLiteral("Other"));
-        if (seen.contains(row.date, row.amount, row.name, category)) {
+        const QString &compared = fileCategory ? *fileCategory : category;
+        if (seen.contains(row.date, row.amount, row.name, compared)) {
             ++preview.duplicates;
             continue;
         }
-        seen.add(row.date, row.amount, row.name, category);
+        seen.add(row.date, row.amount, row.name, compared);
         preview.rows.append({row.line, row.date, formatDate(row.date), row.name,
-                             formatMoney(row.amount), plainAmount(row.amount), category});
+                             formatMoney(row.amount), plainAmount(row.amount), category,
+                             fileCategory});
     }
 }
 
@@ -2287,11 +2300,13 @@ ImportResult BudgetController::importCsvRows(const ImportPreview &preview, const
     QString error;
     for (const ImportPreviewRow &row : preview.rows) {
         const std::optional<DecimalCents> amount = DecimalCents::fromDollars(row.amountText);
-        if (amount && seen.contains(row.date, *amount, row.name, row.category)) {
+        // The category the file gave, unless the student picked another in the sheet.
+        const QString category = row.fileCategory ? *row.fileCategory : row.category;
+        if (amount && seen.contains(row.date, *amount, row.name, category)) {
             ++result.duplicates;
             continue;
         }
-        if (!next.addExpense(row.amountText, row.date, row.category, {result.tag}, row.name, note,
+        if (!next.addExpense(row.amountText, row.date, category, {result.tag}, row.name, note,
                              &error)) {
             commitAndShow(false, QStringLiteral("Nothing was imported. Line %1: %2").arg(row.line).arg(error),
                           QString());
@@ -2303,18 +2318,18 @@ ImportResult BudgetController::importCsvRows(const ImportPreview &preview, const
         batch.append({added.date, added.amountCents.toString(), added.name, added.category, added.tags});
     }
 
-    // Undo is offered until the next import.
-    lastImport_.clear();
-    lastImportTag_.clear();
     result.added = static_cast<int>(batch.size());
     result.total = formatMoney(total);
     result.message = importMessage(result);
     if (result.added == 0) {
-        commitAndShow(true, QString(), result.message);
+        // Nothing to save, and the earlier import stays undoable.
+        endPendingQuestions();
+        if (display_) display_->showMessage(result.message, false);
         return result;
     }
     if (!keepIfSaved(std::move(next), QStringLiteral("Your expenses were not imported: ")))
         return ImportResult();
+    // Undo is offered until the next import.
     lastImport_ = batch;
     lastImportTag_ = result.tag;
     result.canUndo = true;
@@ -2356,10 +2371,7 @@ bool BudgetController::undoLastImport() {
 }
 
 bool BudgetController::keepIfSaved(BudgetModel next, const QString &failure) {
-    // Any action ends a pending question, as in commitAndShow.
-    pending_.reset();
-    pendingDelete_.reset();
-    pendingDecision_.reset();
+    endPendingQuestions();
     QString error;
     if (store_ && !store_->save(next, &error)) {
         if (display_) display_->showMessage(failure + error, true);

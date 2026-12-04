@@ -20,7 +20,12 @@ struct Format {
     const char *anyOf = "";             // when set, at least one of these must be there too
     const char *notSpendingTypes = "";  // Type values that are never spending
     const char *spendingType = "";      // when set, rows of any other Type are not spending
+    bool fractionsOfCents = false;      // the amount may have more than two decimals
 };
+
+// The largest amount a row may have: $1,000,000,000, far above any real expense and far below
+// what qint64 cents can hold.
+constexpr qint64 maxAmountCents = 100'000'000'000;
 
 // In the plan's table order. Each signature needs a column no earlier one has, so the first
 // match is the right one: the app's own export and the bank-specific headers share no
@@ -67,8 +72,8 @@ const QVector<Format> &formats() {
 
         Format amex{QStringLiteral("American Express"), Sign::SpendingPositive,
                     "Date,Description,Amount", "Date", "Description", "Amount"};
-        amex.anyOf = "Extended Details,Appears On Your Statement As,Card Member,Account #,"
-                     "Reference,Category,Type";
+        // Only columns other banks do not use: a bare Category or Type is not enough.
+        amex.anyOf = "Extended Details,Appears On Your Statement As,Card Member,Account #,Reference";
 
         // This app's own export: no name column, and its Category is kept.
         Format ownExport{QStringLiteral("SCU Student Budget"), Sign::SpendingPositive,
@@ -77,6 +82,7 @@ const QVector<Format> &formats() {
         ownExport.type = "Type";
         ownExport.category = "Category";
         ownExport.spendingType = "Expense";
+        ownExport.fractionsOfCents = true;  // the export keeps fractions of a cent
 
         return QVector<Format>{chaseCard, chaseChecking, boaChecking, boaCard, wellsFargo,
                                capitalOne, discover, appleCard, amex, ownExport};
@@ -145,6 +151,26 @@ bool isSpending(const DecimalCents &amount, Sign sign) {
     return sign == Sign::SpendingNegative ? amount.isNegative() : !amount.isNegative();
 }
 
+// An optional "(...)" or sign, an optional "$", then digits with optional thousands commas and
+// at most two decimals, or any number of them when fractionsOfCents.
+std::optional<DecimalCents> parseDollars(const QString &text, bool fractionsOfCents) {
+    static const QRegularExpression cents(QStringLiteral(
+        "^(\\()?([+-])?\\$?((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?)(\\))?$"));
+    static const QRegularExpression anyDecimals(QStringLiteral(
+        "^(\\()?([+-])?\\$?((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)(\\))?$"));
+    const QRegularExpressionMatch m = (fractionsOfCents ? anyDecimals : cents).match(text.trimmed());
+    if (!m.hasMatch() || m.captured(1).isEmpty() != m.captured(4).isEmpty()) return std::nullopt;
+    const bool negative = !m.captured(1).isEmpty() || m.captured(2) == QLatin1String("-");
+    const std::optional<DecimalCents> dollars =
+        DecimalCents::fromDollars(m.captured(3).remove(QLatin1Char(',')));
+    if (!dollars) return std::nullopt;
+    return negative ? DecimalCents() - *dollars : *dollars;
+}
+
+DecimalCents magnitude(const DecimalCents &amount) {
+    return amount.isNegative() ? DecimalCents() - amount : amount;
+}
+
 QString cleanName(const QString &text) {
     return text.simplified().left(maxExpenseNameLength).trimmed();
 }
@@ -191,13 +217,17 @@ Row readRow(const QStringList &record, int line, const Layout &layout, const For
         if (debit.isEmpty() && credit.isEmpty()) return bad("no amount");
         if (!debit.isEmpty() && !credit.isEmpty()) return bad("both Debit and Credit are filled");
         amount = parseAmount(debit.isEmpty() ? credit : debit);
-        if (amount && debit.isEmpty()) amount = DecimalCents() - *amount;
+        // Columns picked by hand: the column says money out or in, whatever sign is typed in it.
+        // A known bank's amounts keep their sign, which the format's Sign reads.
+        if (amount && !format) amount = debit.isEmpty() ? DecimalCents() - magnitude(*amount) : magnitude(*amount);
+        else if (amount && debit.isEmpty()) amount = DecimalCents() - *amount;
     } else {
         const QString text = value(layout.amount);
         if (text.isEmpty()) return bad("no amount");
-        amount = parseAmount(text);
+        amount = parseDollars(text, format && format->fractionsOfCents);
     }
     if (!amount) return bad("the amount isn't readable");
+    if (magnitude(*amount) > DecimalCents(maxAmountCents)) return bad("the amount is too large");
     if (*amount == DecimalCents()) return bad("amount is $0.00");
 
     if (!isSpending(*amount, layout.sign)) {
@@ -206,7 +236,7 @@ Row readRow(const QStringList &record, int line, const Layout &layout, const For
         return row;
     }
     row.kind = RowKind::Spending;
-    row.amount = amount->isNegative() ? DecimalCents() - *amount : *amount;
+    row.amount = magnitude(*amount);
     return row;
 }
 
@@ -346,19 +376,7 @@ std::optional<QDate> parseDate(const QString &text) {
     return date;
 }
 
-std::optional<DecimalCents> parseAmount(const QString &text) {
-    // An optional "(...)" or sign, an optional "$", then digits with optional thousands
-    // commas and at most two decimals.
-    static const QRegularExpression amount(QStringLiteral(
-        "^(\\()?([+-])?\\$?((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?)(\\))?$"));
-    const QRegularExpressionMatch m = amount.match(text.trimmed());
-    if (!m.hasMatch() || m.captured(1).isEmpty() != m.captured(4).isEmpty()) return std::nullopt;
-    const bool negative = !m.captured(1).isEmpty() || m.captured(2) == QLatin1String("-");
-    const std::optional<DecimalCents> dollars =
-        DecimalCents::fromDollars(m.captured(3).remove(QLatin1Char(',')));
-    if (!dollars) return std::nullopt;
-    return negative ? DecimalCents() - *dollars : *dollars;
-}
+std::optional<DecimalCents> parseAmount(const QString &text) { return parseDollars(text, false); }
 
 QVector<Row> readRows(const Table &table, const Layout &layout) {
     const Format *format = formatNamed(layout.formatName);

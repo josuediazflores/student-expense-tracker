@@ -170,6 +170,7 @@ private:
     // Subscription indices in the order subscriptionsScreen shows them.
     QVector<qsizetype> shownSubscriptionOrder() const;
     bool removeSubscriptionAndShow(qsizetype index);
+    void endPendingQuestions();
     // A successful action shows successMessage, in error style when it carries a warning.
     bool commitAndShow(bool succeeded, const QString &error, const QString &successMessage,
                        bool successIsWarning = false);

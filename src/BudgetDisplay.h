@@ -6,6 +6,7 @@
 #include <QVector>
 
 #include <array>
+#include <optional>
 
 // View-ready values, so a display never needs a Model type to draw the screen.
 struct BudgetRow {
@@ -595,7 +596,10 @@ struct ImportPreviewRow {
     QString name;
     QString amount;      // "$12.50"
     QString amountText;  // "12.50"
-    QString category;
+    QString category;  // what the pill shows, always one the menu lists
+    // The category the file itself gave (empty for Uncategorized), for a row from the app's own
+    // export. Saved and compared instead of category until the student picks one in the sheet.
+    std::optional<QString> fileCategory;
 };
 
 // What the import sheet shows before anything is saved.

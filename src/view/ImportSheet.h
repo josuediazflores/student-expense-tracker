@@ -63,6 +63,7 @@ private:
     void fillColumns();
     void fillList();
     void relabelColumns();
+    void updateContinue();
     void showSample(const Picker &picker);
     void openCategoryMenu(QPushButton *pill, int line);
     QString columnTitle(int column) const;
