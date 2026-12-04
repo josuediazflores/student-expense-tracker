@@ -1,6 +1,6 @@
 # Specifications
 
-This document describes how SCU Student Budget meets the requirements in [REQUIREMENTS.md](REQUIREMENTS.md). Sections marked **Planned** describe MVP work that the walking skeleton does not include yet.
+SCU Student Budget tracks purchases against category budgets. Students can also plan around monthly income and fixed bills. The [user requirements](REQUIREMENTS.md) describe the budgeting needs behind these features and proposals for later releases.
 
 ## Platform
 
@@ -17,7 +17,7 @@ The app follows the model-view-controller pattern.
 
 | Component | File | Responsibility |
 | --- | --- | --- |
-| Model | `src/BudgetModel.*` | Stores budgets and expenses, enforces validation rules, and calculates totals. It does not depend on Qt Widgets, the view, or the controller, so it can be unit tested on its own. |
+| Model | `src/BudgetModel.*` | Holds budgets, expenses, and the optional income plan, validates entries, and calculates totals. It does not depend on Qt Widgets, the view, or the controller, so it can be unit tested on its own. |
 | Exact money | `src/DecimalCents.*` | An exact decimal number of cents used for spending and remaining balances. It adds, subtracts, and compares decimal digits directly, so fractional cents are never rounded or lost to floating-point error. |
 | Controller | `src/BudgetController.*` | Receives raw input from the view, coordinates model actions and persistence, and pushes view-ready screens and messages through `BudgetDisplay`. |
 | Display interface | `src/BudgetDisplay.h` | Holds view-ready screen data and the interface used by the controller to update the view. |
@@ -33,9 +33,9 @@ The test executable links the Model, Controller, Store, Qt Core, and Qt SQL, but
 
 Budget amounts are stored as whole cents in a signed 64-bit integer (`qint64`). For example, $12.50 is stored as `1250`.
 
-Total spending and remaining budget are stored as `DecimalCents`, which keeps fractional cents exactly. For example, $12.345 is stored as `1234.5` cents. `DecimalCents::toString()` returns the value in cents as text, and a `DecimalCents` can be compared directly with a whole number of cents.
+The model represents total spending and remaining budget as `DecimalCents`, which keeps fractional cents exactly. For example, $12.345 is stored as `1234.5` cents. `DecimalCents::toString()` returns the value in cents as text, and a `DecimalCents` can be compared directly with a whole number of cents.
 
-Neither type uses floating-point numbers, so totals never pick up rounding errors.
+The model uses integer and decimal arithmetic to calculate these totals.
 
 ### Budget
 
@@ -50,6 +50,12 @@ Neither type uses floating-point numbers, so totals never pick up rounding error
 
 Each expense is stored as a record with an exact amount, date, optional category, and a list of tags. Tags are trimmed, non-empty, no longer than 16 Qt text units, and unique without regard to case for each expense. The entry field prevents typing or pasting beyond the limit; the model also rejects overlong tags. Tags are separate from the category, do not affect budget calculations, and are saved with the expense. Expenses without a category are shown as Uncategorized.
 
+### Monthly income and fixed bills
+
+The monthly plan can hold an income amount, any number of fixed bills, or both. Income and bill amounts must be nonnegative amounts in whole cents. Each bill with an amount needs a name. The app trims each name and omits form rows whose amount is blank. It rejects a list whose total exceeds the 64-bit integer limit.
+
+The app prompts for the plan after the first budget is created. Skipping saves an empty plan so the prompt stays dismissed after a restart. The student can enter or revise the plan from **Budgets** at any time.
+
 ## Business rules
 
 ### Adding a budget
@@ -61,6 +67,7 @@ Each expense is stored as a record with an exact amount, date, optional category
 3. End date is before start date: "End date cannot be before start date."
 4. Category is empty or only spaces: "Choose a category."
 5. Adding the amount would overflow the combined total: "Total budget is too large."
+6. Another budget with the same category covers at least one of the same days. The comparison ignores case and surrounding spaces. The app can still load overlapping budgets saved by earlier versions.
 
 On success, `error` is cleared.
 
@@ -68,11 +75,15 @@ On success, `error` is cleared.
 
 `Budget::amountPerDay()` returns the budget amount in dollars divided by the number of days in its period. The count includes both the start and end dates, so a budget from October 1 to October 31 covers 31 days and a single-day budget keeps its full amount.
 
+Home also calculates a spending allowance for each active budget. It subtracts matching expenses from the budget and divides what is left by the number of days from today through the end date, rounding down to the cent. A fully spent or overspent budget contributes $0.00. Home adds these allowances to show how much the student can spend today.
+
 ### Totals
 
 - Total budget is the sum of every saved budget's amount.
 - Total spending is the sum of every accepted expense.
 - Remaining budget is total budget minus total spending. It can be negative, including by a fraction of a cent, when the user overspends.
+- A purchase counts toward a particular budget when its category matches, ignoring case, and its date falls between that budget’s start and end dates, inclusive. Deleting a budget preserves its purchases in expense history and in total spending.
+- When income is entered, **Monthly plan** shows income minus fixed bills, then subtracts all expenses dated in the current calendar month to show what is left this month. For example, $1,200 of income, $850 in bills, and $60 in purchases leaves $290. This calculation is separate from category budget balances.
 
 ### Adding an expense
 
@@ -87,26 +98,36 @@ On success, `error` is cleared.
 
 ## User interface
 
-### Current screen
-
-The main window, titled "SCU Student Budget," contains:
-
-- A budget form with a category drop-down (Meal plan, Groceries, Dining out, Transport, School supplies, Other), a dollar amount field, and start and end date pickers. The start date defaults to today and the end date to one month later. Budgets can be added, updated, or deleted after confirmation.
-- An expense form with a category drop-down that defaults to Uncategorized, a dollar amount field, a date picker defaulting to today, and an Add tag button. Added tags appear as bubbles in their own area and are cleared after a successful expense save. Expenses can be saved and deleted after confirmation.
+- A budget form with a category drop-down (Meal plan, Groceries, Dining out, Transport, School supplies, Other), a dollar amount field, and start and end date pickers. The start date defaults to today and the end date to one month later. Students can add and edit budgets. Deleting a budget requires confirmation.
+- An expense form with a category drop-down that defaults to Uncategorized, a dollar amount field, a date picker defaulting to today, and an Add tag button. Added tags appear as bubbles in their own area and are cleared after a successful expense save. Saving records the purchase. Deleting an expense from history requires confirmation.
 - Recent activity, expense history, and budget transactions show as many full tag pills as fit, followed by a **Show tags** button when additional tags are hidden. The button opens the full tag list. Selecting an expense in history enables editing its amount, date, category, and tags. Clicking a tag in the editor opens a prefilled text dialog to change it; hovering the chip highlights it, while hovering its remove control highlights only the **×**. Tags can also be added or removed, and saving replaces the full tag list.
 - Expense history has a live, case-insensitive partial-text search across tags and category toggles for budgets active today. **Uncategorized** and **No active budget** have separate toggles. All toggles are selected by default; **Select all** and **Deselect all** switch them together. Search and category filters apply together.
 - Expense history has optional inclusive minimum and maximum amount fields. Blank means unbounded. Values use non-negative plain decimal dollars and compare exactly without floating-point rounding; malformed input and a minimum greater than the maximum display inline validation feedback.
 - Expense history date filters provide **Any year**, **Any month**, and **Any day** defaults. Year options come from dates in the history; every month and day is always available, and each component filters independently. **Reset dates** clears only the date filters. Date, amount, tag search, and category filters apply together.
-- Labels for total budget, total spending, and remaining budget. A negative remaining budget is shown with a minus sign.
-- A budget table with Category, Total, Period, and Per day columns.
+- Home shows the remaining budget, daily allowance, recent purchases, and a weekly spending chart covering the last 28 days. Selecting a week shows spending for each of its seven days.
+- Budgets shows a monthly plan card for income and fixed bills and cards for category budgets. Opening a budget shows its period, planned spending per day, amount spent, balance, and matching purchases. Each budget shows a warning at 80% spent and an overspending warning when spending exceeds its amount.
 - A newest-first expense history. Selecting an entry enables editing its amount, date, category, and tags. Clicking a tag opens a prefilled editor; a separate control removes it. Saving replaces the selected record, preserves fractional cents, and recalculates the affected budgets. Cancel discards the draft.
+- Settings can export budgets and expenses to CSV, including tags, or clear the saved budgets, expenses, income, and fixed bills.
 - Feedback messages for rejected actions, successful changes, and persistence failures. Duplicate overlapping budgets for the same category prompt the user to update the existing budget, choose another category, or cancel.
 
 ## Persistence
 
-The app stores budgets and expenses in `budget.sqlite` in the per-user application data folder. It loads the data at startup and saves successful changes transactionally. A lock file prevents two app instances from writing the same database at once. If loading fails, the store refuses to overwrite the saved file.
+The app reads `budget.sqlite` from the per-user application data folder on startup and saves changes in a single SQLite transaction. It holds a lock on the file while open. A failed load prevents subsequent saves from overwriting unreadable data. If a save fails, the app reports the error and the last committed data stays on disk.
 
-The database schema is versioned. Version 1 databases are backed up before adding category and tags columns; version 2 databases gain the tags column transactionally. Tags are stored as a JSON string list. The version 1 backup uses `budget.sqlite.v1-backup.sqlite` when available; if that name already exists, a timestamped name is used instead. An existing backup is never overwritten.
+The [ER diagram](docs/diagrams/er-diagram.pdf) shows the four tables defined in [BudgetStore.cpp](src/BudgetStore.cpp). The schema declares no foreign keys. The app matches purchases to budgets by category and date, and reads the fixed bills as one list for the current monthly plan.
+
+The diagram uses entity-specific labels for the primary keys. `budget_id`, `expense_id`, and `fixed_bill_id` each correspond to the `position` column in their respective tables. A record’s position can change when an earlier item is deleted. `income_plan_id` corresponds to `income_plan.id`, which always equals `1` for a saved plan.
+
+| Table | SQLite columns | How the app uses the records |
+| --- | --- | --- |
+| `budgets` | `position INTEGER PRIMARY KEY`, `category TEXT`, `amount_cents INTEGER`, `start_date TEXT`, `end_date TEXT` | Each budget has a nonempty category, a whole-cent amount, and an inclusive date range. |
+| `expenses` | `position INTEGER PRIMARY KEY`, `amount_dollars TEXT`, `date TEXT`, `category TEXT`, `tags TEXT` | Dollar text preserves fractional cents. An empty category means Uncategorized. Tags are a JSON array of strings with a default of `[]`. |
+| `income_plan` | `id INTEGER PRIMARY KEY`, `monthly_income_cents INTEGER` | The only permitted ID is `1`. An absent row means setup is unanswered. A saved row with `NULL` income means the student entered no regular income. |
+| `fixed_bills` | `position INTEGER PRIMARY KEY`, `name TEXT`, `amount_cents INTEGER` | Each row records one recurring monthly bill in whole cents. Its position preserves entry order. |
+
+All non-key columns are required except `monthly_income_cents`. Dates are stored as `yyyy-MM-dd`. On save, the store numbers budgets, expenses, and bills from zero within their respective lists. When the student skips setup, it saves the plan row with `NULL` income and an empty bill list.
+
+The current `PRAGMA user_version` is **3**. Before upgrading a version 1 or 2 file, the app makes a backup named `budget.sqlite.v1-backup.sqlite` or `budget.sqlite.v2-backup.sqlite`. If the name already exists, it chooses a timestamped name. The version 1 upgrade adds expense category and tags. The version 2 upgrade adds tags. Each upgrade commits only after all saved records load successfully. The store creates the two income and bill tables if needed when opening the database, without changing version 3.
 
 ## Testing
 
@@ -117,6 +138,10 @@ cmake -B build
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+Persistence and monthly-plan behavior are covered by [store tests](tests/test_budget_store.cpp), [migration tests](tests/test_schema_v2.cpp), and [income setup tests](tests/test_income_setup.cpp). The suite also checks [deletion across restarts](tests/test_delete_persistence.cpp), [daily allowances](tests/test_daily_allowance.cpp), and [weekly spending totals](tests/test_budget_controller.cpp).
+
+The table lists selected unit tests from the original implementation.
 
 | Test file | Author | Covers |
 | --- | --- | --- |
