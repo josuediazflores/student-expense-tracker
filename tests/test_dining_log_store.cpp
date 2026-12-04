@@ -649,3 +649,29 @@ TEST_CASE("saving an empty model clears adjustments and prepaid expenses from th
     CHECK(loaded.diningEntries().isEmpty());
     CHECK(loaded.diningQuarters().isEmpty());
 }
+
+TEST_CASE("a pre-feature file with lower case meal plan and upper case MEAL PLAN loads renamed to Dining points") {
+    TempDir tmp;
+    REQUIRE(rawExec(tmp.path(), [] {
+        QStringList sql = oldSchema();
+        sql += QStringList{
+            "INSERT INTO budgets VALUES(0, 'MEAL PLAN', 25000, '2026-09-21', '2026-12-11')",
+            "INSERT INTO expenses VALUES(0, '40', '2026-10-05', 'meal plan', '[]', 'Benson', '')",
+            "INSERT INTO dining_quarters VALUES(0, 'Fall 2026', 'Preferred', '2026-09-21',"
+            " '2026-12-11', 261700, 0, 0)",
+            "PRAGMA user_version = 4",
+        };
+        return sql;
+    }()));
+
+    const BudgetModel model = reopen(tmp.path());
+
+    REQUIRE(model.expenses().size() == 1);
+    CHECK(model.expenses().at(0).category == "Dining points");
+    CHECK(model.expenses().at(0).paidWith == ExpensePayment::DiningPoints);
+    REQUIRE(model.budgets().size() == 1);
+    CHECK(model.budgets().at(0).category == "Dining points");
+    CHECK(model.budgets().at(0).amountCents == 25000);
+    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM expenses WHERE lower(category) = 'meal plan'") == 0);
+    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM budgets WHERE lower(category) = 'meal plan'") == 0);
+}

@@ -730,3 +730,130 @@ TEST_CASE("a Dining points expense is still there after the file is reopened") {
     CHECK(reloaded.diningEntries().at(0).kind == DiningEntryKind::Adjustment);
     CHECK(reloaded.diningEntries().at(0).cents == -1700);  // 2,500.00 - 2,517.00 = -17.00
 }
+
+TEST_CASE("a rule that changes existing expenses to Dining points makes them points that leave spending") {
+    // 30.00 and 20.00 on Dec 2 in Groceries: 2,617.00 points and 60.00 spent with the 10.00 Cellar
+    // one. The rule moves the two Trader expenses: 2,617.00 - 50.00 = 2,567.00 points, 10.00 spent.
+    Wired w;
+    addQuarter(w.model);
+    REQUIRE(w.controller.addExpense("30", d(2026, 12, 2), "Groceries", {}, "Trader one"));
+    REQUIRE(w.controller.addExpense("20", d(2026, 12, 2), "Groceries", {}, "Trader two"));
+    REQUIRE(w.controller.addExpense("10", d(2026, 12, 2), "Groceries", {}, "Cellar"));
+    CHECK(diningOf(w).pointsLeft == "2,617.00");
+    CHECK(w.controller.screen().totalSpending == "$60.00");
+
+    REQUIRE(w.controller.addRule("Trader", "Dining points", true));
+    CHECK_FALSE(w.lastWasError());
+    CHECK(diningOf(w).pointsLeft == "2,567.00");
+    CHECK(w.controller.screen().totalSpending == "$10.00");
+    CHECK(w.controller.expenseForm(rowOf(w.controller, "Trader one"))->paidWith == PaidWith::DiningPoints);
+    CHECK(w.controller.expenseForm(rowOf(w.controller, "Trader two"))->paidWith == PaidWith::DiningPoints);
+    CHECK(w.controller.expenseForm(rowOf(w.controller, "Cellar"))->paidWith == PaidWith::Card);
+}
+
+TEST_CASE("a rule that moves a Dining points expense to another category makes it a card expense that counts") {
+    // 30.00 in Dining points on Dec 2: 2,587.00 points and 0.00 spent. The rule moves it to
+    // Groceries: 2,617.00 points back and 30.00 spent.
+    Wired w;
+    addQuarter(w.model);
+    REQUIRE(addPoints(w, "30", "Trader", d(2026, 12, 2)));
+    CHECK(diningOf(w).pointsLeft == "2,587.00");
+    CHECK(w.controller.screen().totalSpending == "$0.00");
+
+    REQUIRE(w.controller.addRule("Trader", "Groceries", true));
+    CHECK_FALSE(w.lastWasError());
+    CHECK(diningOf(w).pointsLeft == "2,617.00");
+    CHECK(w.controller.screen().totalSpending == "$30.00");
+    CHECK(w.controller.expenseForm(rowOf(w.controller, "Trader"))->paidWith == PaidWith::Card);
+    CHECK(w.model.expenses().at(0).category == "Groceries");
+}
+
+// ---- Editing keeps the payment when the category does not change ----------------------------------
+
+TEST_CASE("editing the note of a stored 12.345 Dining points card expense saves and keeps it Card") {
+    // A pre-feature file with a 12.345 Meal plan expense: the migration renames it to Dining
+    // points and leaves it Card (a fraction of a cent cannot be points). Changing only its note
+    // is not a move into points, so the whole cents rule does not apply and it stays Card.
+    TempDir tmp;
+    REQUIRE(rawExec(tmp.path(), {
+        "CREATE TABLE budgets(position INTEGER PRIMARY KEY, category TEXT NOT NULL,"
+        " amount_cents INTEGER NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL)",
+        "CREATE TABLE expenses(position INTEGER PRIMARY KEY, amount_dollars TEXT NOT NULL,"
+        " date TEXT NOT NULL, category TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',"
+        " name TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE category_rules(position INTEGER PRIMARY KEY, match_text TEXT NOT NULL,"
+        " category TEXT NOT NULL)",
+        "CREATE TABLE app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "CREATE TABLE income_plan(id INTEGER PRIMARY KEY, monthly_income_cents INTEGER)",
+        "CREATE TABLE fixed_bills(position INTEGER PRIMARY KEY, name TEXT NOT NULL,"
+        " amount_cents INTEGER NOT NULL, due_day INTEGER)",
+        "CREATE TABLE dining_quarters(position INTEGER PRIMARY KEY, name TEXT NOT NULL,"
+        " plan TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL,"
+        " starting_cents INTEGER NOT NULL, carried_cents INTEGER NOT NULL,"
+        " set_aside_cents INTEGER NOT NULL)",
+        "CREATE TABLE dining_entries(position INTEGER PRIMARY KEY, wallet TEXT NOT NULL,"
+        " kind TEXT NOT NULL, entry_date TEXT NOT NULL, cents INTEGER NOT NULL,"
+        " place TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE subscriptions(position INTEGER PRIMARY KEY, name TEXT NOT NULL,"
+        " amount_cents INTEGER NOT NULL, category TEXT NOT NULL DEFAULT '',"
+        " billing_day INTEGER NOT NULL, last_charged_month TEXT NOT NULL)",
+        "INSERT INTO expenses VALUES(0, '12.345', '2026-12-02', 'Meal plan', '[]', 'Late snack', '')",
+        "PRAGMA user_version = 4",
+    }));
+    {
+        auto store = std::make_unique<BudgetStore>(tmp.path());
+        BudgetModel model;
+        BudgetController controller(model);
+        LinkedFake display;
+        controller.setStore(store.get());
+        controller.setDisplay(&display);
+        REQUIRE(controller.loadSaved());
+        REQUIRE(model.expenses().size() == 1);
+        REQUIRE(model.expenses().at(0).category == "Dining points");
+        REQUIRE(model.expenses().at(0).paidWith == ExpensePayment::Card);
+        const QString spendingBefore = controller.screen().totalSpending;
+        const int row = rowOf(controller, "Late snack");
+        REQUIRE(row >= 0);
+
+        const bool saved = controller.updateExpense(row, "12.345", d(2026, 12, 2), "Dining points", {},
+                                                    "Late snack", "late night");
+        CHECK(saved);
+        REQUIRE(model.expenses().size() == 1);
+        CHECK(model.expenses().at(0).note == "late night");
+        CHECK(model.expenses().at(0).category == "Dining points");
+        CHECK(model.expenses().at(0).paidWith == ExpensePayment::Card);
+        CHECK(controller.screen().totalSpending == spendingBefore);
+        CHECK(controller.expenseForm(row)->paidWith == PaidWith::Card);
+        if (!display.messages.empty())
+            CHECK(display.messages.back().first != "Dining points use whole cents, like 12.50.");
+        controller.setStore(nullptr);
+    }
+    const BudgetModel reloaded = reopen(tmp.path());
+    REQUIRE(reloaded.expenses().size() == 1);
+    CHECK(reloaded.expenses().at(0).note == "late night");
+    CHECK(reloaded.expenses().at(0).paidWith == ExpensePayment::Card);
+}
+
+TEST_CASE("the eight argument edit switches a Dining points expense to Dining Plus and back") {
+    // 30.00 on Dec 3 with a 100.00 top-up on Dec 1: points 2,587.00 and Dining Plus 100.00.
+    // Dining Plus takes the 30.00 (points 2,617.00, Dining Plus 70.00), then points take it back.
+    Wired w;
+    addQuarter(w.model);
+    addTopUpEntry(w.model, d(2026, 12, 1), 10000);
+    REQUIRE(addPoints(w, "30", "Benson"));
+    const int row = rowOf(w.controller, "Benson");
+    REQUIRE(row >= 0);
+    CHECK(w.controller.expenseForm(row)->paidWith == PaidWith::DiningPoints);
+
+    REQUIRE(w.controller.updateExpense(row, "30", kToday, "Dining points", {}, "Benson", "", true));
+    CHECK(w.model.expenses().at(0).paidWith == ExpensePayment::DiningPlus);
+    CHECK(w.controller.expenseForm(row)->paidWith == PaidWith::DiningPlus);
+    CHECK(diningOf(w).pointsLeft == "2,617.00");
+    CHECK(diningOf(w).diningPlus == "70.00");
+
+    REQUIRE(w.controller.updateExpense(row, "30", kToday, "Dining points", {}, "Benson", "", false));
+    CHECK(w.model.expenses().at(0).paidWith == ExpensePayment::DiningPoints);
+    CHECK(w.controller.expenseForm(row)->paidWith == PaidWith::DiningPoints);
+    CHECK(diningOf(w).pointsLeft == "2,587.00");
+    CHECK(diningOf(w).diningPlus == "100.00");
+}
