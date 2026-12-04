@@ -361,3 +361,95 @@ TEST_CASE("BarChart: bar tops are rounded and bottoms sit flat on the baseline")
     CHECK(image.pixelColor(left, bottom) == QColor("#ff0000"));
     CHECK(image.pixelColor(right, bottom) == QColor("#ff0000"));
 }
+
+namespace {
+// How many reference-colored (magenta, also when blended with the background) pixels sit in
+// the box x0..x1, y0..y1 of a line chart's grabbed image.
+int magentaPixels(const QImage &image, int x0, int x1, int y0, int y1) {
+    int count = 0;
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) {
+            const QColor c = image.pixelColor(x, y);
+            if (c.red() - c.green() > 40 && c.blue() - c.green() > 40) ++count;
+        }
+    return count;
+}
+
+LineChartData pointsData() {
+    LineChartData data;
+    data.dayCount = 30;
+    data.values = {900, 800, 700};
+    data.top = 1000;
+    data.topTick = "1,000";
+    data.middleTick = "500";
+    data.firstLabel = "Jan 4";
+    data.lastLabel = "Feb 2";
+    return data;
+}
+
+// The box the gridlines span: the plot.
+struct PlotBox {
+    int left, right, top, bottom;
+};
+PlotBox plotBox(const QImage &image, const QColor &gridColor) {
+    PlotBox box{image.width(), -1, image.height(), -1};
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (image.pixelColor(x, y) == gridColor) {
+                box.left = qMin(box.left, x);
+                box.right = qMax(box.right, x);
+                box.top = qMin(box.top, y);
+                box.bottom = qMax(box.bottom, y);
+            }
+    return box;
+}
+}  // namespace
+
+TEST_CASE("LineChart: a falling reference starts at the top left and ends at the bottom right") {
+    const QColor gridColor("#dcdce3");
+    LineChart chart;
+    chart.setColors(QColor("#257de0"), QColor("#9a9aa5"), gridColor, QColor("#ff00ff"));
+    chart.resize(300, 240);
+    chart.show();
+    LineChartData data = pointsData();
+    data.reference = 0;          // ends at 0 on the last day...
+    data.referenceStart = 1000;  // ...from the full 1,000 on the first
+    chart.setData(data);
+    QApplication::processEvents();
+
+    const QImage image = chart.grab().toImage();
+    const PlotBox plot = plotBox(image, gridColor);
+    REQUIRE(plot.right > plot.left);
+    REQUIRE(plot.bottom > plot.top);
+    const int width = plot.right - plot.left;
+    const int midY = plot.top + (plot.bottom - plot.top) / 2;
+    const int leftEdge = plot.left + width / 5;    // the first fifth of the plot
+    const int rightEdge = plot.right - width / 5;  // the last fifth
+
+    // Near the left the dashed line is high; near the right it is low.
+    CHECK(magentaPixels(image, plot.left, leftEdge, plot.top, midY) > 0);
+    CHECK(magentaPixels(image, plot.left, leftEdge, midY + 1, plot.bottom) == 0);
+    CHECK(magentaPixels(image, rightEdge, plot.right, midY + 1, plot.bottom) > 0);
+    CHECK(magentaPixels(image, rightEdge, plot.right, plot.top, midY) == 0);
+}
+
+TEST_CASE("LineChart: a reference with no start still rises from the bottom left") {
+    const QColor gridColor("#dcdce3");
+    LineChart chart;
+    chart.setColors(QColor("#257de0"), QColor("#9a9aa5"), gridColor, QColor("#ff00ff"));
+    chart.resize(300, 240);
+    chart.show();
+    LineChartData data = pointsData();
+    data.reference = 1000;  // referenceStart stays 0: from 0 up to 1,000
+    chart.setData(data);
+    QApplication::processEvents();
+
+    const QImage image = chart.grab().toImage();
+    const PlotBox plot = plotBox(image, gridColor);
+    REQUIRE(plot.right > plot.left);
+    const int width = plot.right - plot.left;
+    const int midY = plot.top + (plot.bottom - plot.top) / 2;
+    CHECK(magentaPixels(image, plot.left, plot.left + width / 5, midY + 1, plot.bottom) > 0);
+    CHECK(magentaPixels(image, plot.left, plot.left + width / 5, plot.top, midY) == 0);
+    CHECK(magentaPixels(image, plot.right - width / 5, plot.right, plot.top, midY) > 0);
+}
