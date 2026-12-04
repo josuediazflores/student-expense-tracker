@@ -10,11 +10,6 @@ namespace {
 // Where the end date starts when no SCU quarter holds today: about a quarter's length.
 constexpr int kDefaultCustomDays = 80;
 
-// The helper under the quarter money; the Budgets card's prompt says the same.
-const QString kQuarterHelp = QStringLiteral(
-    "Your financial aid refund, your allowance, or the most you want to spend this quarter. "
-    "Bills come out of it, and the rest is spread over the quarter's weeks.");
-
 // A large "$ 0.00" field on a gray card, like the expense sheet's amount. label gets the title.
 QWidget *makeAmountCard(const QString &cardName, const QString &title, QLineEdit *field,
                         QLabel **label) {
@@ -272,29 +267,33 @@ MonthSetupSheet::MonthSetupSheet(BudgetController &controller, QWidget *backgrou
     });
 }
 
-void MonthSetupSheet::open(QWidget *source, bool firstRun, QWidget *afterSave, const QDate &month) {
+void MonthSetupSheet::open(QWidget *source, bool firstRun, QWidget *afterSave, const QDate &month,
+                           bool quarterPlan) {
     if (sheet_->isVisible()) return;
     firstRun_ = firstRun;
     afterSave_ = afterSave;
     month_ = month.isValid() ? month : QDate::currentDate();
     const MonthPlanForm form = controller_.monthPlanForm();
-    quarter_ = form.quarter;
-    needsDates_ = form.quarter && form.needsDates;
+    quarter_ = quarterPlan && form.quarter;
+    needsDates_ = quarter_ && form.needsDates;
     const QString title = quarter_ ? QStringLiteral("Set up your quarter") : QStringLiteral("Set up your month");
     const QString moneyName = quarter_ ? QStringLiteral("Quarter money") : QStringLiteral("Monthly money");
     title_->setText(title);
     sheet_->setAccessibleName(title);
     moneyLabel_->setText(moneyName);
     money_->setAccessibleName(QStringLiteral("%1 ($)").arg(moneyName));
-    help_->setText(quarter_ ? kQuarterHelp
+    help_->setText(quarter_ ? form.quarterHelp
                             : QStringLiteral("This can be your income, your allowance, or the most you "
                                              "want to spend this month."));
     quarterTitle_->setText(form.quarterTitle);
     quarterTitle_->setVisible(quarter_ && !form.quarterTitle.isEmpty());
     dates_->setVisible(needsDates_);
     const QDate today = QDate::currentDate();
-    start_->setDate(form.customStart.isValid() ? form.customStart : today);
-    end_->setDate(form.customEnd.isValid() ? form.customEnd : today.addDays(kDefaultCustomDays));
+    // Saved dates that do not include today would only show the "These dates ended" line.
+    const bool savedIncludeToday =
+        form.customStart.isValid() && form.customStart <= today && today <= form.customEnd;
+    start_->setDate(savedIncludeToday ? form.customStart : today);
+    end_->setDate(savedIncludeToday ? form.customEnd : today.addDays(kDefaultCustomDays));
     money_->setText(quarter_ ? form.quarterMoney : form.monthlyMoney);
     // Suggested names cost nothing: a bill left without an amount is not saved.
     bills_->setBills(firstRun && form.bills.isEmpty()

@@ -165,7 +165,7 @@ QWidget *BudgetView::makeBudgetsPage() {
         {[this](int row, QPushButton *source) { openBudgetOverview(row, source, true); },
          [this] { openBudgetEditor(-1); },
          [this](QWidget *source, const QDate &month) {
-             monthSetup_->open(source, false, nullptr, month);
+             monthSetup_->open(source, false, nullptr, month, true);
          },
          [this](int row, QWidget *source) { subscriptionSheet_->openEdit(source, row); },
          [this](QWidget *source) { subscriptionSheet_->openAdd(source); }});
@@ -506,7 +506,9 @@ void BudgetsPage::fillPlan(const BudgetMonthScreen &screen) {
     planPeriods_->button(int(quarter ? BudgetPeriodKind::Quarter : BudgetPeriodKind::Monthly))
         ->setChecked(true);
     planHeading_->setText(quarter ? QStringLiteral("Quarter money") : QStringLiteral("Monthly money"));
-    const bool hasPlan = quarter ? !screen.quarterMoney.isEmpty() : screen.hasPlan;
+    // The prompt says "Choose Set up", so the button reads Set up while the prompt shows.
+    const bool hasPlan = quarter ? !screen.quarterMoney.isEmpty() && screen.quarterPrompt.isEmpty()
+                                 : screen.hasPlan;
     planEdit_->setText(hasPlan ? QStringLiteral("Edit") : QStringLiteral("Set up"));
     planEdit_->setAccessibleName(quarter ? (hasPlan ? QStringLiteral("Edit quarter plan")
                                                     : QStringLiteral("Set up your quarter"))

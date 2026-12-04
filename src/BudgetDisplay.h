@@ -421,6 +421,7 @@ struct MonthPlanForm {
     // The quarter fields, as of the day the sheet opens.
     bool quarter = false;          // the sheet opens in quarter mode
     QString quarterMoney;          // plain dollars "3000.00"; empty when none
+    QString quarterHelp;           // the helper under the quarter money
     QString quarterTitle;          // as on the card; empty when dates are needed
     bool needsDates = false;       // no calendar quarter holds today: show Starts and Ends
     QDate customStart, customEnd;  // the saved custom dates, or null

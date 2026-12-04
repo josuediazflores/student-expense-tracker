@@ -68,6 +68,11 @@ QString monthDay(const QDate &date) {
     return QLocale(QLocale::English, QLocale::UnitedStates).toString(date, QStringLiteral("MMM d"));
 }
 
+// The helper under the quarter money, on the Budgets card's prompt and in the quarter sheet.
+const QString kQuarterHelp = QStringLiteral(
+    "Your financial aid refund, your allowance, or the most you want to spend this quarter. "
+    "Bills come out of it, and the rest is spread over the quarter's weeks.");
+
 QString points(qint64 cents) {
     return formatMoney(DecimalCents(cents)).remove(QLatin1Char('$'));
 }
@@ -1624,9 +1629,7 @@ BudgetMonthScreen BudgetController::budgetMonthScreen(int year, int month,
             screen.weekLeftNegative = week->leftThisWeekCents.isNegative();
         } else if (!period.quarterMoneyCents) {
             screen.quarterPrompt = QStringLiteral("Add your quarter money");
-            screen.quarterPromptHint = QStringLiteral(
-                "Your financial aid refund, your allowance, or the most you want to spend this "
-                "quarter. Bills come out of it, and the rest is spread over the quarter's weeks.");
+            screen.quarterPromptHint = kQuarterHelp;
         } else {
             const QVector<BudgetQuarter> calendar = calendarBudgetQuarters();
             screen.quarterPrompt = QStringLiteral("Set your quarter dates");
@@ -1662,6 +1665,7 @@ MonthPlanForm BudgetController::monthPlanForm(const QDate &today) const {
     MonthPlanForm form{saved.monthlyMoney, saved.bills};
     const BudgetPeriodPlan &period = model_.periodPlan();
     form.quarter = period.kind == BudgetPeriodKind::Quarter;
+    form.quarterHelp = kQuarterHelp;
     if (period.quarterMoneyCents) form.quarterMoney = plainDollars(*period.quarterMoneyCents);
     // Only a calendar quarter spares the student the dates; saved ones just fill the fields.
     if (const std::optional<BudgetQuarter> calendar = budgetQuarterFor(BudgetPeriodPlan(), today))
@@ -1688,7 +1692,8 @@ bool BudgetController::saveMonthPlan(const MonthPlanEntry &entry) {
     if (!next.setIncomePlan(*plan, &error)) return commitAndShow(false, error, {});
     const QString message = entry.quarter ? QStringLiteral("Quarter plan saved.")
                                           : QStringLiteral("Monthly plan saved.");
-    auto decision = decidePlanChange(model_, next, message);
+    // Quarter mode budgets by quarter and hides the monthly Left to budget, so nothing to ask.
+    auto decision = entry.quarter ? std::nullopt : decidePlanChange(model_, next, message);
     return saveOrAsk(std::move(next), std::move(decision), message);
 }
 
@@ -1702,13 +1707,18 @@ QuarterPreview BudgetController::previewQuarter(const QString &moneyText,
     if (!money || !billsCents) return {};
 
     std::optional<BudgetQuarter> quarter = budgetQuarterFor(BudgetPeriodPlan(), today);
-    if (!quarter) {
+    const bool typedDates = !quarter;
+    if (typedDates) {
         BudgetPeriodPlan typed;
         typed.customStart = customStart;
         typed.customEnd = customEnd;
         // The model's own rules decide whether the typed dates can be saved.
         if (!customStart.isValid() || !BudgetModel().setPeriodPlan(typed)) return {};
         quarter = BudgetQuarter{QStringLiteral("your dates"), customStart, customEnd, true};
+        if (customEnd < today)
+            return {QStringLiteral("These dates ended %1. Pick dates that include today.")
+                        .arg(monthDay(customEnd)),
+                    {}, true};
     }
     // billsTotalCents is whole cents that fit in qint64, so its text is a whole number.
     const qint64 prorated =
@@ -1724,6 +1734,9 @@ QuarterPreview BudgetController::previewQuarter(const QString &moneyText,
               .arg(formatMoney(left))
               .arg(weeks)
               .arg(weeks == 1 ? QStringLiteral("week") : QStringLiteral("weeks"));
+    // Dates that start later still get their share, but the line says when the first week is.
+    if (typedDates && !preview.negative && customStart > today)
+        preview.line += QStringLiteral(" from %1").arg(monthDay(customStart));
     preview.detail = formatMoney(DecimalCents(*money));
     if (prorated != 0)
         preview.detail += QStringLiteral(" − %1 in bills").arg(formatMoney(DecimalCents(prorated)));
