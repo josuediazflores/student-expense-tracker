@@ -77,6 +77,7 @@ private:
     QPushButton *saveNote_;
     QString savedNote_;
     QPushButton *rename_;
+    QWidget *subscriptionBox_;  // shown only for a charge of an active subscription
 
     ExpenseSheet *editSheet_;
     QLineEdit *editAmount_;

@@ -83,7 +83,8 @@ void BudgetView::applyAppearance() {
         }
         QWidget#expenseSheetForm { background: @card; }
         QScrollArea#expenseTagsScroll { background: transparent; border: none; }
-        QLabel#expenseTagBubble, QLabel#expenseTagPill, QWidget#expenseEditTagContainer {
+        QLabel#expenseTagBubble, QLabel#expenseTagPill, QLabel#homeUpcomingSubscriptionTag,
+        QWidget#expenseEditTagContainer {
             background: @tagFill; color: @tagInk; border: 1px solid transparent;
             border-radius: 10px; padding: 0 5px; min-height: 0;
         }

@@ -17,6 +17,8 @@ struct BudgetsPageActions {
     std::function<void(int shownRow, QPushButton *source)> openBudget;
     std::function<void()> addBudget;
     std::function<void(QWidget *source, const QDate &month)> editPlan;  // month: the first day of the shown month
+    std::function<void(int row, QWidget *source)> openSubscription;  // row: as the Subscriptions card lists them
+    std::function<void(QWidget *source)> addSubscription;
 };
 
 class BudgetsPage : public QWidget {
@@ -30,9 +32,11 @@ private:
     void moveMonth(int moves);
     QWidget *makeSummaryCard();
     QWidget *makePlanCard();
+    QWidget *makeSubscriptionsCard();
     QWidget *makeCategoriesCard();
     void fillSummary(const BudgetMonthScreen &screen, bool dark, const QColor &track);
     void fillPlan(const BudgetMonthScreen &screen);
+    void fillSubscriptions();
     void fillCategories(const BudgetMonthScreen &screen, bool dark, const QColor &track);
 
     BudgetController &controller_;
@@ -58,6 +62,10 @@ private:
     QLabel *planMoney_;
     QLabel *planBillsLabel_;
     QLabel *planBills_;
+
+    QLabel *subscriptionsTotal_;
+    QVBoxLayout *subscriptionRows_;
+    QLabel *subscriptionsEmpty_;
 
     QVBoxLayout *rows_;
     QWidget *empty_;

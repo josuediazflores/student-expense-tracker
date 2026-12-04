@@ -59,6 +59,24 @@ QWidget *BudgetView::makeExpenseForm() {
     addField(fields, QStringLiteral("Category"), expenseCategory_);
     addField(fields, QStringLiteral("Date"), expenseDate_);
     expenseLayout->addLayout(fields);
+    expenseRepeats_ = makeChoicePill(QStringLiteral("Repeats every month"),
+                                     QStringLiteral("expenseRepeatsMonthly"));
+    expenseLayout->addWidget(expenseRepeats_);
+    expenseRepeatsHint_ = makeLabel(QString(), 11, false, true);
+    expenseRepeatsHint_->setObjectName(QStringLiteral("expenseRepeatsHint"));
+    expenseRepeatsHint_->setWordWrap(true);
+    expenseRepeatsHint_->hide();
+    expenseLayout->addWidget(expenseRepeatsHint_);
+    // Turning it on picks Subscriptions, but never over a category the student chose by hand.
+    connect(expenseRepeats_, &QPushButton::toggled, this, [this](bool on) {
+        const int subscriptions = expenseCategory_->findData(QStringLiteral("Subscriptions"));
+        if (on && !expenseAutofill_.pickedByHand() && subscriptions >= 0) {
+            expenseCategory_->setCurrentIndex(subscriptions);
+            expenseAutofill_.reset(QStringLiteral("Subscriptions"));
+        }
+        updateExpenseRepeats();
+    });
+    connect(expenseDate_, &QDateEdit::dateChanged, this, &BudgetView::updateExpenseRepeats);
     auto *tagsHeading = new QHBoxLayout;
     tagsHeading->addWidget(makeLabel(QStringLiteral("Tags"), 12, true), 1);
     auto *addTag = makeButton(QStringLiteral("Add tag"));
@@ -105,19 +123,30 @@ QWidget *BudgetView::makeExpenseForm() {
     QWidget::setTabOrder(expenseName_, expenseAmount_);
     QWidget::setTabOrder(expenseAmount_, expenseCategory_);
     QWidget::setTabOrder(expenseCategory_, expenseDate_);
-    QWidget::setTabOrder(expenseDate_, addTag);
+    QWidget::setTabOrder(expenseDate_, expenseRepeats_);
+    QWidget::setTabOrder(expenseRepeats_, addTag);
     QWidget::setTabOrder(addTag, saveExpenseButton);
     return expenseBox;
 }
 
 void BudgetView::openExpenseSheet(QWidget *source) {
     setInlineMessage(expenseFeedback_, {}, false);
+    expenseRepeats_->setChecked(false);
     const int uncategorized = expenseCategory_->findData(QString(), Qt::UserRole);
     if (uncategorized >= 0) expenseCategory_->setCurrentIndex(uncategorized);
     expenseAutofill_.reset(expenseCategory_->currentData().toString());
     // A name left from a cancelled sheet still gets its rule's category.
     if (!expenseName_->text().isEmpty()) suggestExpenseCategory();
     expenseSheet_->open(source, expenseAmount_);
+}
+
+void BudgetView::updateExpenseRepeats() {
+    const bool repeats = expenseRepeats_->isChecked();
+    expenseRepeatsHint_->setText(
+        QStringLiteral("Adds this again on day %1 of every month until you cancel it.")
+            .arg(expenseDate_->date().day()));
+    expenseRepeatsHint_->setVisible(repeats);
+    expenseSheet_->positionPanel();
 }
 
 void BudgetView::suggestExpenseCategory() {
@@ -136,9 +165,14 @@ void BudgetView::saveExpense() {
         if (saved) closeSavedExpense();
         return saved;
     });
-    if (controller_.addExpense(expenseAmount_->text(), expenseDate_->date(),
-                               expenseCategory_->currentData().toString(), pendingExpenseTags_,
-                               expenseName_->text()))
+    const QString category = expenseCategory_->currentData().toString();
+    const bool saved = expenseRepeats_->isChecked()
+        ? controller_.addRepeatingExpense(expenseAmount_->text(), expenseDate_->date(), category,
+                                          pendingExpenseTags_, expenseName_->text(),
+                                          QDate::currentDate())
+        : controller_.addExpense(expenseAmount_->text(), expenseDate_->date(), category,
+                                 pendingExpenseTags_, expenseName_->text());
+    if (saved)
         closeSavedExpense();
     else
         expenseAmount_->setFocus();

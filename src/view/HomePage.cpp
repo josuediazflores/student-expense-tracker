@@ -341,6 +341,13 @@ QWidget *BudgetView::makeUpcomingRow(const UpcomingBillRow &bill) {
     text->addWidget(makeRowLabel(bill.name, 12, false, false));
     text->addWidget(makeRowLabel(bill.due, 11, false, true));
     line->addLayout(text, 1);
+    if (bill.subscription) {
+        auto *tag = makeLabel(QStringLiteral("Subscription"), 11);
+        tag->setObjectName(QStringLiteral("homeUpcomingSubscriptionTag"));
+        tag->setFixedHeight(22);
+        tag->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        line->addWidget(tag, 0, Qt::AlignVCenter);
+    }
     auto *amount = makeRowLabel(bill.amount, 12, true, false);
     amount->setWordWrap(false);
     amount->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -527,7 +534,7 @@ void BudgetView::showHomeGraphs(const HomeScreen &home, const SpendingScreen &mo
 void BudgetView::showHomeLists(const HomeScreen &home, const BudgetScreen &screen) {
     clearRows(homeUpcomingRows_);
     for (const UpcomingBillRow &bill : home.upcoming) homeUpcomingRows_->addWidget(makeUpcomingRow(bill));
-    homeUpcomingEmpty_->setText(home.hasBills
+    homeUpcomingEmpty_->setText(home.hasBills || home.hasSubscriptions
                                     ? QStringLiteral("Nothing due in the next %1 days.").arg(home.upcomingDays)
                                     : QStringLiteral("No fixed bills yet."));
     homeUpcomingEmpty_->setVisible(home.upcoming.isEmpty());

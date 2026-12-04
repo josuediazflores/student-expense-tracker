@@ -21,6 +21,7 @@ class DiningPage;
 class DiningSheets;
 class ExpenseSheet;
 class MonthSetupSheet;
+class SubscriptionSheet;
 class QButtonGroup;
 class QComboBox;
 class QDateEdit;
@@ -32,6 +33,7 @@ class QProgressBar;
 class QPushButton;
 class QResizeEvent;
 class QTabWidget;
+class QTimer;
 class QTableWidget;
 class QToolButton;
 class QVBoxLayout;
@@ -110,6 +112,11 @@ private:
     void openExpenseSheet(QWidget *source);
     // Fills the expense sheet's category from the rules as the name is typed.
     void suggestExpenseCategory();
+    // Shows or hides the Repeats every month hint and keeps its day in step with the date.
+    void updateExpenseRepeats();
+    // Adds the subscription charges now due, and again at the next local midnight.
+    void postDueSubscriptions();
+    void armMidnightPost();
     void showHome(const BudgetScreen &screen);
     void applyAppearance();
     void updateResponsiveLayout(int width);
@@ -134,6 +141,8 @@ private:
     QWidget *budgetEditorPage_;
     DiningPage *diningPage_ = nullptr;
     DiningSheets *diningSheets_ = nullptr;
+    SubscriptionSheet *subscriptionSheet_ = nullptr;
+    QTimer *midnightPost_ = nullptr;
     int overviewRow_ = -1;
     int editingRow_ = -1;
     QWidget *budgetManagement_;
@@ -173,6 +182,8 @@ private:
     QLineEdit *expenseName_;
     QLineEdit *expenseAmount_;
     QDateEdit *expenseDate_;
+    QPushButton *expenseRepeats_;
+    QLabel *expenseRepeatsHint_;
     QWidget *expenseTags_;
     QHBoxLayout *expenseTagsLayout_;
     QStringList pendingExpenseTags_;

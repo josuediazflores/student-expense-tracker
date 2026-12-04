@@ -6,6 +6,7 @@
 #include "Charts.h"
 #include "MonthSetupSheet.h"
 #include "SpendingWidgets.h"
+#include "SubscriptionSheet.h"
 #include "Theme.h"
 #include "TransactionsPage.h"
 
@@ -162,7 +163,9 @@ QWidget *BudgetView::makeBudgetsPage() {
          [this] { openBudgetEditor(-1); },
          [this](QWidget *source, const QDate &month) {
              monthSetup_->open(source, false, nullptr, month);
-         }});
+         },
+         [this](int row, QWidget *source) { subscriptionSheet_->openEdit(source, row); },
+         [this](QWidget *source) { subscriptionSheet_->openAdd(source); }});
     scroll->setWidget(budgetsPage_);
     return scroll;
 }
@@ -209,6 +212,7 @@ BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions action
 
     layout->addWidget(makeSummaryCard());
     layout->addWidget(makePlanCard());
+    layout->addWidget(makeSubscriptionsCard());
     layout->addWidget(makeCategoriesCard());
     auto *add = makeButton(QStringLiteral("Add budget"), true);
     add->setObjectName(QStringLiteral("budgetAddBottom"));
@@ -344,6 +348,36 @@ QWidget *BudgetsPage::makePlanCard() {
     return card;
 }
 
+QWidget *BudgetsPage::makeSubscriptionsCard() {
+    auto *card = new QWidget;
+    auto *layout = makeCardLayout(card, QStringLiteral("subscriptionsCard"));
+    auto *heading = new QHBoxLayout;
+    heading->addWidget(makeLabel(QStringLiteral("Subscriptions"), 17, true), 1);
+    auto *add = new QPushButton(QStringLiteral("Add"));
+    add->setObjectName(QStringLiteral("subscriptionsAdd"));
+    add->setAccessibleName(QStringLiteral("Add subscription"));
+    add->setProperty("pageBack", true);
+    add->setFlat(true);
+    connect(add, &QPushButton::clicked, this, [this, add] { actions_.addSubscription(add); });
+    heading->addWidget(add);
+    layout->addLayout(heading);
+
+    subscriptionsTotal_ = makeRowLabel(QString(), 12, false, true);
+    subscriptionsTotal_->setObjectName(QStringLiteral("subscriptionsTotal"));
+    layout->addWidget(subscriptionsTotal_);
+    subscriptionRows_ = new QVBoxLayout;
+    subscriptionRows_->setContentsMargins(0, 0, 0, 0);
+    subscriptionRows_->setSpacing(0);
+    layout->addLayout(subscriptionRows_);
+    subscriptionsEmpty_ = makeRowLabel(
+        QStringLiteral("No subscriptions yet. Turn on Repeats every month when you log an expense, "
+                       "or add one here."),
+        12, false, true);
+    subscriptionsEmpty_->setObjectName(QStringLiteral("subscriptionsEmpty"));
+    layout->addWidget(subscriptionsEmpty_);
+    return card;
+}
+
 QWidget *BudgetsPage::makeCategoriesCard() {
     auto *card = new QWidget;
     auto *layout = makeCardLayout(card, QStringLiteral("budgetCategoriesCard"));
@@ -379,6 +413,7 @@ void BudgetsPage::refresh() {
     title_->setText(screen.title);
     fillSummary(screen, dark, track);
     fillPlan(screen);
+    fillSubscriptions();
     fillCategories(screen, dark, track);
 }
 
@@ -418,6 +453,47 @@ void BudgetsPage::fillPlan(const BudgetMonthScreen &screen) {
     };
     showRow(planMoneyLabel_, planMoney_, screen.monthlyMoney);
     showRow(planBillsLabel_, planBills_, screen.fixedBills);
+}
+
+void BudgetsPage::fillSubscriptions() {
+    const SubscriptionsScreen screen = controller_.subscriptionsScreen(QDate::currentDate());
+    const bool hasRows = !screen.rows.isEmpty();
+    subscriptionsTotal_->setText(QStringLiteral("%1 · %2").arg(screen.monthlyTotal, screen.yearlyTotal));
+    subscriptionsTotal_->setVisible(hasRows);
+    clearRows(subscriptionRows_);
+    int shownRow = 0;
+    for (const SubscriptionRow &row : screen.rows) {
+        auto *button = new BudgetCard;
+        button->setObjectName(QStringLiteral("subscriptionRow"));
+        // Drawn like a list row, as the Categories rows are.
+        button->setProperty("pageBack", true);
+        button->setProperty("recentExpenseRow", true);
+        button->setFocusPolicy(Qt::StrongFocus);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+        button->setAccessibleName(QStringLiteral("%1, %2, %3").arg(row.name, row.amount, row.nextCharge));
+        button->setAccessibleDescription(QStringLiteral("Edit subscription."));
+        auto *line = new QHBoxLayout(button);
+        line->setContentsMargins(2, 10, 2, 10);
+        line->setSpacing(10);
+        auto *text = new QVBoxLayout;
+        text->setSpacing(2);
+        text->addWidget(makeRowLabel(row.name, 13, true, false));
+        text->addWidget(makeRowLabel(QStringLiteral("%1 · %2").arg(row.category, row.nextCharge), 11,
+                                     false, true));
+        line->addLayout(text, 1);
+        auto *amount = makeRowLabel(row.amount, 13, true, false);
+        amount->setWordWrap(false);
+        amount->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        line->addWidget(amount);
+        for (auto *child : button->findChildren<QWidget *>())
+            child->setAttribute(Qt::WA_TransparentForMouseEvents);
+        connect(button, &QPushButton::clicked, this,
+                [this, button, shownRow] { actions_.openSubscription(shownRow, button); });
+        subscriptionRows_->addWidget(button);
+        ++shownRow;
+    }
+    subscriptionsEmpty_->setVisible(!hasRows);
 }
 
 void BudgetsPage::fillCategories(const BudgetMonthScreen &screen, bool dark, const QColor &track) {

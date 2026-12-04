@@ -124,13 +124,20 @@ inline void setInlineMessage(QLabel *label, const QString &text, bool isError) {
 }
 
 inline bool confirmDeletion(QWidget *parent, const QString &title, const QString &message,
-                     const QString &buttonText) {
+                     const QString &buttonText, const QString &cancelText = QStringLiteral("Cancel")) {
     AskSheet sheet(parent, title, message);
     sheet.setAnimated(sheetsAnimate(*parent));
     // Added in the order they are drawn, so Tab moves from Cancel to the button on its right.
-    sheet.setDefaultChoice(sheet.addChoice(QStringLiteral("Cancel"), AskSheet::Role::Cancel));
+    sheet.setDefaultChoice(sheet.addChoice(cancelText, AskSheet::Role::Cancel));
     auto *remove = sheet.addChoice(buttonText, AskSheet::Role::Destructive);
     return sheet.ask() == remove;
+}
+
+// The question both places that cancel a subscription ask first; true when the student confirms.
+inline bool confirmCancelSubscription(QWidget *parent, const QString &name) {
+    return confirmDeletion(parent, QStringLiteral("Cancel %1?").arg(name),
+                           QStringLiteral("No more charges will be added. Past charges stay in Expenses."),
+                           QStringLiteral("Cancel subscription"), QStringLiteral("Keep it"));
 }
 
 // A rounded button that stays pressed, for choosing one of a few options (a plan, a wallet, a

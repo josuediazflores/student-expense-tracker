@@ -169,6 +169,28 @@ TransactionDetailPage::TransactionDetailPage(BudgetController &controller, Budge
     });
     contentLayout->addWidget(card);
 
+    subscriptionBox_ = new QWidget;
+    subscriptionBox_->setObjectName(QStringLiteral("transactionSubscriptionCard"));
+    subscriptionBox_->setProperty("pageCard", true);
+    auto *repeats = new QVBoxLayout(subscriptionBox_);
+    repeats->setContentsMargins(16, 14, 16, 14);
+    repeats->setSpacing(10);
+    auto *repeatsLine = makeLabel(QStringLiteral("Repeats every month"), 12, false, true);
+    repeatsLine->setObjectName(QStringLiteral("expenseRepeatsLine"));
+    repeats->addWidget(repeatsLine);
+    auto *cancelSubscription = makeButton(QStringLiteral("Cancel subscription"));
+    cancelSubscription->setObjectName(QStringLiteral("cancelSubscriptionFromExpense"));
+    cancelSubscription->setProperty("destructive", true);
+    cancelSubscription->setMinimumHeight(44);
+    repeats->addWidget(cancelSubscription);
+    subscriptionBox_->hide();
+    contentLayout->addWidget(subscriptionBox_);
+    // The charge stays in Expenses, so the page stays on it and shows it without the line.
+    connect(cancelSubscription, &QPushButton::clicked, this, [this] {
+        if (!confirmCancelSubscription(view_, form_.subscriptionName)) return;
+        saveOwn([this] { return controller_.cancelSubscriptionForExpense(row_); });
+    });
+
     auto *actionsCard = new QWidget;
     actionsCard->setObjectName(QStringLiteral("transactionActionsCard"));
     actionsCard->setProperty("pageCard", true);
@@ -275,6 +297,7 @@ bool TransactionDetailPage::load(const TransactionRow &row, bool freshNote) {
     date_->setText(row.date);
     fillCategoryPicker();
     rebuildTags();
+    subscriptionBox_->setVisible(!form_.subscriptionName.isEmpty());
     // A note being typed survives a save of another field.
     if (freshNote || note_->toPlainText().trimmed() == savedNote_.trimmed()) {
         savedNote_ = form_.note;

@@ -47,6 +47,7 @@ add_executable(app src/main.cpp src/BudgetView.cpp src/view/Theme.cpp src/view/H
 target_sources(app PRIVATE src/view/TransactionDetailPage.cpp src/view/RulesPage.cpp)
 target_sources(app PRIVATE src/view/MonthSetupSheet.cpp)
 target_sources(app PRIVATE src/view/DiningPage.cpp src/view/DiningSheets.cpp)
+target_sources(app PRIVATE src/view/SubscriptionSheet.cpp)
 target_link_libraries(app PRIVATE budget_controller budget_charts Qt6::Widgets)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

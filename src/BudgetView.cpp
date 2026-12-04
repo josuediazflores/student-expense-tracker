@@ -8,8 +8,12 @@
 #include "ExpenseSheet.h"
 #include "MonthSetupSheet.h"
 #include "SpendingPage.h"
+#include "SubscriptionSheet.h"
 #include "TransactionsPage.h"
 #include "Theme.h"
+
+#include <QDateTime>
+#include <QTimer>
 
 BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     : QWidget(parent), controller_(controller) {
@@ -115,6 +119,10 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
         if (pages_->currentWidget() == diningPage_) diningPage_->setMessage(text, isError);
         else setInlineMessage(feedback_, text, isError);
     });
+    // Its saved message lands under the header: the Subscriptions card is on the Budgets tab.
+    subscriptionSheet_ = new SubscriptionSheet(controller_, pages_, this, [this](const QString &text, bool isError) {
+        setInlineMessage(feedback_, text, isError);
+    });
     decision_ = new DecisionSheet;
     decision_->onChoice = [this](DecisionChoice choice) { answerDecision(choice); };
     decisionSheet_ = new ExpenseSheet(pages_, decision_, this, QStringLiteral("Decision"));
@@ -140,6 +148,25 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     }
 #endif
     resize(startupSize);
+
+    // Charges come due while the app sits closed, minimized or open overnight.
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive) postDueSubscriptions();
+    });
+    midnightPost_ = new QTimer(this);
+    midnightPost_->setSingleShot(true);
+    connect(midnightPost_, &QTimer::timeout, this, [this] {
+        postDueSubscriptions();
+        armMidnightPost();
+    });
+    armMidnightPost();
+}
+
+void BudgetView::postDueSubscriptions() { controller_.postDueSubscriptions(QDate::currentDate()); }
+
+void BudgetView::armMidnightPost() {
+    const QDateTime now = QDateTime::currentDateTime();
+    midnightPost_->start(int(now.msecsTo(QDateTime(now.date().addDays(1), QTime(0, 0)))));
 }
 
 void BudgetView::changeEvent(QEvent *event) {
@@ -193,7 +220,7 @@ void BudgetView::resizeEvent(QResizeEvent *event) {
 
 QList<ExpenseSheet *> BudgetView::sheets() const {
     return QList<ExpenseSheet *>{expenseSheet_, monthSetup_->sheet(), decisionSheet_} +
-           diningSheets_->sheets() + transactionsPage_->sheets();
+           diningSheets_->sheets() + subscriptionSheet_->sheets() + transactionsPage_->sheets();
 }
 
 void BudgetView::updateResponsiveLayout(int width) {
@@ -231,7 +258,8 @@ void BudgetView::showMessage(const QString &text, bool isError) {
     if (expenseSheet_->acceptsInput()) {
         setInlineMessage(expenseFeedback_, text, isError);
         expenseSheet_->positionPanel();
-    } else if (monthSetup_->showMessage(text, isError) || diningSheets_->showMessage(text, isError)) {
+    } else if (monthSetup_->showMessage(text, isError) || diningSheets_->showMessage(text, isError) ||
+               subscriptionSheet_->showMessage(text, isError)) {
         return;
     } else if (transactionsPage_->showMessage(text, isError)) {
         return;
