@@ -24,7 +24,7 @@ constexpr int kDiningCarryWindowDays = 30;       // carry-over fills in within 3
 
 struct DiningQuarter {
     QString name;  // trimmed, 1 to maxDiningQuarterNameLength characters
-    QString plan;  // Preferred, Basic, Junior/Senior, Apartment or Custom
+    QString plan;  // Preferred, Basic, Junior/Senior, Apartment, Grad, Law or Custom
     QDate start, end;  // both days are in the quarter
     qint64 startingCents = 0, carriedCents = 0, setAsideCents = 0;
 };
@@ -46,7 +46,7 @@ struct DiningPace {
     qint64 safePerDayCents = 0;   // max(0, balance - setAside) / daysLeft, rounded down; 0 when daysLeft == 0
     std::optional<qint64> yourPerDayCents;   // used / daysElapsed, nearest cent; empty while daysElapsed <= 3
     std::optional<qint64> projectedEndCents; // balance - used * daysLeft / daysElapsed, nearest cent; empty with yourPerDay
-    std::optional<QDate> runsOutOn;          // today + floor(balance * daysElapsed / used) days, when that is before end; else empty
+    std::optional<QDate> runsOutOn;          // today + floor(balance * daysElapsed / used) days, when that is on or before end; else empty
     qint64 scuLineCents = 0;      // opening * (days from today to end) / (days from start to end), rounded down; opening before the start, 0 after the end
     DiningStatus status = DiningStatus::OnTrack;
     bool carriesOver = false;     // diningQuarterCarriesOver(q)
@@ -61,7 +61,8 @@ qint64 diningBalanceCents(const DiningQuarter &q, const QVector<DiningEntry> &en
 QVector<qint64> diningUnloggedCents(const DiningQuarter &q, const QVector<DiningEntry> &entries);
 // Dining Plus never expires: top-ups minus Dining Plus purchases; a Dining Plus BalanceUpdate resets it. Entries dated <= asOf.
 qint64 diningPlusBalanceCents(const QVector<DiningEntry> &entries, const QDate &asOf);
-// True when the name starts with "Fall" or "Winter" (any case) and plan != "Custom".
+// True when the name starts with "Fall" or "Winter" (any case) and the plan is Preferred, Basic,
+// Junior/Senior or Apartment: Grad, Law and Custom points are all lost.
 bool diningQuarterCarriesOver(const DiningQuarter &q);
 // The carried points a quarter starting on newStart gets from previous: min(100 points, max(0, previous's balance at its end))
 // when previous carries over and newStart is 1..30 days after previous.end; otherwise empty.

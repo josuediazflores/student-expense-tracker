@@ -1686,9 +1686,22 @@ DiningScreen BudgetController::diningScreen(const QDate &today) const {
 
 DiningSetupForm BudgetController::diningSetupForm(const QDate &today, bool editCurrent) const {
     DiningSetupForm form;
-    for (const DiningPlanPreset &preset : diningPlanPresets())
-        form.plans.append({preset.plan, plainDollars(preset.pointsCents)});
-    form.plans.append({QStringLiteral("Custom"), QString()});
+    for (const DiningPlanPreset &preset : diningPlanPresets()) {
+        // Law follows the law school's semesters; every other plan follows the quarters.
+        const std::optional<DiningQuarterPreset> term = preset.plan == QStringLiteral("Law")
+                                                            ? diningLawSemesterPresetFor(today)
+                                                            : diningQuarterPresetFor(today);
+        DiningPlanOption option;
+        option.plan = preset.plan;
+        option.points = plainDollars(preset.pointsCents);
+        if (term) {
+            option.name = term->name;
+            option.start = term->start;
+            option.end = term->end;
+        }
+        form.plans.append(option);
+    }
+    form.plans.append({QStringLiteral("Custom"), QString(), {}, {}, {}});
 
     const QVector<DiningQuarter> &quarters = model_.diningQuarters();
     const std::optional<qsizetype> current = currentDiningQuarter(quarters, today);

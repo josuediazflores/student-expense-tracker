@@ -475,12 +475,14 @@ struct DiningCard {
 struct DiningPlanOption {
     QString plan;    // "Preferred"
     QString points;  // plain points such as "2617.00"; empty for Custom
+    QString name;    // the term this plan fills in for today ("Fall 2026"); empty for Custom or outside the table
+    QDate start, end;
 };
 
 // The Set up quarter sheet's starting values.
 struct DiningSetupForm {
     int editing = -1;                // the quarter's index when editing, else -1
-    QVector<DiningPlanOption> plans; // the four presets then Custom
+    QVector<DiningPlanOption> plans; // the six presets then Custom
     QString plan, name, points, carried, setAside;  // plain points; carried from the quarter that just ended
     QDate start, end;                // invalid when no preset quarter fits
 };

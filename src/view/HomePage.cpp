@@ -256,23 +256,24 @@ QWidget *BudgetView::makeHomeDiningCard() {
     homeDiningQuarter_->setProperty("pageBack", true);
     homeDiningQuarter_->setCursor(Qt::PointingHandCursor);
     homeDiningQuarter_->setAccessibleDescription(QStringLiteral("Open dining points."));
-    auto *quarter = new QHBoxLayout(homeDiningQuarter_);
+    // The heading keeps the full width; the badge sits beside the amount.
+    auto *quarter = new QVBoxLayout(homeDiningQuarter_);
     quarter->setContentsMargins(2, 4, 2, 4);
-    quarter->setSpacing(10);
-    auto *text = new QVBoxLayout;
-    text->setSpacing(2);
+    quarter->setSpacing(2);
     homeDiningHeading_ = makeRowLabel({}, 13, true, false);
     homeDiningHeading_->setObjectName(QStringLiteral("homeDiningHeading"));
     homeDiningAmount_ = makeLabel({}, 22, true);
     homeDiningAmount_->setObjectName(QStringLiteral("homeDiningAmount"));
     homeDiningLine_ = makeRowLabel({}, 11, false, true);
     homeDiningLine_->setObjectName(QStringLiteral("homeDiningLine"));
-    text->addWidget(homeDiningHeading_);
-    text->addWidget(homeDiningAmount_);
-    text->addWidget(homeDiningLine_);
-    quarter->addLayout(text, 1);
+    quarter->addWidget(homeDiningHeading_);
+    auto *amountRow = new QHBoxLayout;
+    amountRow->setSpacing(10);
+    amountRow->addWidget(homeDiningAmount_, 1);
     homeDiningStatus_ = new QHBoxLayout;
-    quarter->addLayout(homeDiningStatus_);
+    amountRow->addLayout(homeDiningStatus_);
+    quarter->addLayout(amountRow);
+    quarter->addWidget(homeDiningLine_);
     for (auto *child : homeDiningQuarter_->findChildren<QWidget *>())
         child->setAttribute(Qt::WA_TransparentForMouseEvents);
     connect(homeDiningQuarter_, &QPushButton::clicked, this, &BudgetView::openDiningPage);
@@ -320,7 +321,7 @@ void BudgetView::showHomeDining(const DiningCard &dining) {
     clearRows(homeDiningStatus_);
     QLabel *badge = Theme::statusBadge(statusFor(dining.status));
     badge->setAttribute(Qt::WA_TransparentForMouseEvents);
-    homeDiningStatus_->addWidget(badge, 0, Qt::AlignTop);
+    homeDiningStatus_->addWidget(badge, 0, Qt::AlignVCenter);
     homeDiningQuarter_->setAccessibleName(QStringLiteral("%1, %2, %3, %4")
                                               .arg(dining.heading, dining.amount, dining.line, dining.statusText));
 }

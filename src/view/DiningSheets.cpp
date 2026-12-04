@@ -192,10 +192,15 @@ void DiningSheets::showPlans(const DiningSetupForm &form) {
         auto *pill = makeChoicePill(option.plan, QStringLiteral("diningPlan") + id);
         pill->setChecked(option.plan == form.plan);
         plans_->addButton(pill);
-        // Picking a plan fills its points; Custom empties the field for the student to type.
+        // Picking a plan fills its points and, when it has one, its term; Custom empties the
+        // points and leaves the typed name and dates alone.
         connect(pill, &QPushButton::clicked, this, [this, option] {
             plan_ = option.plan;
             points_->setText(option.points);
+            if (option.name.isEmpty()) return;
+            name_->setText(option.name);
+            start_->setDate(option.start);
+            end_->setDate(option.end);
         });
         plansLayout_->addWidget(pill, index / kPlanColumns, index % kPlanColumns);
         ++index;

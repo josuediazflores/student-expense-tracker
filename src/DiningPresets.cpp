@@ -1,15 +1,18 @@
-// Update both tables every summer from SCU's dining plans page
-// (https://www.scu.edu/auxiliary-services/dining-services/dining-plans/) and the undergraduate
-// academic calendar (https://www.scu.edu/appdata/pub/bulletin/undergraduate/2026-27/academic-calendar.html).
+// Update all three tables every summer from SCU's dining plans page
+// (https://www.scu.edu/auxiliary-services/dining-services/dining-plans/), the undergraduate
+// academic calendar (https://www.scu.edu/appdata/pub/bulletin/undergraduate/2026-27/academic-calendar.html)
+// and the law school calendar (Law semesters).
 #include "DiningPresets.h"
 
 const QVector<DiningPlanPreset> &diningPlanPresets() {
-    // Points per quarter, in cents (1 point = $1).
+    // Points per term, in cents (1 point = $1). Grad is per quarter, Law per semester.
     static const QVector<DiningPlanPreset> plans{
         {QStringLiteral("Preferred"), 261700},
         {QStringLiteral("Basic"), 223700},
         {QStringLiteral("Junior/Senior"), 153600},
         {QStringLiteral("Apartment"), 33600},
+        {QStringLiteral("Grad"), 33600},
+        {QStringLiteral("Law"), 50400},
     };
     return plans;
 }
@@ -23,15 +26,33 @@ const QVector<DiningQuarterPreset> &diningQuarterPresets() {
     return quarters;
 }
 
-std::optional<DiningQuarterPreset> diningQuarterPresetFor(const QDate &day) {
-    const QVector<DiningQuarterPreset> &quarters = diningQuarterPresets();
-    for (qsizetype i = 0; i < quarters.size(); ++i) {
-        // Before a later quarter's start is the break that leads into it.
-        if (day < quarters.at(i).start) {
+const QVector<DiningQuarterPreset> &diningLawSemesterPresets() {
+    static const QVector<DiningQuarterPreset> semesters{
+        {QStringLiteral("Fall 2026 semester"), QDate(2026, 8, 17), QDate(2026, 12, 18)},
+        {QStringLiteral("Spring 2027 semester"), QDate(2027, 1, 11), QDate(2027, 5, 19)},
+    };
+    return semesters;
+}
+
+namespace {
+std::optional<DiningQuarterPreset> presetFor(const QVector<DiningQuarterPreset> &terms,
+                                             const QDate &day) {
+    for (qsizetype i = 0; i < terms.size(); ++i) {
+        // Before a later term's start is the break that leads into it.
+        if (day < terms.at(i).start) {
             if (i == 0) return std::nullopt;
-            return quarters.at(i);
+            return terms.at(i);
         }
-        if (day <= quarters.at(i).end) return quarters.at(i);
+        if (day <= terms.at(i).end) return terms.at(i);
     }
     return std::nullopt;
+}
+}  // namespace
+
+std::optional<DiningQuarterPreset> diningQuarterPresetFor(const QDate &day) {
+    return presetFor(diningQuarterPresets(), day);
+}
+
+std::optional<DiningQuarterPreset> diningLawSemesterPresetFor(const QDate &day) {
+    return presetFor(diningLawSemesterPresets(), day);
 }

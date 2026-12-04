@@ -92,15 +92,16 @@ QWidget *DiningPage::makeContent() {
     pointsCard->setProperty("pageCard", true);
     points->setContentsMargins(16, 14, 16, 14);
     points->setSpacing(4);
+    // The badge shares the heading's row so the 36 pt amount keeps the card's whole width.
+    auto *headingRow = new QHBoxLayout;
     pointsHeading_ = makeLine(QStringLiteral("diningPointsHeading"), 13, true);
-    points->addWidget(pointsHeading_);
-    auto *amountRow = new QHBoxLayout;
+    headingRow->addWidget(pointsHeading_, 1);
+    statusSlot_ = new QHBoxLayout;
+    headingRow->addLayout(statusSlot_);
+    points->addLayout(headingRow);
     pointsLeft_ = makeLabel({}, 36, true);
     pointsLeft_->setObjectName(QStringLiteral("diningPointsLeft"));
-    amountRow->addWidget(pointsLeft_, 1);
-    statusSlot_ = new QHBoxLayout;
-    amountRow->addLayout(statusSlot_);
-    points->addLayout(amountRow);
+    points->addWidget(pointsLeft_);
     safePace_ = makeLine(QStringLiteral("diningSafePace"), 12);
     points->addWidget(safePace_);
     setAside_ = makeLine(QStringLiteral("diningSetAside"), 11, true);
@@ -171,7 +172,7 @@ void DiningPage::refresh() {
     pointsLeft_->setText(screen.pointsLeft);
     setLabelNegative(pointsLeft_, screen.negative);
     clearRows(statusSlot_);
-    statusSlot_->addWidget(Theme::statusBadge(statusFor(screen.status)), 0, Qt::AlignTop);
+    statusSlot_->addWidget(Theme::statusBadge(statusFor(screen.status)), 0, Qt::AlignVCenter);
     safePace_->setText(screen.safePace);
     setAside_->setText(screen.setAside);
     setAside_->setVisible(!screen.setAside.isEmpty());

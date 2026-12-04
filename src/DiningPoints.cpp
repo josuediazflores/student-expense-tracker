@@ -80,7 +80,8 @@ qint64 diningPlusBalanceCents(const QVector<DiningEntry> &entries, const QDate &
 bool diningQuarterCarriesOver(const DiningQuarter &q) {
     return (q.name.startsWith(QStringLiteral("Fall"), Qt::CaseInsensitive) ||
             q.name.startsWith(QStringLiteral("Winter"), Qt::CaseInsensitive)) &&
-           q.plan != QStringLiteral("Custom");
+           (q.plan == QStringLiteral("Preferred") || q.plan == QStringLiteral("Basic") ||
+            q.plan == QStringLiteral("Junior/Senior") || q.plan == QStringLiteral("Apartment"));
 }
 
 std::optional<qint64> diningCarryOverCents(const DiningQuarter &previous,
@@ -146,7 +147,7 @@ DiningPace diningPace(const DiningQuarter &q, const QVector<DiningEntry> &entrie
             const qint64 daysLasting =
                 std::max<qint64>(0, floorDiv(balance * pace.daysElapsed, used));
             const QDate runsOut = today.addDays(daysLasting);
-            if (runsOut < q.end) pace.runsOutOn = runsOut;
+            if (runsOut <= q.end) pace.runsOutOn = runsOut;
         }
     }
 
