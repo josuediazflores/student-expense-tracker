@@ -225,10 +225,14 @@ std::shared_ptr<AskAnswer> answerAskSheet(const QString &title, const QString &c
     return state;
 }
 
-// Answers the Import file dialog by typing a path and clicking Open. If a "From a CSV file"
+// Answers the Import file dialog by typing a path, then pressing Open. If a "From a CSV file"
 // choice shows first, it clicks that (from its own single-shot, so a dialog it opens does not
-// block this poll). It counts as answered only once the dialog has closed; after kWaitMs it
-// rejects every open dialog so the click that opened it returns and the slot fails.
+// block this poll). Typing a path makes the dialog show a completion popup, and while that popup
+// is up a click on Open only closes the popup (on Linux the click never reaches the button). So
+// on every tick after typing: if a popup is open, press Escape in it (the dialog stays open);
+// otherwise click Open, or press Return in the File name box while Open is still disabled. It
+// counts as answered only once the dialog has closed; after kWaitMs it rejects every open dialog
+// so the click that opened it returns and the slot fails.
 struct FileAnswer {
     bool answered = false;
     bool gaveUp = false;
@@ -242,18 +246,32 @@ std::shared_ptr<FileAnswer> answerFileDialog(const QString &path) {
     auto typed = std::make_shared<bool>(false);
     clock->start();
     QObject::connect(timer, &QTimer::timeout, [=] {
-        // Once the path was typed and Open clicked, the answer counts only when the dialog closed.
+        // Once the path was typed, keep nudging the dialog until it closes.
         if (*typed) {
-            bool stillOpen = false;
+            QFileDialog *dialog = nullptr;
             for (QWidget *top : QApplication::topLevelWidgets())
-                if (auto *dialog = qobject_cast<QFileDialog *>(top); dialog && dialog->isVisible())
-                    stillOpen = true;
-            if (!stillOpen) {
+                if (auto *d = qobject_cast<QFileDialog *>(top); d && d->isVisible())
+                    dialog = d;
+            if (!dialog) {
                 timer->stop();
                 timer->deleteLater();
                 state->answered = true;
                 return;
             }
+            if (QWidget *popup = QApplication::activePopupWidget()) {
+                QTest::keyClick(popup, Qt::Key_Escape);
+            } else {
+                QPushButton *open = nullptr;
+                for (QPushButton *b : dialog->findChildren<QPushButton *>())
+                    if (b->isVisible() && QString(b->text()).remove(QLatin1Char('&')) == QLatin1String("Open"))
+                        open = b;
+                auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+                if (open && open->isEnabled())
+                    QTest::mouseClick(open, Qt::LeftButton, Qt::NoModifier, open->rect().center());
+                else if (edit)
+                    QTest::keyClick(edit, Qt::Key_Return);
+            }
+            // Fall through to the give-up check below if the dialog stays open.
         }
         for (QWidget *top : QApplication::topLevelWidgets()) {
             auto *dialog = qobject_cast<QFileDialog *>(top);
@@ -261,7 +279,7 @@ std::shared_ptr<FileAnswer> answerFileDialog(const QString &path) {
                 dialog->windowTitle() != QLatin1String("Import CSV"))
                 continue;
             // selectFile() on a folder the dialog has not loaded yet selects nothing, so type
-            // the full path into the File name box like a user would, then click Open.
+            // the full path into the File name box like a user would; later ticks press Open.
             auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
             QPushButton *open = nullptr;
             for (QPushButton *b : dialog->findChildren<QPushButton *>())
@@ -271,8 +289,6 @@ std::shared_ptr<FileAnswer> answerFileDialog(const QString &path) {
             *typed = true;
             edit->clear();
             QTest::keyClicks(edit, path);
-            if (open->isEnabled())
-                QTest::mouseClick(open, Qt::LeftButton, Qt::NoModifier, open->rect().center());
             return;
         }
         if (!state->choseCsvSource) {
