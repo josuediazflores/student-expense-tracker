@@ -329,6 +329,26 @@ TEST_CASE("RingChart: neighboring slices have a gap that shows the track") {
     CHECK(image.pixelColor(onRing(ring, 270).toPoint()) == QColor("#0000ff"));
 }
 
+TEST_CASE("RingChart: each colored slice rounds both corners at a category boundary") {
+    RingChart ring;
+    ring.resize(200, 200);
+    const QColor track("#00ff00");
+    ring.setColors({Qt::red, Qt::blue}, track, Qt::gray);
+    ring.setSlices({{1, "A", "$1.00"}, {1, "B", "$1.00"}});
+    const QImage image = ring.grab().toImage();
+    auto sample = [&](qreal x, qreal y) {
+        return image.pixelColor((QPointF(x, y) * image.devicePixelRatio()).toPoint());
+    };
+    // Just beside the top separator, the track peeks through at both edges
+    // while each slice still fills the middle of its own end.
+    for (int x : {97, 102}) {
+        CHECK(sample(x, 4).green() > 128);
+        CHECK(sample(x, 18).green() > 128);
+    }
+    CHECK(sample(97, 11) == QColor(Qt::blue));
+    CHECK(sample(102, 11) == QColor(Qt::red));
+}
+
 TEST_CASE("BarChart: bar tops are rounded and bottoms sit flat on the baseline") {
     BarChart chart;
     chart.resize(390, 180);

@@ -131,23 +131,31 @@ void BudgetView::suggestExpenseCategory() {
 
 void BudgetView::saveExpense() {
     if (!expenseSheet_->acceptsInput()) return;
+    expectDecision(expenseAmount_, [this](DecisionChoice choice) {
+        const bool saved = controller_.resolveDecision(choice);
+        if (saved) closeSavedExpense();
+        return saved;
+    });
     if (controller_.addExpense(expenseAmount_->text(), expenseDate_->date(),
                                expenseCategory_->currentData().toString(), pendingExpenseTags_,
-                               expenseName_->text())) {
-        pendingExpenseTags_.clear();
-        refreshExpenseTags();
-        expenseName_->clear();
-        expenseAmount_->clear();
-        // The sheet closes, so its message moves to the Transactions list when that is
-        // showing, else under the header.
-        const QString message = expenseFeedback_->text();
-        const bool isError = expenseFeedback_->property("error").toBool();
-        expenseSheet_->dismiss();
-        if (!transactionsPage_->showMessage(message, isError))
-            setInlineMessage(feedback_, message, isError);
-    } else {
+                               expenseName_->text()))
+        closeSavedExpense();
+    else
         expenseAmount_->setFocus();
-    }
+}
+
+void BudgetView::closeSavedExpense() {
+    pendingExpenseTags_.clear();
+    refreshExpenseTags();
+    expenseName_->clear();
+    expenseAmount_->clear();
+    // The sheet closes, so its message moves to the Transactions list when that is
+    // showing, else under the header.
+    const QString message = expenseFeedback_->text();
+    const bool isError = expenseFeedback_->property("error").toBool();
+    expenseSheet_->dismiss();
+    if (!transactionsPage_->showMessage(message, isError))
+        setInlineMessage(feedback_, message, isError);
 }
 
 void BudgetView::addExpenseTag() {

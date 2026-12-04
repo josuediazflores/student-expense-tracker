@@ -1,8 +1,11 @@
 #include "BudgetController.h"
 
+#include "BudgetDecisions.h"
 #include "BudgetModel.h"
 #include "BudgetStore.h"
+#include "BudgetSummary.h"
 #include "CategoryRules.h"
+#include "ControllerFormat.h"
 #include "DecimalCents.h"
 #include "ExpenseAmountFilter.h"
 #include "SpendingReport.h"
@@ -14,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <tuple>
@@ -22,28 +26,7 @@
 static_assert(kExpenseNameMaxLength == maxExpenseNameLength,
               "the expense name field must allow exactly what the Model accepts");
 
-namespace {
-// Exact dollars from exact cents: "$1,234.50", "$12.345", "-$0.005". Shifting the
-// decimal point in digits keeps fractions of a cent that a double would round.
-QString formatMoney(const DecimalCents &cents) {
-    QString dollars = cents.toDollarsString();
-    const bool negative = dollars.startsWith(QLatin1Char('-'));
-    if (negative) dollars.remove(0, 1);
-
-    const qsizetype point = dollars.indexOf(QLatin1Char('.'));
-    QString whole = point < 0 ? dollars : dollars.left(point);
-    const QString fraction = point < 0 ? QString() : dollars.mid(point + 1);
-    for (qsizetype i = whole.size() - 3; i > 0; i -= 3) whole.insert(i, QLatin1Char(','));
-
-    return (negative ? QStringLiteral("-$") : QStringLiteral("$")) + whole + QLatin1Char('.') +
-           fraction.leftJustified(2, QLatin1Char('0'));
-}
-
-// Whole, non-negative cents as plain dollars that can be typed back: 12050 is "120.50".
-QString plainDollars(qint64 cents) {
-    return QStringLiteral("%1.%2").arg(cents / 100).arg(cents % 100, 2, 10, QLatin1Char('0'));
-}
-
+namespace ControllerFormat {
 QString formatDate(const QDate &date) {
     return date.toString(QStringLiteral("MMM d, yyyy"));
 }
@@ -57,21 +40,6 @@ QString shortPeriod(const QDate &start, const QDate &end) {
                                              ? QStringLiteral("d") : QStringLiteral("MMM d"));
     return QStringLiteral("%1–%2").arg(startLabel, endLabel);
 }
-
-int scaledBarPercent(const DecimalCents &total, const DecimalCents &largest) {
-    if (total == 0) return 0;
-    if (total == largest) return 100;
-    const double share = total.toString().toDouble() / largest.toString().toDouble();
-    return std::isfinite(share) ? qBound(1, static_cast<int>(100.0 * share), 99) : 1;
-}
-
-// A chart's top tick and its half, rounded to 1, 2, 2.5, or 5 times a power of ten so the
-// tallest bar sits in the upper half.
-struct ChartScale {
-    double top = 0;
-    QString topTick;
-    QString middleTick;
-};
 
 ChartScale chartScale(double peakDollars, const QLocale &currency) {
     const double half = qMax(0.01, peakDollars / 2.0);
@@ -88,47 +56,11 @@ ChartScale chartScale(double peakDollars, const QLocale &currency) {
     };
     return {2 * midpoint, tick(2 * midpoint), tick(midpoint)};
 }
+}  // namespace ControllerFormat
 
-WeeklySpending summarizeWeeklySpending(const QVector<Expense> &expenses, const QDate &today,
-                                       const QLocale &currency) {
-    constexpr int daysInWeek = 7;
-    constexpr int dayCount = WeeklySpending::weekCount * daysInWeek;
-    const QDate firstDay = today.addDays(1 - dayCount);
-    std::array<DecimalCents, WeeklySpending::weekCount> totals;
-    DecimalCents total;
-    for (const Expense &expense : expenses) {
-        const qint64 day = firstDay.daysTo(expense.date);
-        if (day < 0 || day >= dayCount) continue;
-        auto &week = totals.at(day / daysInWeek);
-        week = week + expense.amountCents;
-        total = total + expense.amountCents;
-    }
+using namespace ControllerFormat;
 
-    WeeklySpending chart;
-    chart.period = shortPeriod(firstDay, today);
-    chart.total = formatMoney(total);
-    chart.hasSpending = total != 0;
-
-    // Only the grid and bar heights use approximate values. Currency labels stay exact.
-    const auto peak = std::max_element(totals.cbegin(), totals.cend());
-    const ChartScale scale = chartScale(peak->toDollarsString().toDouble(), currency);
-    const double ceiling = scale.top;
-    chart.middleTick = scale.middleTick;
-    chart.topTick = scale.topTick;
-
-    for (int index = 0; index < WeeklySpending::weekCount; ++index) {
-        const QDate start = firstDay.addDays(index * daysInWeek);
-        const auto &amount = totals.at(index);
-        chart.weeks.at(index) = {
-            start.toString(QStringLiteral("MMM d")),
-            QStringLiteral("%1 to %2").arg(formatDate(start), formatDate(start.addDays(daysInWeek - 1))),
-            formatMoney(amount),
-            qMin(1.0, amount.toDollarsString().toDouble() / ceiling),
-        };
-    }
-    return chart;
-}
-
+namespace {
 QString formatPeriod(const Budget &budget) {
     return formatDate(budget.startDate) + QStringLiteral(" to ") + formatDate(budget.endDate);
 }
@@ -137,19 +69,6 @@ ExpenseRow formatExpense(const Expense &expense) {
     return {formatDate(expense.date), formatMoney(expense.amountCents),
             expense.category.isEmpty() ? QStringLiteral("Uncategorized") : expense.category,
             expense.tags, expense.date, expense.amountCents.toDollarsString(), expense.name};
-}
-
-bool matchesBudget(const Expense &expense, const Budget &budget) {
-    return expense.date >= budget.startDate && expense.date <= budget.endDate &&
-           expense.category.compare(budget.category, Qt::CaseInsensitive) == 0;
-}
-
-DecimalCents spentOn(const Budget &budget, const QVector<Expense> &expenses) {
-    DecimalCents spent;
-    for (const Expense &expense : expenses) {
-        if (matchesBudget(expense, budget)) spent = spent + expense.amountCents;
-    }
-    return spent;
 }
 
 int spendingPercent(const DecimalCents &spent, qint64 limit) {
@@ -187,15 +106,30 @@ QString perDay(qint64 cents) {
     return QStringLiteral("%1/day").arg(formatMoney(DecimalCents(cents)));
 }
 
-// How a budget stands against its matching spending, as view-ready text.
-struct BudgetStanding {
-    DecimalCents spent;
-    QString spending;  // "$71.15 of $80.00 spent"
-    QString balance;   // "$8.85 left" or "$4.00 over"
-    bool overBudget;
-    int percent;       // of the amount spent, capped at 100
-    bool nearLimit;    // at least kNearLimitPercent spent but not over
-};
+// A bill's typed due day: empty is none, otherwise a whole number from 1 to 31. False, with
+// the error set, for anything else.
+bool parseDueDay(const QString &text, const QString &billName, std::optional<int> *dueDay,
+                 QString *error) {
+    const QString trimmed = text.trimmed();
+    dueDay->reset();
+    if (trimmed.isEmpty()) return true;
+    bool isNumber = false;
+    const int day = trimmed.toInt(&isNumber);
+    if (!isNumber || day < 1 || day > 31) {
+        *error = QStringLiteral("Enter a due day from 1 to 31 for %1.").arg(billName);
+        return false;
+    }
+    *dueDay = day;
+    return true;
+}
+}  // namespace
+
+namespace ControllerFormat {
+QString leftToBudgetLine(const DecimalCents &left, const QString &suffix) {
+    if (left.isNegative())
+        return QStringLiteral("%1 over your monthly money").arg(formatMoney(DecimalCents() - left));
+    return QStringLiteral("%1 left to budget").arg(formatMoney(left)) + suffix;
+}
 
 BudgetStanding standingOf(const Budget &budget, const QVector<Expense> &expenses) {
     const DecimalCents spent = spentOn(budget, expenses);
@@ -210,8 +144,6 @@ BudgetStanding standingOf(const Budget &budget, const QVector<Expense> &expenses
             overBudget, percent, !overBudget && percent >= kNearLimitPercent};
 }
 
-// What can be spent each day from today through the budget's last day, both included,
-// without going over. Rounded down to whole cents so following it never overspends.
 qint64 dailyAllowanceCents(const BudgetStanding &standing, const Budget &budget,
                            const QDate &today) {
     const DecimalCents left = DecimalCents(budget.amountCents) - standing.spent;
@@ -223,9 +155,11 @@ qint64 dailyAllowanceCents(const BudgetStanding &standing, const Budget &budget,
     if (point >= 0) cents.truncate(point);
     return cents.toLongLong() / daysLeft;
 }
-}
+}  // namespace ControllerFormat
 
 BudgetController::BudgetController(BudgetModel &model) : model_(model) {}
+
+BudgetController::~BudgetController() = default;
 
 void BudgetController::setDisplay(BudgetDisplay *display) {
     display_ = display;
@@ -238,6 +172,8 @@ bool BudgetController::loadSaved() {
     // The pending indices point into the model this load replaces.
     pending_.reset();
     pendingDelete_.reset();
+    pendingDecision_.reset();
+    askedOverBudgets_.clear();
     if (!store_) return true;
     QString error;
     if (!store_->load(model_, &error)) {
@@ -294,37 +230,14 @@ bool BudgetController::deleteAllData(QString *error) {
     model_ = std::move(empty);
     pending_.reset();
     pendingDelete_.reset();
+    pendingDecision_.reset();
+    askedOverBudgets_.clear();
     if (display_) {
         display_->showScreen(screen());
         display_->showMessage(QString(), false);
     }
     if (error) error->clear();
     return true;
-}
-
-DailySpendingWeek BudgetController::dailySpending(const QDate &ending) const {
-    const QDate first = ending.addDays(-6);
-    DailySpendingWeek week;
-    week.period = shortPeriod(first, ending);
-    if (first.year() == ending.year()) week.period += ending.toString(QStringLiteral(", yyyy"));
-    std::array<DecimalCents, 7> totals;
-    DecimalCents sum;
-    for (const Expense &expense : model_.expenses()) {
-        if (expense.date < first) {
-            week.hasEarlier = true;
-        } else if (expense.date <= ending) {
-            auto &day = totals.at(first.daysTo(expense.date));
-            day = day + expense.amountCents;
-            sum = sum + expense.amountCents;
-        }
-    }
-    week.total = formatMoney(sum);
-    const auto peak = *std::max_element(totals.begin(), totals.end());
-    for (int i = 0; i < 7; ++i) {
-        week.days[i] = {first.addDays(i).toString(QStringLiteral("ddd d")),
-                        formatMoney(totals[i]), scaledBarPercent(totals[i], peak)};
-    }
-    return week;
 }
 
 BudgetScreen BudgetController::screen() const {
@@ -339,7 +252,6 @@ BudgetScreen BudgetController::screen() const {
     // Per day is display-only and keeps the existing rounded-currency behaviour.
     const QLocale usEnglish(QLocale::English, QLocale::UnitedStates);
     const QDate today = QDate::currentDate();
-    result.weeklySpending = summarizeWeeklySpending(model_.expenses(), today, usEnglish);
     result.asOf = today;
     const auto budgetOrder = shownBudgetOrder();
     const auto &budgets = model_.budgets();
@@ -385,16 +297,21 @@ BudgetScreen BudgetController::screen() const {
         if (!plan->bills.isEmpty()) result.monthlyBills = formatMoney(DecimalCents(bills));
         for (const FixedBill &bill : plan->bills)
             result.bills.append({bill.name, formatMoney(DecimalCents(bill.amountCents))});
-        if (plan->monthlyIncomeCents) {
-            const qint64 income = *plan->monthlyIncomeCents;
-            result.monthlyIncome = formatMoney(DecimalCents(income));
+        if (plan->monthlyMoneyCents) {
+            const qint64 income = *plan->monthlyMoneyCents;
+            result.monthlyMoney = formatMoney(DecimalCents(income));
             // Both are non-negative qint64, so the difference cannot overflow.
             result.leftAfterBills = formatMoney(DecimalCents(income - bills));
-            result.billsExceedIncome = bills > income;
+            result.billsExceedMoney = bills > income;
 
-            // What is left of this month's income after bills and this month's spending,
+            const DecimalCents left =
+                *buildBudgetMonth(model_, today.year(), today.month(), today).leftToBudgetCents;
+            result.leftToBudget = formatMoney(left);
+            result.leftToBudgetLine = leftToBudgetLine(left, QStringLiteral(" this month"));
+            result.leftToBudgetNegative = left.isNegative();
+
+            // What is left of this month's money after bills and this month's spending,
             // since both repeat every month. The budget totals above stay as they are.
-            const QDate today = QDate::currentDate();
             DecimalCents monthSpent;
             for (const Expense &expense : model_.expenses()) {
                 if (expense.date.year() == today.year() && expense.date.month() == today.month())
@@ -461,10 +378,17 @@ bool BudgetController::createBudget(const QString &category, const QString &amou
     QString error;
     qsizetype conflictIndex = -1;
     const std::optional<qint64> cents = BudgetModel::parseBudgetAmount(amountText, &error);
+    const QString message = QStringLiteral("Budget added.");
+    BudgetModel next = model_;
     const bool added =
-        cents && model_.addBudget({category, *cents, startDate, endDate}, &error, &conflictIndex);
+        cents && next.addBudget({category, *cents, startDate, endDate}, &error, &conflictIndex);
+    if (added) {
+        if (auto decision = decideBudgetChange(model_, next, next.budgets().size() - 1, message))
+            return askDecision(std::move(*decision));
+        model_ = std::move(next);
+    }
     if (conflictIndex < 0) {
-        const bool shown = commitAndShow(added, error, QStringLiteral("Budget added."));
+        const bool shown = commitAndShow(added, error, message);
         // The monthly plan belongs with budgets, so it is offered with the first one.
         if (shown && display_ && needsIncomeSetup() && model_.budgets().size() == 1)
             display_->askIncomeSetup();
@@ -472,8 +396,9 @@ bool BudgetController::createBudget(const QString &category, const QString &amou
     }
 
     // Nothing changed, so nothing is saved; the display's answer decides what happens next.
-    // Only one question is open at a time, so this one replaces a pending delete.
+    // Only one question is open at a time, so this one replaces a pending delete or decision.
     pendingDelete_.reset();
+    pendingDecision_.reset();
     pending_ = PendingBudget{conflictIndex, category, *cents, startDate, endDate};
     const Budget &existing = model_.budgets().at(conflictIndex);
     if (display_) {
@@ -492,11 +417,15 @@ bool BudgetController::resolveBudgetConflict(ConflictChoice choice) {
     switch (choice) {
     case ConflictChoice::UpdateExisting: {
         QString error;
-        const bool replaced = model_.replaceBudget(
-            pending->conflictIndex,
-            {pending->category, pending->amountCents, pending->startDate, pending->endDate},
-            &error);
-        return commitAndShow(replaced, error, QStringLiteral("Budget updated."));
+        BudgetModel next = model_;
+        if (!next.replaceBudget(
+                pending->conflictIndex,
+                {pending->category, pending->amountCents, pending->startDate, pending->endDate},
+                &error))
+            return commitAndShow(false, error, {});
+        const QString message = QStringLiteral("Budget updated.");
+        auto decision = decideBudgetChange(model_, next, pending->conflictIndex, message);
+        return saveOrAsk(std::move(next), std::move(decision), message);
     }
     case ConflictChoice::ChooseAnotherCategory:
         if (display_)
@@ -512,8 +441,12 @@ bool BudgetController::resolveBudgetConflict(ConflictChoice choice) {
 bool BudgetController::updateBudgetAmount(int row, const QString &amountText) {
     QString error;
     const std::optional<qint64> cents = BudgetModel::parseBudgetAmount(amountText, &error);
-    const bool updated = cents && model_.updateBudgetAmount(row, *cents, &error);
-    return commitAndShow(updated, error, QStringLiteral("Budget amount updated."));
+    BudgetModel next = model_;
+    if (!cents || !next.updateBudgetAmount(row, *cents, &error))
+        return commitAndShow(false, error, {});
+    const QString message = QStringLiteral("Budget amount updated.");
+    auto decision = decideBudgetChange(model_, next, row, message);
+    return saveOrAsk(std::move(next), std::move(decision), message);
 }
 
 bool BudgetController::updateBudget(int shownRow, const QString &category,
@@ -523,18 +456,23 @@ bool BudgetController::updateBudget(int shownRow, const QString &category,
     const std::optional<qint64> cents = BudgetModel::parseBudgetAmount(amountText, &error);
     const auto order = shownBudgetOrder();
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
-    const bool updated =
-        cents && model_.replaceBudget(index, {category, *cents, startDate, endDate}, &error);
-    return commitAndShow(updated, error, QStringLiteral("Budget updated."));
+    BudgetModel next = model_;
+    if (!cents || !next.replaceBudget(index, {category, *cents, startDate, endDate}, &error))
+        return commitAndShow(false, error, {});
+    const QString message = QStringLiteral("Budget updated.");
+    auto decision = decideBudgetChange(model_, next, index, message);
+    return saveOrAsk(std::move(next), std::move(decision), message);
 }
 
 bool BudgetController::addExpense(const QString &amountText, const QDate &date,
                                   const QString &category, const QStringList &tags,
                                   const QString &name) {
     QString error;
-    if (!model_.addExpense(amountText, date, category, tags, name, QString(), &error))
+    BudgetModel next = model_;
+    if (!next.addExpense(amountText, date, category, tags, name, QString(), &error))
         return commitAndShow(false, error, {});
-    return showSavedExpense(model_.expenses().size() - 1, QStringLiteral("Expense saved."));
+    const qsizetype index = next.expenses().size() - 1;
+    return saveExpenseChange(std::move(next), index, QStringLiteral("Expense saved."));
 }
 
 std::optional<ExpenseForm> BudgetController::expenseForm(int shownRow) const {
@@ -556,9 +494,10 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     const auto order = shownExpenseOrder();
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
     QString error;
-    if (!model_.replaceExpense(index, amountText, date, category, tags, &error))
+    BudgetModel next = model_;
+    if (!next.replaceExpense(index, amountText, date, category, tags, &error))
         return commitAndShow(false, error, {});
-    return showSavedExpense(index, QStringLiteral("Expense updated."));
+    return saveExpenseChange(std::move(next), index, QStringLiteral("Expense updated."));
 }
 
 bool BudgetController::updateExpense(int shownRow, const QString &amountText, const QDate &date,
@@ -568,9 +507,10 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
     const QString note = index >= 0 ? model_.expenses().at(index).note : QString();
     QString error;
-    if (!model_.replaceExpense(index, amountText, date, category, tags, name, note, &error))
+    BudgetModel next = model_;
+    if (!next.replaceExpense(index, amountText, date, category, tags, name, note, &error))
         return commitAndShow(false, error, {});
-    return showSavedExpense(index, QStringLiteral("Expense updated."));
+    return saveExpenseChange(std::move(next), index, QStringLiteral("Expense updated."));
 }
 
 bool BudgetController::updateExpense(int shownRow, const QString &amountText, const QDate &date,
@@ -579,9 +519,25 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     const auto order = shownExpenseOrder();
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
     QString error;
-    if (!model_.replaceExpense(index, amountText, date, category, tags, name, note, &error))
+    BudgetModel next = model_;
+    if (!next.replaceExpense(index, amountText, date, category, tags, name, note, &error))
         return commitAndShow(false, error, {});
-    return showSavedExpense(index, QStringLiteral("Expense updated."));
+    return saveExpenseChange(std::move(next), index, QStringLiteral("Expense updated."));
+}
+
+bool BudgetController::saveOrAsk(BudgetModel next, std::optional<BudgetDecision> decision,
+                                 const QString &message) {
+    if (decision) return askDecision(std::move(*decision));
+    model_ = std::move(next);
+    return commitAndShow(true, {}, message);
+}
+
+bool BudgetController::saveExpenseChange(BudgetModel next, qsizetype index,
+                                         const QString &message) {
+    if (auto decision = decideExpenseChange(model_, next, index, message, askedOverBudgets_))
+        return askDecision(std::move(*decision));
+    model_ = std::move(next);
+    return showSavedExpense(index, message);
 }
 
 bool BudgetController::showSavedExpense(qsizetype index, QString message) {
@@ -609,9 +565,10 @@ IncomeForm BudgetController::incomeForm() const {
     IncomeForm form;
     const auto &plan = model_.incomePlan();
     if (!plan) return form;
-    if (plan->monthlyIncomeCents) form.monthlyIncome = plainDollars(*plan->monthlyIncomeCents);
+    if (plan->monthlyMoneyCents) form.monthlyMoney = plainDollars(*plan->monthlyMoneyCents);
     for (const FixedBill &bill : plan->bills)
-        form.bills.append({bill.name, plainDollars(bill.amountCents)});
+        form.bills.append({bill.name, plainDollars(bill.amountCents),
+                           bill.dueDay ? QString::number(*bill.dueDay) : QString()});
     return form;
 }
 
@@ -622,9 +579,9 @@ bool BudgetController::saveIncomePlan(const QString &incomeText,
     bool parsed = true;
     if (!incomeText.trimmed().isEmpty()) {
         const auto income =
-            BudgetModel::parseWholeCents(incomeText, QStringLiteral("Monthly income"), &error);
+            BudgetModel::parseWholeCents(incomeText, QStringLiteral("Monthly money"), &error);
         parsed = income.has_value();
-        if (income) plan.monthlyIncomeCents = *income;
+        if (income) plan.monthlyMoneyCents = *income;
     }
     for (qsizetype i = 0; parsed && i < bills.size(); ++i) {
         const BillEntry &entry = bills.at(i);
@@ -636,18 +593,23 @@ bool BudgetController::saveIncomePlan(const QString &incomeText,
             break;
         }
         const auto cents = BudgetModel::parseWholeCents(entry.amount, name, &error);
-        parsed = cents.has_value();
-        if (cents) plan.bills.append({name, *cents});
+        std::optional<int> dueDay;
+        parsed = cents.has_value() && parseDueDay(entry.dueDay, name, &dueDay, &error);
+        if (parsed) plan.bills.append({name, *cents, dueDay});
     }
-    const bool saved = parsed && model_.setIncomePlan(plan, &error);
-    return commitAndShow(saved, error, QStringLiteral("Income and bills saved."));
+    BudgetModel next = model_;
+    if (!parsed || !next.setIncomePlan(plan, &error)) return commitAndShow(false, error, {});
+    const QString message = QStringLiteral("Income and bills saved.");
+    auto decision = decidePlanChange(model_, next, message);
+    return saveOrAsk(std::move(next), std::move(decision), message);
 }
 
 bool BudgetController::skipIncomeSetup() {
     QString error;
     const bool saved = model_.setIncomePlan(IncomePlan{}, &error);
     return commitAndShow(saved, error,
-                         QStringLiteral("Skipped. You can add income and bills from Budgets anytime."));
+                         QStringLiteral("Skipped. You can add your monthly money and bills from "
+                                        "Budgets anytime."));
 }
 
 bool BudgetController::requestDeleteBudget(int shownRow) {
@@ -722,11 +684,45 @@ BudgetController::deleteCandidate(PendingDelete::Kind kind, qsizetype index) con
 
 // Nothing changes until the display's answer comes back through resolveDelete.
 bool BudgetController::askDelete(const PendingDelete &candidate, const QString &question) {
-    // Only one question is open at a time, so this one replaces a pending duplicate question.
+    // Only one question is open at a time, so this one replaces a pending duplicate question
+    // or decision.
     pending_.reset();
+    pendingDecision_.reset();
     pendingDelete_ = candidate;
     if (display_) display_->askDeleteConfirmation(question);
     return true;
+}
+
+bool BudgetController::askDecision(BudgetDecision decision) {
+    // Only one question is open at a time, so this one replaces any other.
+    pending_.reset();
+    pendingDelete_.reset();
+    pendingDecision_ = std::make_unique<BudgetDecision>(std::move(decision));
+    if (display_) display_->askDecision(pendingDecision_->prompt);
+    return false;
+}
+
+bool BudgetController::resolveDecision(DecisionChoice choice) {
+    const std::unique_ptr<BudgetDecision> decision = std::move(pendingDecision_);
+    if (!decision || choice == DecisionChoice::Dismiss) return false;
+    // Saving the copy made when asking would undo whatever changed since.
+    if (!stillCurrent(*decision, model_)) {
+        if (display_) display_->showMessage(QStringLiteral("Nothing was changed."), false);
+        return false;
+    }
+    std::optional<BudgetModel> &chosen =
+        choice == DecisionChoice::Left ? decision->left : decision->right;
+    if (!chosen) {
+        if (display_ && !decision->leftMessage.isEmpty())
+            display_->showMessage(decision->leftMessage, false);
+        return false;
+    }
+    model_ = std::move(*chosen);
+    // Answered once, so this budget going over again keeps the usual warning instead.
+    if (!decision->overBudget.isEmpty()) askedOverBudgets_.insert(decision->overBudget);
+    if (decision->expenseIndex >= 0)
+        return showSavedExpense(decision->expenseIndex, decision->savedMessage);
+    return commitAndShow(true, {}, decision->savedMessage);
 }
 
 // On success, saves the change, then shows the new screen and a confirmation, or the save
@@ -737,6 +733,7 @@ bool BudgetController::commitAndShow(bool succeeded, const QString &error,
     // Every action ends here, and any action ends a pending question.
     pending_.reset();
     pendingDelete_.reset();
+    pendingDecision_.reset();
     if (!succeeded) {
         if (display_) display_->showMessage(error, true);
         return false;
@@ -760,8 +757,8 @@ QDate BudgetController::shiftSpendingPeriod(SpendingPeriod period, const QDate &
 
 namespace {
 struct PeriodTitles {
-    QString title;       // "December 2026", "Week of Nov 29", "Q4 2026", "2026"
-    QString shortTitle;  // "December", "Week of Nov 29", "Q4", "2026"
+    QString title;       // "December 2026", "Nov 29–Dec 5", "Q4 2026", "2026"
+    QString shortTitle;  // "December", "Nov 29–Dec 5", "Q4", "2026"
 };
 
 PeriodTitles periodTitles(SpendingPeriod period, const QDate &start, const QDate &end) {
@@ -834,6 +831,23 @@ QString totalChangeText(const DecimalCents &difference, const QString &against) 
     return changeText(difference) + QStringLiteral(" than ") + against;
 }
 
+// What the totals card's rows mean, one sentence per fact that applies.
+QString totalsNote(const std::optional<qint64> &monthlyMoneyCents, bool hasBills, bool includeBills) {
+    QStringList sentences;
+    if (monthlyMoneyCents)
+        sentences << QStringLiteral("Monthly money is your %1 a month, shared out evenly by day.")
+                         .arg(formatMoney(DecimalCents(*monthlyMoneyCents)));
+    if (hasBills && includeBills)
+        sentences << (monthlyMoneyCents ? QStringLiteral("Bills are your fixed bills, shared out the same way.")
+                                        : QStringLiteral("Bills are your fixed bills, shared out evenly by day."));
+    else if (hasBills)
+        sentences << QStringLiteral("Bills are left out.");
+    if (monthlyMoneyCents)
+        sentences << (hasBills && includeBills ? QStringLiteral("Left is monthly money minus expenses and bills.")
+                                               : QStringLiteral("Left is monthly money minus expenses."));
+    return sentences.join(QLatin1Char(' '));
+}
+
 // Replaces the breakdown for an Average or vs. view. start is the period's first day, split
 // its spending by category, and currentTotal that split added up.
 void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDate &start,
@@ -842,10 +856,12 @@ void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDa
     QVector<CategorySpend> other;
     DecimalCents otherTotal;
     QString against;
+    QString otherName;
     if (screen.compare == SpendingCompare::VsLastPeriod) {
         const QDate previousStart = shiftPeriod(screen.period, screen.anchor, -1);
         const QDate previousEnd = start.addDays(-1);
         against = periodTitles(screen.period, previousStart, previousEnd).title;
+        otherName = against;
         other = spendByCategory(model, previousStart, previousEnd, includeBills);
         screen.compareNote = QStringLiteral("Compared with ") + against;
         for (const CategorySpend &entry : other) otherTotal = otherTotal + entry.spend;
@@ -868,27 +884,33 @@ void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDa
             return;
         }
         against = QStringLiteral("average");
+        otherName = QStringLiteral("Average ") + periodUnit(screen.period, 1);
         other = average.categories;
         otherTotal = average.total;  // the mean of period totals, not the rounded rows added up
     }
 
     screen.compareTotal = totalChangeText(currentTotal - otherTotal, against);
+    screen.compareCurrentName = screen.title;
+    screen.compareOtherName = otherName;
+    screen.compareCurrentTotal = formatMoney(currentTotal);
+    screen.compareOtherTotal = formatMoney(otherTotal);
 
     const QVector<CategoryChange> changes = compareSpending(split, other);
     QVector<CategorySpend> rows;
-    QVector<double> sizes;
+    // Both sides' bars share one scale: the largest amount on either side of any row.
     double largest = 0;
     for (const CategoryChange &change : changes) {
         rows.append({change.category, change.current, change.isBills});
-        sizes.append(qAbs(dollarsAsDouble(change.difference())));
-        largest = qMax(largest, sizes.last());
+        largest = qMax(largest, qMax(dollarsAsDouble(change.current), dollarsAsDouble(change.other)));
     }
     screen.slices = sliceRows(rows);
     for (int i = 0; i < changes.size(); ++i) {
         const CategoryChange &change = changes.at(i);
         SpendingSlice &slice = screen.slices[i];
         slice.change = change.isNew() ? QStringLiteral("New") : changeText(change.difference());
-        slice.fraction = largest > 0 ? sizes.at(i) / largest : 0.0;
+        slice.otherAmount = formatMoney(change.other);
+        slice.fraction = largest > 0 ? dollarsAsDouble(change.current) / largest : 0.0;
+        slice.otherFraction = largest > 0 ? dollarsAsDouble(change.other) / largest : 0.0;
     }
 }
 }  // namespace
@@ -903,7 +925,7 @@ SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDa
     SpendingScreen screen;
     screen.period = period;
     screen.anchor = anchor;
-    screen.hasIncome = plan && plan->monthlyIncomeCents.has_value();
+    screen.hasIncome = plan && plan->monthlyMoneyCents.has_value();
     screen.hasBills = plan && plan->billsCents() > 0;
     screen.includeBills = includeBills;
     const PeriodTitles titles = periodTitles(period, report.start, report.end);
@@ -969,13 +991,18 @@ SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDa
     }
     screen.spend = formatMoney(spend);
     screen.hasSpending = spend != 0;
-    const qint64 bills = screen.hasBills && includeBills ? spreadMonthly(plan->billsCents(), from, to) : 0;
+    const bool billsIncluded = screen.hasBills && includeBills;
+    const qint64 bills = billsIncluded ? spreadMonthly(plan->billsCents(), from, to) : 0;
+    if (billsIncluded) screen.bills = formatMoney(DecimalCents(bills));
+    screen.totalSpent = formatMoney(spend + DecimalCents(bills));
     if (screen.hasIncome) {
         screen.income = formatMoney(DecimalCents(income));
         const DecimalCents net = DecimalCents(income) - spend - DecimalCents(bills);
         screen.net = formatMoney(net);
         screen.netNegative = net.isNegative();
     }
+    screen.totalsNote = totalsNote(screen.hasIncome ? plan->monthlyMoneyCents : std::nullopt,
+                                   screen.hasBills, includeBills);
 
     const QVector<CategorySpend> split = spendByCategory(model_, from, to, includeBills);
     DecimalCents breakdown;
@@ -1209,4 +1236,174 @@ bool BudgetController::offersRuleFor(int shownRow) const {
     // A name too short to be a rule's match text could not be saved by "Always".
     const QString name = model_.expenses().at(order.at(shownRow)).name.simplified();
     return name.size() >= minRuleMatchLength && !categoryFor(name, model_.rules()).has_value();
+}
+
+namespace {
+// The share of `limit` that `spent` is, 0 to 1; 0 for a limit of nothing, so a bar never divides by zero.
+double spentShare(const DecimalCents &spent, qint64 limit) {
+    if (limit <= 0) return 0;
+    return std::min(1.0, spent.toString().toDouble() / limit);
+}
+
+// "Covers Nov 15 – Jan 14"; both years only when they differ.
+QString coversText(const Budget &budget) {
+    const bool sameYear = budget.startDate.year() == budget.endDate.year();
+    const QString format = sameYear ? QStringLiteral("MMM d") : QStringLiteral("MMM d, yyyy");
+    return QStringLiteral("Covers %1 – %2")
+        .arg(budget.startDate.toString(format), budget.endDate.toString(format));
+}
+
+QString monthPaceLine(const BudgetMonthSummary &summary, const QDate &today, bool overBudget) {
+    if (summary.timing == MonthTiming::Past) return QStringLiteral("Final");
+    if (summary.timing == MonthTiming::Future)
+        return QStringLiteral("Starts %1").arg(summary.firstDay.toString(QStringLiteral("MMM d")));
+    if (overBudget) return QStringLiteral("You're over for this month.");
+    if (summary.assignedCents == 0) return QStringLiteral("Add a budget to start tracking");
+
+    // The month as one budget, so the per-day figure follows the same rounding as a budget's.
+    const Budget month{QString(), summary.assignedCents, summary.firstDay, summary.lastDay};
+    const BudgetStanding standing{summary.spentCents, QString(), QString(), false, 0, false};
+    const qint64 daysLeft = today.daysTo(summary.lastDay) + 1;
+    return QStringLiteral("That's %1 for %2.")
+        .arg(perDay(dailyAllowanceCents(standing, month, today)),
+             daysLeft == 1 ? QStringLiteral("today")
+                           : QStringLiteral("the next %1 days").arg(daysLeft));
+}
+
+BudgetMonthRow monthRow(const Budget &budget, const BudgetMonthCategory &category,
+                        const QDate &today) {
+    const DecimalCents limit(budget.amountCents);
+    const bool over = category.actualCents > limit;
+    BudgetMonthRow row;
+    row.shownRow = static_cast<int>(category.budgetIndex);
+    row.category = budget.category;
+    row.budgeted = formatMoney(limit);
+    row.actual = formatMoney(category.actualCents);
+    row.remaining = over ? QStringLiteral("%1 over").arg(formatMoney(category.actualCents - limit))
+                         : QStringLiteral("%1 left").arg(formatMoney(limit - category.actualCents));
+    if (!category.wholeMonth) row.covers = coversText(budget);
+    row.spentFraction = spentShare(category.actualCents, budget.amountCents);
+    if (budget.startDate <= today && today <= budget.endDate) row.paceFraction = category.paceFraction;
+    row.status = category.status;
+    return row;
+}
+
+// Whole cents of every bill that has an amount, or nothing when one does not parse or they
+// add up to more than qint64 holds. Summed as DecimalCents so the check itself cannot wrap.
+std::optional<DecimalCents> billsTotalCents(const QVector<BillEntry> &bills) {
+    DecimalCents total;
+    for (const BillEntry &bill : bills) {
+        if (bill.amount.trimmed().isEmpty()) continue;
+        const auto cents = BudgetModel::parseWholeCents(bill.amount, bill.name, nullptr);
+        if (!cents) return std::nullopt;
+        total = total + DecimalCents(*cents);
+        if (total > DecimalCents(std::numeric_limits<qint64>::max())) return std::nullopt;
+    }
+    return total;
+}
+
+// Everything the Set up your month sheet sent, checked on its own before any of it is saved.
+std::optional<IncomePlan> parseMonthPlan(const MonthPlanEntry &entry, QString *error) {
+    IncomePlan plan;
+    if (!entry.moneyText.trimmed().isEmpty()) {
+        const auto money =
+            BudgetModel::parseWholeCents(entry.moneyText, QStringLiteral("Monthly money"), error);
+        if (!money) return std::nullopt;
+        plan.monthlyMoneyCents = *money;
+    }
+    for (const BillEntry &bill : entry.bills) {
+        if (bill.amount.trimmed().isEmpty()) continue;
+        const QString name = bill.name.trimmed();
+        if (name.isEmpty()) {
+            *error = QStringLiteral("Give each bill that has an amount a name.");
+            return std::nullopt;
+        }
+        const auto cents = BudgetModel::parseWholeCents(bill.amount, name, error);
+        std::optional<int> dueDay;
+        if (!cents || !parseDueDay(bill.dueDay, name, &dueDay, error)) return std::nullopt;
+        plan.bills.append({name, *cents, dueDay});
+    }
+    return plan;
+}
+}  // namespace
+
+BudgetMonthScreen BudgetController::budgetMonthScreen(int year, int month) const {
+    return budgetMonthScreen(year, month, QDate::currentDate());
+}
+
+BudgetMonthScreen BudgetController::budgetMonthScreen(int year, int month,
+                                                      const QDate &today) const {
+    const BudgetMonthSummary summary = buildBudgetMonth(model_, year, month, today);
+    BudgetMonthScreen screen;
+    screen.year = year;
+    screen.month = month;
+    screen.title = summary.firstDay.toString(QStringLiteral("MMMM yyyy")) + QStringLiteral(" Budget");
+    screen.isCurrent = summary.timing == MonthTiming::Current;
+    screen.isPast = summary.timing == MonthTiming::Past;
+    screen.isFuture = summary.timing == MonthTiming::Future;
+
+    screen.budgeted = formatMoney(DecimalCents(summary.assignedCents));
+    screen.spent = formatMoney(summary.spentCents);
+    screen.overBudget = summary.remainingCents.isNegative();
+    screen.leftToSpend = formatMoney(screen.overBudget ? DecimalCents() - summary.remainingCents
+                                                       : summary.remainingCents);
+    screen.leftToSpendLabel =
+        screen.overBudget ? QStringLiteral("Over budget") : QStringLiteral("Left to spend");
+    screen.leftOf = QStringLiteral("of %1 budgeted").arg(screen.budgeted);
+    screen.paceLine = monthPaceLine(summary, today, screen.overBudget);
+    screen.spentFraction = spentShare(summary.spentCents, summary.assignedCents);
+    screen.status = summary.status;
+    if (summary.leftToBudgetCents) {
+        const DecimalCents &left = *summary.leftToBudgetCents;
+        screen.leftToBudget = formatMoney(left);
+        screen.leftToBudgetLine = leftToBudgetLine(left, QString());
+        screen.leftToBudgetNegative = left.isNegative();
+    }
+
+    const std::optional<IncomePlan> &plan = model_.incomePlan();
+    const bool hasBills = plan && !plan->bills.isEmpty();
+    screen.hasPlan = summary.monthlyMoneyCents || hasBills;
+    if (summary.monthlyMoneyCents) screen.monthlyMoney = formatMoney(DecimalCents(*summary.monthlyMoneyCents));
+    if (hasBills) screen.fixedBills = formatMoney(DecimalCents(summary.billsCents));
+
+    for (const BudgetMonthCategory &category : summary.categories)
+        screen.categories.append(monthRow(model_.budgets().at(category.budgetIndex), category, today));
+    return screen;
+}
+
+MonthPlanForm BudgetController::monthPlanForm() const {
+    const IncomeForm saved = incomeForm();
+    return MonthPlanForm{saved.monthlyMoney, saved.bills};
+}
+
+bool BudgetController::saveMonthPlan(const MonthPlanEntry &entry) {
+    QString error;
+    const std::optional<IncomePlan> plan = parseMonthPlan(entry, &error);
+    // The change goes onto a copy first, so the decision can compare before and after.
+    BudgetModel next = model_;
+    if (!plan || !next.setIncomePlan(*plan, &error)) return commitAndShow(false, error, {});
+    const QString message = QStringLiteral("Monthly plan saved.");
+    auto decision = decidePlanChange(model_, next, message);
+    return saveOrAsk(std::move(next), std::move(decision), message);
+}
+
+LeftToBudgetPreview BudgetController::previewLeftToBudget(const QString &moneyText,
+                                                          const QVector<BillEntry> &bills,
+                                                          int year, int month) const {
+    if (moneyText.trimmed().isEmpty()) return {};
+    const auto money = BudgetModel::parseWholeCents(moneyText, QString(), nullptr);
+    const auto billsCents = billsTotalCents(bills);
+    if (!money || !billsCents) return {};
+
+    const BudgetMonthSummary summary = buildBudgetMonth(model_, year, month, QDate(year, month, 1));
+    const DecimalCents budgeted(summary.assignedCents);
+    const DecimalCents left = DecimalCents(*money) - *billsCents - budgeted;
+    const QString minus = QStringLiteral(" \u2212 ");
+    QString detail = formatMoney(DecimalCents(*money));
+    if (*billsCents != DecimalCents())
+        detail += minus + QStringLiteral("%1 in bills").arg(formatMoney(*billsCents));
+    detail += minus + QStringLiteral("%1 in %2 budgets")
+                          .arg(formatMoney(budgeted),
+                               summary.firstDay.toString(QStringLiteral("MMMM")));
+    return {leftToBudgetLine(left, QString()), detail, left.isNegative()};
 }

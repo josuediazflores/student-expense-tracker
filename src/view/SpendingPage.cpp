@@ -1,6 +1,7 @@
 // Spending: income and spend over a week, month, quarter, or year, and where the money went.
 #include "BudgetView.h"
 
+#include "MonthSetupSheet.h"
 #include "SpendingPage.h"
 #include "SpendingWidgets.h"
 #include "Theme.h"
@@ -21,8 +22,8 @@ QColor spendingCategoryColor(const SpendingSlice &slice, bool dark) {
 
 BarChartData spendingBarData(const SpendingScreen &screen) {
     BarChartData data;
-    data.seriesNames = screen.hasIncome ? QStringList{QStringLiteral("Income"), QStringLiteral("Spent")}
-                                        : QStringList{QStringLiteral("Spent")};
+    data.seriesNames = screen.hasIncome ? QStringList{QStringLiteral("Monthly money"), QStringLiteral("Expenses")}
+                                        : QStringList{QStringLiteral("Expenses")};
     data.topTick = screen.topTick;
     data.middleTick = screen.middleTick;
     for (const SpendingBar &bar : screen.bars) {
@@ -115,7 +116,7 @@ QWidget *BudgetView::makeSpendingPage() {
     });
     layout->addWidget(segments);
 
-    // The chart card: ‹ December 2026 › over income and spend bars.
+    // The chart card: ‹ December 2026 › over monthly money and spend bars.
     auto *chartCard = new QWidget;
     chartCard->setProperty("pageCard", true);
     auto *chartLayout = new QVBoxLayout(chartCard);
@@ -145,7 +146,7 @@ QWidget *BudgetView::makeSpendingPage() {
     spendingLater_ = stepButton(QStringLiteral("›"), QStringLiteral("Later period"), 1);
     chartLayout->addLayout(periodRow);
     spendingChart_ = new BarChart;
-    spendingChart_->setAccessibleName(QStringLiteral("Income and spending chart, oldest first"));
+    spendingChart_->setAccessibleName(QStringLiteral("Monthly money and expenses chart, oldest first"));
     chartLayout->addWidget(spendingChart_);
     // Queued: the refresh rebuilds the chart's bar buttons, and the tapped one is still
     // sending its click.
@@ -165,7 +166,7 @@ QWidget *BudgetView::makeSpendingPage() {
         movePeriod(moves);
     });
 
-    // Income, Total spend, Net income.
+    // Monthly money, Expenses, Bills, Total spent, Left, then what they mean.
     auto *totalsCard = new QWidget;
     totalsCard->setProperty("pageCard", true);
     auto *totals = new QGridLayout(totalsCard);
@@ -175,20 +176,35 @@ QWidget *BudgetView::makeSpendingPage() {
     totals->setColumnStretch(0, 1);
     spendingTotalsTitle_ = makeLabel({}, 12, false, true);
     totals->addWidget(spendingTotalsTitle_, 0, 0, 1, 2);
-    const auto totalRow = [totals](int row, const QString &name, QLabel **label, QLabel **amount) {
+    const auto totalRow = [totals](int row, const QString &name, const QString &valueName, QLabel **label,
+                                   QLabel **amount) {
         *label = makeLabel(name, 13);
         *amount = makeLabel({}, 13, true);
+        (*amount)->setObjectName(valueName);
         totals->addWidget(*label, row, 0);
         totals->addWidget(*amount, row, 1, Qt::AlignRight);
     };
-    totalRow(1, QStringLiteral("Income"), &spendingIncomeLabel_, &spendingIncome_);
-    totalRow(2, QStringLiteral("Total spend"), &spendingSpendLabel_, &spendingSpend_);
-    totalRow(3, QStringLiteral("Net income"), &spendingNetLabel_, &spendingNet_);
-    spendingAddIncome_ = new QPushButton(QStringLiteral("Add your income to see this"));
+    totalRow(1, QStringLiteral("Monthly money"), QStringLiteral("spendingMoney"), &spendingIncomeLabel_,
+             &spendingIncome_);
+    totalRow(2, QStringLiteral("Expenses"), QStringLiteral("spendingExpenses"), &spendingSpendLabel_,
+             &spendingSpend_);
+    totalRow(3, QStringLiteral("Bills"), QStringLiteral("spendingBills"), &spendingBillsLabel_, &spendingBills_);
+    totalRow(4, QStringLiteral("Total spent"), QStringLiteral("spendingTotalSpent"), &spendingTotalSpentLabel_,
+             &spendingTotalSpent_);
+    totalRow(5, QStringLiteral("Left"), QStringLiteral("spendingLeft"), &spendingNetLabel_, &spendingNet_);
+    spendingAddIncome_ = new QPushButton(QStringLiteral("Add your monthly money"));
     spendingAddIncome_->setProperty("pageBack", true);
     spendingAddIncome_->setFlat(true);
-    connect(spendingAddIncome_, &QPushButton::clicked, this, [this] { openIncomeSetup(); });
-    totals->addWidget(spendingAddIncome_, 3, 1, Qt::AlignRight);
+    connect(spendingAddIncome_, &QPushButton::clicked, this, [this] {
+        // A saved amount hides this button, so the focus goes to the period choice after.
+        monthSetup_->open(spendingAddIncome_, false, spendingPeriods_->checkedButton());
+    });
+    totals->addWidget(spendingAddIncome_, 5, 1, Qt::AlignRight);
+    spendingTotalsNote_ = makeLabel({}, 12, false, true);
+    spendingTotalsNote_->setObjectName(QStringLiteral("spendingTotalsNote"));
+    spendingTotalsNote_->setTextFormat(Qt::PlainText);
+    spendingTotalsNote_->setWordWrap(true);
+    totals->addWidget(spendingTotalsNote_, 6, 0, 1, 2);
     layout->addWidget(totalsCard);
 
     // Breakdown: category bars, or a ring when there are few categories.
@@ -238,6 +254,7 @@ QWidget *BudgetView::makeSpendingPage() {
     spendingRing_->setMaximumHeight(220);
     breakdown->addWidget(spendingRing_);
     spendingBars_ = new CategoryBars;
+    spendingBars_->setObjectName(QStringLiteral("spendingBars"));
     breakdown->addWidget(spendingBars_);
     // A category row opens Transactions for that category over what the breakdown shows:
     // the selected bar, or the whole period.
@@ -271,9 +288,19 @@ QWidget *BudgetView::makeSpendingPage() {
     connect(spendingRingToggle_, &QPushButton::toggled, this, [this] { refreshSpending(); });
     options->addWidget(spendingRingToggle_, 0, Qt::AlignLeft);
     options->addStretch();
-    spendingIncludeBills_ = new QCheckBox(QStringLiteral("Include bills"));
+    spendingIncludeBills_ = new QPushButton(QStringLiteral("Leave out bills"));
+    spendingIncludeBills_->setObjectName(QStringLiteral("spendingIncludeBills"));
+    spendingIncludeBills_->setProperty("pageBack", true);
+    spendingIncludeBills_->setAccessibleName(QStringLiteral("Leave out bills"));
+    spendingIncludeBills_->setCheckable(true);
     spendingIncludeBills_->setChecked(true);
-    connect(spendingIncludeBills_, &QCheckBox::toggled, this, showFreshView);
+    // The text names the action the next click does, and the accessible name repeats it (label in name).
+    connect(spendingIncludeBills_, &QPushButton::toggled, this, [this, showFreshView](bool included) {
+        const QString action = included ? QStringLiteral("Leave out bills") : QStringLiteral("Include bills");
+        spendingIncludeBills_->setText(action);
+        spendingIncludeBills_->setAccessibleName(action);
+        showFreshView();
+    });
     options->addWidget(spendingIncludeBills_);
     breakdown->addLayout(options);
     layout->addWidget(breakdownCard);
@@ -311,12 +338,22 @@ void BudgetView::refreshSpending() {
     spendingIncome_->setVisible(screen.hasIncome);
     spendingIncome_->setText(screen.income);
     spendingSpend_->setText(screen.spend);
+    const bool showBills = !screen.bills.isEmpty();
+    spendingBillsLabel_->setVisible(showBills);
+    spendingBills_->setVisible(showBills);
+    spendingBills_->setText(screen.bills);
+    spendingTotalSpentLabel_->setVisible(showBills);
+    spendingTotalSpent_->setVisible(showBills);
+    spendingTotalSpent_->setText(screen.totalSpent);
+    spendingNetLabel_->setVisible(screen.hasIncome);
     spendingNet_->setVisible(screen.hasIncome);
     spendingNet_->setText(screen.net);
     spendingNet_->setProperty("negative", screen.netNegative);
     spendingNet_->style()->unpolish(spendingNet_);
     spendingNet_->style()->polish(spendingNet_);
     spendingAddIncome_->setVisible(!screen.hasIncome);
+    spendingTotalsNote_->setText(screen.totalsNote);
+    spendingTotalsNote_->setVisible(!screen.totalsNote.isEmpty());
 
     spendingIncludeBills_->setVisible(screen.hasBills);
     refreshSpendingBreakdown(screen, dark, grid, muted);
@@ -364,8 +401,8 @@ void BudgetView::refreshSpendingBreakdown(const SpendingScreen &screen, bool dar
     const bool showBars = !screen.slices.isEmpty() && !screen.notEnoughHistory;
     spendingBreakdownLabel_->setText(screen.breakdownLabel);
     spendingBreakdownAmount_->setText(screen.breakdownTotal);
-    spendingBreakdownLabel_->setVisible(showBars && !showRing);
-    spendingBreakdownAmount_->setVisible(showBars && !showRing);
+    spendingBreakdownLabel_->setVisible(plainSplit && showBars && !showRing);
+    spendingBreakdownAmount_->setVisible(plainSplit && showBars && !showRing);
 
     const RingParts ring = spendingRingParts(screen.slices, dark);
     spendingRing_->setSlices(ring.slices);
@@ -377,9 +414,14 @@ void BudgetView::refreshSpendingBreakdown(const SpendingScreen &screen, bool dar
     for (const SpendingSlice &slice : screen.slices) {
         // Bills are not expenses, so their row has no transactions to open.
         rows.append({slice.category, slice.amount, slice.change.isEmpty() ? slice.percent : slice.change,
-                     slice.fraction, spendingCategoryColor(slice, dark), !slice.isBills});
+                     slice.fraction, spendingCategoryColor(slice, dark), !slice.isBills, slice.otherAmount,
+                     slice.otherFraction});
     }
-    spendingBars_->setRows(rows, purchaseAction);
+    CompareKey key;
+    if (!screen.compareCurrentName.isEmpty())
+        key = {screen.compareCurrentName, screen.compareCurrentTotal, screen.compareOtherName,
+               screen.compareOtherTotal};
+    spendingBars_->setRows(rows, key, purchaseAction);
     spendingBars_->setVisible(showBars);
 
     spendingEmpty_->setText(screen.notEnoughHistory

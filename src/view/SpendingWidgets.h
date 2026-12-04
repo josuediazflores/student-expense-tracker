@@ -24,6 +24,17 @@ struct CategoryBarRow {
     double fraction = 0;  // bar length as a share of the full width, 0 to 1
     QColor color;
     bool activatable = true;  // a tap or Enter on the row sends rowActivated
+    // Only when comparing (setRows given a key): the other period's amount and bar, on the
+    // same scale as fraction. detail then holds the change.
+    QString otherAmount;
+    double otherFraction = 0;
+};
+
+// The two periods a comparison sets side by side: this one is drawn as a solid bar, the other
+// as a striped bar, so the two never depend on color alone.
+struct CompareKey {
+    QString currentName, currentTotal, otherName, otherTotal;
+    bool isEmpty() const { return currentName.isEmpty(); }
 };
 
 // A name that elides instead of pushing its neighbors off a narrow screen.
@@ -37,19 +48,22 @@ protected:
 
 // Rows stacked top to bottom in the order given (the controller sorts them). Each row names
 // its category and amount above a bar, so nothing depends on a legend or on color alone.
+// With a CompareKey, a key tops the list and each row has two bars, one per period.
 class CategoryBars : public QWidget {
     Q_OBJECT
 public:
     explicit CategoryBars(QWidget *parent = nullptr);
 
-    void setRows(const QVector<CategoryBarRow> &rows, const QString &purchaseAction = {});
+    void setRows(const QVector<CategoryBarRow> &rows, const CompareKey &key = {},
+                 const QString &purchaseAction = {});
     int rowCount() const { return int(rows_.size()); }
     int visibleRowCount() const;
     bool expanded() const { return expanded_; }
     void setExpanded(bool expanded);
     // Always exists; hidden when every row already fits.
     QPushButton *showAllButton() const { return showAll_; }
-    // The row's accessible name is "label, amount, detail".
+    // The row's accessible name is "label, amount, detail"; when comparing, "label, current
+    // name and amount, other name and amount, detail".
     QWidget *rowWidget(int index) const { return rows_.value(index); }
     QString rowText(int index) const;
 
@@ -64,6 +78,11 @@ private:
     void updateRows();
 
     QVBoxLayout *layout_;
+    QWidget *key_;
+    QLabel *keyCurrentName_;
+    QLabel *keyCurrentTotal_;
+    QLabel *keyOtherName_;
+    QLabel *keyOtherTotal_;
     QVector<QWidget *> rows_;
     QPushButton *showAll_;
     bool expanded_ = false;

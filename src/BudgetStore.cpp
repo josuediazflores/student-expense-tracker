@@ -122,18 +122,27 @@ bool upgradeSchema(QSqlDatabase &db, int fromVersion, QString *error) {
 // older builds never read or delete these tables, so they can still open and save the file
 // and leave the plan in place. IF NOT EXISTS because every load runs this.
 bool ensureIncomeTables(QSqlDatabase &db, QString *error) {
-    return run(db,
-               QStringLiteral("CREATE TABLE IF NOT EXISTS income_plan("
-                              "id INTEGER PRIMARY KEY CHECK(id = 1),"
-                              " monthly_income_cents INTEGER"
-                              " CHECK(monthly_income_cents IS NULL OR monthly_income_cents >= 0))"),
-               error) &&
-           run(db,
-               QStringLiteral("CREATE TABLE IF NOT EXISTS fixed_bills("
-                              "position INTEGER PRIMARY KEY,"
-                              " name TEXT NOT NULL CHECK(length(name) > 0),"
-                              " amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0))"),
-               error);
+    if (!run(db,
+             QStringLiteral("CREATE TABLE IF NOT EXISTS income_plan("
+                            "id INTEGER PRIMARY KEY CHECK(id = 1),"
+                            " monthly_income_cents INTEGER"
+                            " CHECK(monthly_income_cents IS NULL OR monthly_income_cents >= 0))"),
+             error) ||
+        !run(db,
+             QStringLiteral("CREATE TABLE IF NOT EXISTS fixed_bills("
+                            "position INTEGER PRIMARY KEY,"
+                            " name TEXT NOT NULL CHECK(length(name) > 0),"
+                            " amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0))"),
+             error))
+        return false;
+
+    // Due days came later, so every file gets the column here, with no due days in old rows.
+    QSqlQuery columns(db);
+    if (!columns.exec(QStringLiteral("PRAGMA table_info(fixed_bills)")))
+        return fail(error, columns.lastError().text());
+    while (columns.next())
+        if (columns.value(1).toString() == QLatin1String("due_day")) return true;
+    return run(db, QStringLiteral("ALTER TABLE fixed_bills ADD COLUMN due_day INTEGER"), error);
 }
 
 // The first free backup name: the plain one, else one stamped with the time, else that
@@ -273,30 +282,48 @@ bool readDisabledBuiltInRules(QSqlDatabase &db, BudgetModel &model, QString *err
 }
 
 // No income_plan row means the setup was never answered; its bills are then not read.
-bool readIncomePlan(QSqlDatabase &db, BudgetModel &model, QString *error) {
+// oldMonthlyBudget is what an older build saved as the monthly budget. It becomes the monthly
+// money when the plan has none (the allowance path, or no plan row); a saved income wins over
+// it. The fold reads and writes nothing else, so loading twice before a save agrees.
+bool readIncomePlan(QSqlDatabase &db, BudgetModel &model,
+                    const std::optional<qint64> &oldMonthlyBudget, QString *error) {
     const QString rejected = QStringLiteral("The saved income and bills were rejected. ");
     QSqlQuery planQuery(db);
     if (!planQuery.exec(QStringLiteral("SELECT monthly_income_cents FROM income_plan")))
         return fail(error, planQuery.lastError().text());
-    if (!planQuery.next())
-        return !planQuery.lastError().isValid() || fail(error, planQuery.lastError().text());
     IncomePlan plan;
-    const QVariant income = planQuery.value(0);
-    if (!income.isNull()) {
-        if (income.typeId() != QMetaType::LongLong)
-            return fail(error, rejected + QStringLiteral("The income is not whole cents."));
-        plan.monthlyIncomeCents = income.toLongLong();
+    plan.monthlyMoneyCents = oldMonthlyBudget;
+    if (!planQuery.next()) {
+        if (planQuery.lastError().isValid()) return fail(error, planQuery.lastError().text());
+        if (!oldMonthlyBudget) return true;
+    } else {
+        const QVariant income = planQuery.value(0);
+        if (!income.isNull()) {
+            if (income.typeId() != QMetaType::LongLong)
+                return fail(error, rejected + QStringLiteral("The income is not whole cents."));
+            plan.monthlyMoneyCents = income.toLongLong();
+        }
+        QSqlQuery bills(db);
+        if (!bills.exec(
+                QStringLiteral(
+                    "SELECT name, amount_cents, due_day FROM fixed_bills ORDER BY position")))
+            return fail(error, bills.lastError().text());
+        while (bills.next()) {
+            const QVariant cents = bills.value(1);
+            if (cents.typeId() != QMetaType::LongLong)
+                return fail(error, rejected + QStringLiteral("A bill is not whole cents."));
+            std::optional<int> dueDay;
+            const QVariant day = bills.value(2);
+            if (!day.isNull()) {
+                if (day.typeId() != QMetaType::LongLong || day.toLongLong() < 1 ||
+                    day.toLongLong() > 31)
+                    return fail(error, rejected + QStringLiteral("A due day is not from 1 to 31."));
+                dueDay = day.toInt();
+            }
+            plan.bills.append({bills.value(0).toString(), cents.toLongLong(), dueDay});
+        }
+        if (bills.lastError().isValid()) return fail(error, bills.lastError().text());
     }
-    QSqlQuery bills(db);
-    if (!bills.exec(QStringLiteral("SELECT name, amount_cents FROM fixed_bills ORDER BY position")))
-        return fail(error, bills.lastError().text());
-    while (bills.next()) {
-        const QVariant cents = bills.value(1);
-        if (cents.typeId() != QMetaType::LongLong)
-            return fail(error, rejected + QStringLiteral("A bill is not whole cents."));
-        plan.bills.append({bills.value(0).toString(), cents.toLongLong()});
-    }
-    if (bills.lastError().isValid()) return fail(error, bills.lastError().text());
     QString modelError;
     return model.setIncomePlan(plan, &modelError) || fail(error, rejected + modelError);
 }
@@ -310,18 +337,21 @@ bool writeIncomePlan(QSqlDatabase &db, const std::optional<IncomePlan> &plan, QS
     if (!insertPlan.prepare(
             QStringLiteral("INSERT INTO income_plan(id, monthly_income_cents) VALUES(1, ?)")))
         return fail(error, insertPlan.lastError().text());
-    // A null QVariant binds as SQL NULL: no regular income.
-    insertPlan.bindValue(0, plan->monthlyIncomeCents ? QVariant(*plan->monthlyIncomeCents)
-                                                     : QVariant(QMetaType(QMetaType::LongLong)));
+    // A null QVariant binds as SQL NULL: no monthly money.
+    insertPlan.bindValue(0, plan->monthlyMoneyCents ? QVariant(*plan->monthlyMoneyCents)
+                                                    : QVariant(QMetaType(QMetaType::LongLong)));
     if (!insertPlan.exec()) return fail(error, insertPlan.lastError().text());
     QSqlQuery insertBill(db);
     if (!insertBill.prepare(QStringLiteral(
-            "INSERT INTO fixed_bills(position, name, amount_cents) VALUES(?, ?, ?)")))
+            "INSERT INTO fixed_bills(position, name, amount_cents, due_day) VALUES(?, ?, ?, ?)")))
         return fail(error, insertBill.lastError().text());
     for (qsizetype i = 0; i < plan->bills.size(); ++i) {
         insertBill.bindValue(0, static_cast<qint64>(i));
         insertBill.bindValue(1, plan->bills.at(i).name);
         insertBill.bindValue(2, plan->bills.at(i).amountCents);
+        // A null QVariant binds as SQL NULL: no due day.
+        insertBill.bindValue(3, plan->bills.at(i).dueDay ? QVariant(*plan->bills.at(i).dueDay)
+                                                         : QVariant(QMetaType(QMetaType::Int)));
         if (!insertBill.exec()) return fail(error, insertBill.lastError().text());
     }
     return true;
@@ -404,6 +434,36 @@ bool writeExpenses(QSqlDatabase &db, const QVector<Expense> &expenses, QString *
     }
     return true;
 }
+
+// The monthly budget older builds saved as integer cents. No row means none was set.
+const QString kMonthlyBudgetKey = QStringLiteral("monthly_budget_cents");
+
+bool readOldMonthlyBudget(QSqlDatabase &db, std::optional<qint64> &cents, QString *error) {
+    QSqlQuery query(db);
+    if (!query.prepare(QStringLiteral("SELECT value FROM app_settings WHERE key = ?")))
+        return fail(error, query.lastError().text());
+    query.bindValue(0, kMonthlyBudgetKey);
+    if (!query.exec()) return fail(error, query.lastError().text());
+    if (!query.next()) return !query.lastError().isValid() || fail(error, query.lastError().text());
+    const QString text = query.value(0).toString();
+    bool isNumber = false;
+    const qint64 value = text.toLongLong(&isNumber);
+    // Only the digits the store wrote; "+5" or " 5" would parse but are not ours.
+    if (!isNumber || QString::number(value) != text || value <= 0)
+        return fail(error, QStringLiteral("The saved monthly budget was rejected. It is not a "
+                                          "positive whole number of cents."));
+    cents = value;
+    return true;
+}
+
+// Every save drops the old key: once folded into the plan it would only fold again.
+bool deleteOldMonthlyBudget(QSqlDatabase &db, QString *error) {
+    QSqlQuery setting(db);
+    if (!setting.prepare(QStringLiteral("DELETE FROM app_settings WHERE key = ?")))
+        return fail(error, setting.lastError().text());
+    setting.bindValue(0, kMonthlyBudgetKey);
+    return setting.exec() || fail(error, setting.lastError().text());
+}
 }
 
 BudgetStore::BudgetStore(const QString &databasePath)
@@ -452,9 +512,12 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
 
     // Replay into a fresh model so a rejected row leaves the caller's model untouched.
     BudgetModel saved;
+    std::optional<qint64> oldMonthlyBudget;
     const auto replay = [&] {
         return ensureIncomeTables(db, error) && readBudgets(db, saved, error) &&
-               readExpenses(db, saved, error) && readIncomePlan(db, saved, error) &&
+               readExpenses(db, saved, error) &&
+               readOldMonthlyBudget(db, oldMonthlyBudget, error) &&
+               readIncomePlan(db, saved, oldMonthlyBudget, error) &&
                readCategoryRules(db, saved, error) &&
                readDisabledBuiltInRules(db, saved, error);
     };
@@ -493,7 +556,8 @@ bool BudgetStore::save(const BudgetModel &model, QString *error) {
                writeBudgets(db, model.budgets(), error) &&
                writeExpenses(db, model.expenses(), error) &&
                writeIncomePlan(db, model.incomePlan(), error) &&
-               writeCategoryRules(db, model, error);
+               writeCategoryRules(db, model, error) &&
+               deleteOldMonthlyBudget(db, error);
     });
     if (saved && error) error->clear();
     return saved;

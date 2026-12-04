@@ -3,19 +3,23 @@
 #include "BudgetDisplay.h"
 
 #include <QDate>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
 
+#include <memory>
 #include <optional>
 
 // Forward-declared so the View, which includes this header, cannot reach Model types.
 class BudgetModel;
 class BudgetStore;
+struct BudgetDecision;
 
 class BudgetController {
 public:
     explicit BudgetController(BudgetModel &model);
+    ~BudgetController();
     // Non-owning. A non-null display is shown the current screen at once.
     void setDisplay(BudgetDisplay *display);
     // Non-owning and nullable. With a store set, every successful action is saved.
@@ -27,7 +31,8 @@ public:
     // Saves the empty budget before clearing the screen or discarding pending actions.
     bool deleteAllData(QString *error = nullptr);
     BudgetScreen screen() const;
-    DailySpendingWeek dailySpending(const QDate &ending) const;
+    // Everything Home shows for the given day: hero, weeks, pace, Upcoming, Recent, Budgets.
+    HomeScreen homeScreen(const QDate &today) const;
     // The first day of the same kind of period, moves steps earlier (moves < 0) or later.
     QDate shiftSpendingPeriod(SpendingPeriod period, const QDate &anchor, int moves) const;
     // The Spending page for the period of this kind that holds anchor. selected picks one
@@ -46,7 +51,7 @@ public:
     bool createBudget(const QString &category, const QString &amountText,
                       const QDate &startDate, const QDate &endDate);
     // Carries out the answer to the last question. True when the choice was carried out;
-    // false when nothing was pending or the update was rejected.
+    // false when nothing was pending, the update was rejected, or it asks a decision first.
     bool resolveBudgetConflict(ConflictChoice choice);
     bool updateBudgetAmount(int row, const QString &amountText);
     // Replaces every field of the displayed budget. It follows the add rules, except that an
@@ -61,7 +66,7 @@ public:
     bool needsIncomeSetup() const;
     // The saved income and bills for editing; empty fields when there are none.
     IncomeForm incomeForm() const;
-    // Empty income text means no regular income. A bill line with no amount is left out, so
+    // Empty income text means no monthly money. A bill line with no amount is left out, so
     // a suggested name the student did not use costs nothing; an amount needs a name.
     bool saveIncomePlan(const QString &incomeText, const QVector<BillEntry> &bills);
     // Records that the setup was answered without income or bills, so it is not asked again.
@@ -83,6 +88,10 @@ public:
     // Carries out the answer to the pending delete question. True when the choice was carried
     // out; false when nothing was pending or the named item is no longer where it was.
     bool resolveDelete(DeleteChoice choice);
+    // Carries out the answer to the pending decision question. True when the change was saved;
+    // false when it was dismissed, nothing was saved, nothing was pending, or the data changed
+    // after the question was asked.
+    bool resolveDecision(DecisionChoice choice);
 
     // Sets every field of the expense, including its note.
     bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
@@ -140,10 +149,37 @@ private:
     // The item at a Model index, or nothing when the index is out of range.
     std::optional<PendingDelete> deleteCandidate(PendingDelete::Kind kind, qsizetype index) const;
     bool askDelete(const PendingDelete &candidate, const QString &question);
+    // Keeps the change and asks the display about it. Always false: nothing was saved yet.
+    bool askDecision(BudgetDecision decision);
+    // Saves the change made on `next`, or asks the decision instead when there is one.
+    bool saveOrAsk(BudgetModel next, std::optional<BudgetDecision> decision,
+                   const QString &message);
+    // Saves an expense change made on `next`, unless it takes a category over and asks first.
+    bool saveExpenseChange(BudgetModel next, qsizetype index, const QString &message);
 
     BudgetModel &model_;
     BudgetDisplay *display_ = nullptr;
     BudgetStore *store_ = nullptr;
     std::optional<PendingBudget> pending_;
     std::optional<PendingDelete> pendingDelete_;
+    std::unique_ptr<BudgetDecision> pendingDecision_;
+    // Budgets already asked about an expense taking them over, by budgetKey. In memory only, so a
+    // new session asks once more.
+    QSet<QString> askedOverBudgets_;
+
+public:
+    // The Budgets tab for one calendar month, as of today (or the given day, for tests).
+    BudgetMonthScreen budgetMonthScreen(int year, int month) const;
+    BudgetMonthScreen budgetMonthScreen(int year, int month, const QDate &today) const;
+    // The saved monthly plan, for the Set up your month sheet.
+    MonthPlanForm monthPlanForm() const;
+    // Saves the monthly money and bills together, or neither. Empty money text saves none;
+    // bill lines follow saveIncomePlan's rules.
+    bool saveMonthPlan(const MonthPlanEntry &entry);
+    // The sheet's live left-to-budget line for the typed amounts, against the category budgets
+    // counted in year/month. Bill lines follow the save rules. Empty when the money is empty
+    // or any typed amount does not parse.
+    LeftToBudgetPreview previewLeftToBudget(const QString &moneyText,
+                                            const QVector<BillEntry> &bills, int year,
+                                            int month) const;
 };

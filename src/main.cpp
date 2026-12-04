@@ -2,6 +2,7 @@
 #include "BudgetModel.h"
 #include "BudgetStore.h"
 #include "BudgetView.h"
+#include "RoundedPopups.h"
 
 #include <QApplication>
 #include <QDir>
@@ -12,6 +13,8 @@
 // them, and the view is destroyed before the controller that points to it.
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
+    // Before any window exists, so every pop-up list, calendar and menu opens rounded.
+    RoundedPopups::install(app);
     // The application name picks the per-user data folder below.
     QCoreApplication::setApplicationName(QStringLiteral("SCU Student Budget"));
     const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);

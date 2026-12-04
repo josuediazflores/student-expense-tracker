@@ -19,7 +19,8 @@ constexpr qsizetype minRuleMatchLength = 2;
 constexpr qsizetype maxRuleMatchLength = 60;
 
 // The categories a rule may name, in picker order: Meal plan, Groceries, Dining out,
-// Transport, School supplies, Other.
+// Rent & utilities, Transport, Travel, School supplies, Shopping, Subscriptions,
+// Entertainment, Health & wellness, Other.
 const QStringList &ruleCategories();
 
 // The rules the app ships with, checked after the student's own. Each is named by its match
@@ -33,11 +34,18 @@ QString normalizedRuleText(const QString &text);
 // name or match text never matches.
 bool ruleMatches(const QString &name, const QString &matchText);
 
+// The whole-word match the built-in rules use: the match text must be found where each edge
+// that is a letter or digit has no letter or digit right beside it, so "Target" skips
+// "Targeted" but "Disney+" and "AT&T" still match. Every occurrence is tried; an empty name
+// or match text never matches.
+bool builtInRuleMatches(const QString &name, const QString &matchText);
+
 // The category of the first rule, in order, whose match text the name contains.
 std::optional<QString> categoryFor(const QString &name, const QVector<CategoryRule> &rules);
 
-// The student's rules first, in their order, then the built-in rules that are not turned
-// off (disabledBuiltIns holds built-in match texts, compared ignoring case).
+// The student's rules first (substring match), in their order, then the built-in rules
+// (whole-word match) that are not turned off (disabledBuiltIns holds built-in match texts,
+// compared ignoring case).
 std::optional<QString> suggestedCategory(const QString &name,
                                          const QVector<CategoryRule> &userRules,
                                          const QStringList &disabledBuiltIns);

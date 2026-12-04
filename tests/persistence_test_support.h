@@ -123,14 +123,20 @@ public:
         ++incomeSetupQuestions;
         events.push_back('I');
     }
+    void askDecision(const DecisionPrompt &p) override {
+        decisions.push_back(p);
+        events.push_back('C');
+    }
 
     std::vector<BudgetScreen> screens;
     std::vector<std::pair<QString, bool>> messages;
     std::vector<QString> conflicts;  // the text of each duplicate-budget question
     std::vector<QString> deletions;  // the text of each delete confirmation question
+    std::vector<DecisionPrompt> decisions;  // each decision sheet the controller asked for
     int incomeSetupQuestions = 0;
     // 'S' for a screen, 'M' for a message, 'Q' for a duplicate-budget question, 'D' for a
-    // delete confirmation question, 'I' for the income setup question, in call order
+    // delete confirmation question, 'I' for the income setup question, 'C' for a decision
+    // question, in call order
     std::vector<char> events;
 };
 

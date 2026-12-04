@@ -1,10 +1,13 @@
-// Budgets: the list, a budget's overview and editor, and the monthly plan.
+// Budgets: the month page, a budget's overview and editor, and the first-run month setup.
 #include "BudgetView.h"
 
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
-#include "ExpenseSheet.h"
+#include "Charts.h"
+#include "MonthSetupSheet.h"
+#include "SpendingWidgets.h"
 #include "Theme.h"
+#include "TransactionsPage.h"
 
 QWidget *BudgetView::makeBudgetOverviewPage() {
     auto *page = new QWidget;
@@ -132,6 +135,7 @@ QWidget *BudgetView::makeBudgetsPage() {
     scroll->setObjectName(QStringLiteral("budgetsScroll"));
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     // Fade only the visible list. Cards stay clickable and keep their scroll position.
     auto *opacity = new QGraphicsOpacityEffect(scroll);
     opacity->setEnabled(false);
@@ -152,71 +156,347 @@ QWidget *BudgetView::makeBudgetsPage() {
             allowsNavigationAnimation(*scroll))
             entrance->start();
     });
-    auto *page = new QWidget;
-    page->setObjectName(QStringLiteral("budgetsPage"));
-    auto *layout = makePageLayout(page);
-    layout->setSizeConstraint(QLayout::SetMinimumSize);
-    layout->setSpacing(12);
-    layout->addWidget(makeMonthlyMoneyCard());
-    budgetCards_ = new QVBoxLayout;
-    budgetCards_->setSpacing(12);
-    layout->addLayout(budgetCards_);
-    budgetsEmpty_ = new QWidget;
-    budgetsEmpty_->setProperty("pageCard", true);
-    auto *empty = new QVBoxLayout(budgetsEmpty_);
-    empty->setContentsMargins(20, 20, 20, 20);
-    empty->addWidget(makeLabel(QStringLiteral("No budgets yet"), 17, true));
-    auto *hint = makeLabel(QStringLiteral("Choose Add budget to set a spending limit."), 12, false, true);
-    hint->setWordWrap(true);
-    empty->addWidget(hint);
-    layout->addWidget(budgetsEmpty_);
-    layout->addStretch();
-    scroll->setWidget(page);
+    budgetsPage_ = new BudgetsPage(
+        controller_,
+        {[this](int row, QPushButton *source) { openBudgetOverview(row, source, true); },
+         [this] { openBudgetEditor(-1); },
+         [this](QWidget *source, const QDate &month) {
+             monthSetup_->open(source, false, nullptr, month);
+         }});
+    scroll->setWidget(budgetsPage_);
     return scroll;
 }
 
-QPushButton *BudgetView::makeBudgetCard(const BudgetRow &budget, int row, bool showPeriod) {
-    auto *card = new BudgetCard;
-    card->setObjectName(QStringLiteral("budgetCard"));
-    card->setFocusPolicy(Qt::StrongFocus);
-    card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
-    card->setCursor(Qt::PointingHandCursor);
-    card->setAccessibleName(budget.category);
-    const QString spending = QStringLiteral("%1 of %2 spent").arg(budget.spent, budget.total);
-    card->setAccessibleDescription(QStringLiteral("%1. %2. %3. Open budget details.")
-                                       .arg(budget.balance, spending, budget.period));
-    auto *content = new QVBoxLayout(card);
-    content->setContentsMargins(17, 13, 17, 14);
-    content->setSpacing(7);
-    auto *heading = new QHBoxLayout;
-    heading->setSpacing(9);
-    auto *glyph = new CategoryGlyph;
-    glyph->setIcon(category_->itemIcon(category_->findText(budget.category)));
-    heading->addWidget(glyph);
-    auto *title = makeLabel(budget.category, 15, true);
-    title->setTextFormat(Qt::PlainText);
-    title->setWordWrap(true);
-    heading->addWidget(title, 1);
-    heading->addWidget(makeLabel(QStringLiteral("›"), 20, false, true));
-    content->addLayout(heading);
-    if (showPeriod) content->addWidget(makeLabel(budget.period, 11, false, true));
-    auto *balance = makeLabel(budget.balance, 24, true);
-    balance->setWordWrap(true);
-    balance->setProperty("negative", budget.overBudget);
-    balance->setProperty("warning", budget.nearLimit);
-    content->addWidget(balance);
-    auto *progress = makeSpendingProgress(QStringLiteral("%1 budget used").arg(budget.category), 7);
-    progress->setValue(budget.spendingPercent);
-    progress->setProperty("negative", budget.overBudget);
-    progress->setProperty("warning", budget.nearLimit);
-    content->addWidget(progress);
-    auto *caption = makeLabel(spending, 12, false, true);
-    caption->setWordWrap(true);
-    content->addWidget(caption);
-    for (auto *child : card->findChildren<QWidget *>())
-        child->setAttribute(Qt::WA_TransparentForMouseEvents);
-    connect(card, &QPushButton::clicked, this, [this, card, row] { openBudgetOverview(row, card, true); });
+BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions actions)
+    : controller_(controller), actions_(std::move(actions)) {
+    setObjectName(QStringLiteral("budgetsPage"));
+    const QDate today = QDate::currentDate();
+    month_ = QDate(today.year(), today.month(), 1);
+    currentMonth_ = month_;
+    icons_ = makeCategoryPicker();
+    icons_->setParent(this);
+    icons_->hide();
+    auto *layout = makePageLayout(this);
+    layout->setSpacing(12);
+
+    // ‹ December 2026 Budget ›
+    auto *monthRow = new QHBoxLayout;
+    const auto stepButton = [this, monthRow](const QString &text, const QString &name,
+                                             const QString &objectName, int moves) {
+        auto *button = new QPushButton(text);
+        button->setObjectName(objectName);
+        button->setProperty("weekButton", true);
+        button->setAccessibleName(name);
+        button->setToolTip(name);
+        button->setFixedSize(36, 32);
+        monthRow->addWidget(button);
+        connect(button, &QPushButton::clicked, this, [this, moves] { moveMonth(moves); });
+    };
+    stepButton(QStringLiteral("‹"), QStringLiteral("Earlier month"),
+               QStringLiteral("budgetMonthEarlier"), -1);
+    title_ = makeLabel(QString(), 17, true);
+    title_->setObjectName(QStringLiteral("budgetMonthTitle"));
+    title_->setTextFormat(Qt::PlainText);
+    title_->setAlignment(Qt::AlignCenter);
+    title_->setWordWrap(true);
+    monthRow->addWidget(title_, 1);
+    stepButton(QStringLiteral("›"), QStringLiteral("Later month"), QStringLiteral("budgetMonthLater"),
+               1);
+    layout->addLayout(monthRow);
+    // A sideways drag anywhere on the page moves the month like the arrows.
+    auto *swipe = new PeriodSwipe(this);
+    connect(swipe, &PeriodSwipe::swiped, this, [this](int moves) { moveMonth(moves); });
+
+    layout->addWidget(makeSummaryCard());
+    layout->addWidget(makePlanCard());
+    layout->addWidget(makeCategoriesCard());
+    auto *add = makeButton(QStringLiteral("Add budget"), true);
+    add->setObjectName(QStringLiteral("budgetAddBottom"));
+    add->setAccessibleName(QStringLiteral("Add a budget"));
+    add->setMinimumHeight(44);
+    connect(add, &QPushButton::clicked, this, [this] { actions_.addBudget(); });
+    layout->addWidget(add);
+    layout->addStretch();
+}
+
+void BudgetsPage::moveMonth(int moves) {
+    month_ = month_.addMonths(moves);
+    refresh();
+}
+
+namespace {
+// A card with a 17 pt heading, the way the other pages start theirs.
+QVBoxLayout *makeCardLayout(QWidget *card, const QString &name) {
+    card->setObjectName(name);
+    card->setProperty("pageCard", true);
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(16, 12, 16, 14);
+    layout->setSpacing(8);
+    return layout;
+}
+
+// "Spent ........ $150.00": a name on the left and its amount on the right.
+void addAmountRow(QGridLayout *grid, int row, const QString &name, QLabel **label, QLabel **amount) {
+    auto *nameLabel = makeLabel(name, 13);
+    if (label) *label = nameLabel;
+    *amount = makeLabel(QString(), 13, true);
+    (*amount)->setTextFormat(Qt::PlainText);
+    (*amount)->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    grid->addWidget(nameLabel, row, 0);
+    grid->addWidget(*amount, row, 2);
+}
+
+QGridLayout *makeAmountGrid() {
+    auto *grid = new QGridLayout;
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(8);
+    grid->setVerticalSpacing(10);
+    grid->setColumnStretch(1, 1);
+    return grid;
+}
+
+void setNegative(QLabel *label, bool negative) {
+    label->setProperty("negative", negative);
+    label->style()->unpolish(label);
+    label->style()->polish(label);
+}
+
+Theme::Status themeStatus(BudgetStatus status) {
+    switch (status) {
+    case BudgetStatus::OnTrack: return Theme::Status::OnTrack;
+    case BudgetStatus::Watch: return Theme::Status::Watch;
+    case BudgetStatus::Over: break;
+    }
+    return Theme::Status::Over;
+}
+}  // namespace
+
+QWidget *BudgetsPage::makeSummaryCard() {
+    auto *card = new QWidget;
+    auto *layout = makeCardLayout(card, QStringLiteral("budgetSummaryCard"));
+    layout->addWidget(makeLabel(QStringLiteral("Summary"), 17, true));
+    ring_ = new RingChart;
+    ring_->setObjectName(QStringLiteral("budgetSummaryRing"));
+    ring_->setAccessibleName(QStringLiteral("Budgets used"));
+    ring_->setFixedSize(176, 176);
+    layout->addWidget(ring_, 0, Qt::AlignHCenter);
+    leftOf_ = makeLabel(QString(), 12, false, true);
+    leftOf_->setTextFormat(Qt::PlainText);
+    leftOf_->setAlignment(Qt::AlignCenter);
+    layout->addWidget(leftOf_);
+    pace_ = makeLabel(QString(), 12);
+    pace_->setObjectName(QStringLiteral("budgetPaceLine"));
+    pace_->setTextFormat(Qt::PlainText);
+    pace_->setAlignment(Qt::AlignCenter);
+    pace_->setWordWrap(true);
+    layout->addWidget(pace_);
+    layout->addSpacing(4);
+
+    auto *grid = makeAmountGrid();
+    addAmountRow(grid, 0, QStringLiteral("Budgeted"), nullptr, &budgeted_);
+    addAmountRow(grid, 1, QStringLiteral("Spent"), nullptr, &spent_);
+    addAmountRow(grid, 2, QStringLiteral("Left to budget"), &leftToBudgetLabel_, &leftToBudget_);
+    leftToBudget_->setObjectName(QStringLiteral("budgetLeftToBudget"));
+    // The badge is rebuilt with each status, so it sits in a slot of its own.
+    statusSlot_ = new QHBoxLayout;
+    statusSlot_->setContentsMargins(0, 0, 0, 0);
+    grid->addLayout(statusSlot_, 1, 1, Qt::AlignLeft | Qt::AlignVCenter);
+    layout->addLayout(grid);
+    leftToBudgetLine_ = makeLabel(QString(), 12, true);
+    leftToBudgetLine_->setObjectName(QStringLiteral("budgetLeftToBudgetLine"));
+    leftToBudgetLine_->setTextFormat(Qt::PlainText);
+    leftToBudgetLine_->setWordWrap(true);
+    // Shown only when the month is over its money, so it is always red.
+    leftToBudgetLine_->setProperty("negative", true);
+    layout->addWidget(leftToBudgetLine_);
     return card;
+}
+
+QWidget *BudgetsPage::makePlanCard() {
+    auto *card = new QWidget;
+    auto *layout = makeCardLayout(card, QStringLiteral("monthlyPlanCard"));
+    auto *heading = new QHBoxLayout;
+    heading->addWidget(makeLabel(QStringLiteral("Monthly money"), 17, true), 1);
+    planEdit_ = new QPushButton;
+    planEdit_->setObjectName(QStringLiteral("monthlyPlanEdit"));
+    planEdit_->setProperty("pageBack", true);
+    planEdit_->setFlat(true);
+    connect(planEdit_, &QPushButton::clicked, this, [this] { actions_.editPlan(planEdit_, month_); });
+    heading->addWidget(planEdit_);
+    layout->addLayout(heading);
+
+    planPrompt_ = new QWidget;
+    auto *prompt = new QVBoxLayout(planPrompt_);
+    prompt->setContentsMargins(0, 0, 0, 0);
+    prompt->setSpacing(2);
+    prompt->addWidget(makeLabel(QStringLiteral("Add your monthly money"), 13, true));
+    auto *hint = makeLabel(QStringLiteral("Your income, your allowance, or the most you want to "
+                                          "spend this month. Bills and budgets come out of it."),
+                           12, false, true);
+    hint->setWordWrap(true);
+    prompt->addWidget(hint);
+    layout->addWidget(planPrompt_);
+
+    auto *grid = makeAmountGrid();
+    addAmountRow(grid, 0, QStringLiteral("Monthly money"), &planMoneyLabel_, &planMoney_);
+    addAmountRow(grid, 1, QStringLiteral("Fixed bills"), &planBillsLabel_, &planBills_);
+    layout->addLayout(grid);
+    return card;
+}
+
+QWidget *BudgetsPage::makeCategoriesCard() {
+    auto *card = new QWidget;
+    auto *layout = makeCardLayout(card, QStringLiteral("budgetCategoriesCard"));
+    layout->addWidget(makeLabel(QStringLiteral("Categories"), 17, true));
+    rows_ = new QVBoxLayout;
+    rows_->setContentsMargins(0, 0, 0, 0);
+    rows_->setSpacing(0);
+    layout->addLayout(rows_);
+
+    empty_ = new QWidget;
+    empty_->setObjectName(QStringLiteral("budgetCategoriesEmpty"));
+    auto *empty = new QVBoxLayout(empty_);
+    empty->setContentsMargins(0, 0, 0, 0);
+    empty->setSpacing(2);
+    empty->addWidget(makeLabel(QStringLiteral("No budgets this month"), 13, true));
+    auto *hint = makeLabel(QStringLiteral("Choose Add budget to set a spending limit for a "
+                                          "category."), 12, false, true);
+    hint->setWordWrap(true);
+    empty->addWidget(hint);
+    layout->addWidget(empty_);
+    return card;
+}
+
+void BudgetsPage::refresh() {
+    // A student left on this month moves on with the calendar; one who chose another stays.
+    const QDate today = QDate::currentDate();
+    const QDate thisMonth(today.year(), today.month(), 1);
+    if (month_ == currentMonth_) month_ = thisMonth;
+    currentMonth_ = thisMonth;
+    const BudgetMonthScreen screen = controller_.budgetMonthScreen(month_.year(), month_.month());
+    const bool dark = appearanceIsDark();
+    const QColor track = Theme::gridColor(dark);
+    title_->setText(screen.title);
+    fillSummary(screen, dark, track);
+    fillPlan(screen);
+    fillCategories(screen, dark, track);
+}
+
+void BudgetsPage::fillSummary(const BudgetMonthScreen &screen, bool dark, const QColor &track) {
+    // Color repeats the badge's word; the center text says the amount.
+    const Theme::Status status = screen.overBudget ? Theme::Status::Over : themeStatus(screen.status);
+    ring_->setSlices({{screen.spentFraction, QStringLiteral("Spent"), screen.spent}}, 1.0);
+    ring_->setCenter(screen.leftToSpendLabel, screen.leftToSpend);
+    ring_->setColors({Theme::statusColor(status, dark)}, track, Theme::mutedColor(dark));
+    leftOf_->setText(screen.leftOf);
+    pace_->setText(screen.paceLine);
+    budgeted_->setText(screen.budgeted);
+    spent_->setText(screen.spent);
+    leftToBudgetLabel_->setVisible(!screen.leftToBudget.isEmpty());
+    leftToBudget_->setVisible(!screen.leftToBudget.isEmpty());
+    leftToBudget_->setText(screen.leftToBudget);
+    setNegative(leftToBudget_, screen.leftToBudgetNegative);
+    // Only an over-budgeted month needs the sentence; the row above shows the amount.
+    leftToBudgetLine_->setText(screen.leftToBudgetNegative ? screen.leftToBudgetLine : QString());
+    leftToBudgetLine_->setVisible(screen.leftToBudgetNegative && !screen.leftToBudgetLine.isEmpty());
+    while (auto *item = statusSlot_->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    statusSlot_->addWidget(Theme::statusBadge(status));
+}
+
+void BudgetsPage::fillPlan(const BudgetMonthScreen &screen) {
+    planEdit_->setText(screen.hasPlan ? QStringLiteral("Edit") : QStringLiteral("Set up"));
+    planEdit_->setAccessibleName(screen.hasPlan ? QStringLiteral("Edit monthly plan")
+                                                : QStringLiteral("Set up your month"));
+    planPrompt_->setVisible(screen.monthlyMoney.isEmpty());
+    const auto showRow = [](QLabel *label, QLabel *amount, const QString &text) {
+        amount->setText(text);
+        label->setVisible(!text.isEmpty());
+        amount->setVisible(!text.isEmpty());
+    };
+    showRow(planMoneyLabel_, planMoney_, screen.monthlyMoney);
+    showRow(planBillsLabel_, planBills_, screen.fixedBills);
+}
+
+void BudgetsPage::fillCategories(const BudgetMonthScreen &screen, bool dark, const QColor &track) {
+    while (auto *item = rows_->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    for (const BudgetMonthRow &row : screen.categories) {
+        QPushButton *button = makeBudgetRow(row, categoryIcon(icons_, row.category), dark, track);
+        connect(button, &QPushButton::clicked, this,
+                [this, button, shownRow = row.shownRow] { actions_.openBudget(shownRow, button); });
+        rows_->addWidget(button);
+    }
+    empty_->setVisible(screen.categories.isEmpty());
+}
+
+QPushButton *makeBudgetRow(const BudgetMonthRow &row, const QIcon &icon, bool dark, const QColor &track) {
+    const Theme::Status status = themeStatus(row.status);
+    auto *button = new BudgetCard;
+    button->setObjectName(QStringLiteral("budgetCategoryRow"));
+    // Drawn like a list row: no button fill, and the accent border when it has focus.
+    button->setProperty("pageBack", true);
+    button->setProperty("recentExpenseRow", true);
+    button->setFocusPolicy(Qt::StrongFocus);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+    const QString spending = QStringLiteral("%1 of %2 spent").arg(row.actual, row.budgeted);
+    button->setAccessibleName(QStringLiteral("%1, %2, %3, %4")
+                                  .arg(row.category, spending, row.remaining, Theme::statusWord(status)));
+    button->setAccessibleDescription(row.covers.isEmpty()
+                                         ? QStringLiteral("Open budget details.")
+                                         : QStringLiteral("%1. Open budget details.").arg(row.covers));
+    auto *content = new QVBoxLayout(button);
+    content->setContentsMargins(2, 10, 2, 10);
+    content->setSpacing(6);
+
+    auto *heading = new QHBoxLayout;
+    heading->setSpacing(10);
+    auto *glyph = new CategoryGlyph;
+    glyph->setIcon(icon);
+    heading->addWidget(glyph, 0, Qt::AlignTop);
+    auto *names = new QVBoxLayout;
+    names->setSpacing(1);
+    auto *name = makeLabel(row.category, 13, true);
+    name->setTextFormat(Qt::PlainText);
+    name->setWordWrap(true);
+    names->addWidget(name);
+    if (!row.covers.isEmpty()) {
+        auto *covers = makeLabel(row.covers, 11, false, true);
+        covers->setTextFormat(Qt::PlainText);
+        covers->setWordWrap(true);
+        names->addWidget(covers);
+    }
+    heading->addLayout(names, 1);
+    heading->addWidget(Theme::statusBadge(status), 0, Qt::AlignTop);
+    content->addLayout(heading);
+
+    auto *bar = new BulletBar;
+    bar->setFixedHeight(12);
+    bar->setValues(row.spentFraction, row.paceFraction);
+    bar->setColors(Theme::statusColor(status, dark), track,
+                   QApplication::palette().color(QPalette::WindowText));
+    content->addWidget(bar);
+
+    auto *amounts = new QHBoxLayout;
+    auto *caption = makeLabel(spending, 12, false, true);
+    caption->setTextFormat(Qt::PlainText);
+    caption->setWordWrap(true);
+    amounts->addWidget(caption, 1);
+    auto *remaining = makeLabel(row.remaining, 12, true);
+    remaining->setTextFormat(Qt::PlainText);
+    remaining->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    remaining->setProperty("negative", row.status == BudgetStatus::Over);
+    amounts->addWidget(remaining);
+    content->addLayout(amounts);
+
+    for (auto *child : button->findChildren<QWidget *>())
+        child->setAttribute(Qt::WA_TransparentForMouseEvents);
+    return button;
 }
 
 QWidget *BudgetView::makeBudgetEditor() {
@@ -294,6 +574,8 @@ void BudgetView::cancelBudgetEditor() {
 }
 
 void BudgetView::saveBudget() {
+    // A saved decision shows the screen, which closes the editor as a normal save does.
+    expectDecision(budgetAmount_);
     if (editingRow_ < 0)
         controller_.createBudget(category_->currentText(), budgetAmount_->text(),
                                  startDate_->date(), endDate_->date());
@@ -302,185 +584,9 @@ void BudgetView::saveBudget() {
                                  startDate_->date(), endDate_->date());
 }
 
-QWidget *BudgetView::makeMonthlyMoneyCard() {
-    auto *card = new QWidget;
-    card->setObjectName(QStringLiteral("monthlyMoney"));
-    card->setProperty("pageCard", true);
-    auto *layout = new QVBoxLayout(card);
-    layout->setContentsMargins(16, 12, 16, 14);
-    layout->setSpacing(4);
-    auto *heading = new QHBoxLayout;
-    heading->addWidget(makeLabel(QStringLiteral("Monthly plan"), 17, true), 1);
-    monthlyMoneyAction_ = new QPushButton;
-    monthlyMoneyAction_->setObjectName(QStringLiteral("monthlyMoneyAction"));
-    monthlyMoneyAction_->setFlat(true);
-    connect(monthlyMoneyAction_, &QPushButton::clicked, this, &BudgetView::openRecurringPage);
-    heading->addWidget(monthlyMoneyAction_);
-    layout->addLayout(heading);
-    monthlyTotals_ = makeLabel(QString(), 12);
-    monthlyTotals_->setTextFormat(Qt::PlainText);
-    monthlyTotals_->setWordWrap(true);
-    layout->addWidget(monthlyTotals_);
-    leftAfterBills_ = makeLabel(QString(), 20, true);
-    leftAfterBills_->setObjectName(QStringLiteral("leftAfterBills"));
-    leftAfterBills_->setWordWrap(true);
-    layout->addWidget(leftAfterBills_);
-    leftThisMonth_ = makeLabel(QString(), 11, false, true);
-    leftThisMonth_->setObjectName(QStringLiteral("leftThisMonth"));
-    leftThisMonth_->setWordWrap(true);
-    layout->addWidget(leftThisMonth_);
-    monthlyMoneyHint_ = makeLabel(QStringLiteral("Add your income and fixed bills to see what "
-                                                 "is left each month. On an allowance? Add just "
-                                                 "your bills."), 12, false, true);
-    monthlyMoneyHint_->setWordWrap(true);
-    layout->addWidget(monthlyMoneyHint_);
-    return card;
-}
-
-QWidget *BudgetView::makeIncomeSetupForm() {
-    auto *box = new QWidget;
-    box->setObjectName(QStringLiteral("incomeSetupForm"));
-    auto *layout = new QVBoxLayout(box);
-    layout->setContentsMargins(18, 14, 18, 18);
-    layout->setSpacing(12);
-    auto *heading = new QHBoxLayout;
-    heading->addWidget(makeLabel(QStringLiteral("Set up your month"), 20, true), 1);
-    auto *skip = makeButton(QStringLiteral("Skip for now"));
-    skip->setObjectName(QStringLiteral("skipIncomeSetup"));
-    skip->setFlat(true);
-    skip->setAutoDefault(false);
-    connect(skip, &QPushButton::clicked, this, &BudgetView::skipIncomeSetup);
-    heading->addWidget(skip);
-    layout->addLayout(heading);
-    auto *intro = makeLabel(QStringLiteral("Add what comes in and the bills that go out every "
-                                           "month, and Budgets will show what is left. Both "
-                                           "are optional."), 12, false, true);
-    intro->setWordWrap(true);
-    layout->addWidget(intro);
-
-    incomeSetupForm_ = new IncomePlanForm;
-    layout->addWidget(incomeSetupForm_);
-    incomeSetupFeedback_ = makeLabel(QString(), 11);
-    incomeSetupFeedback_->setAccessibleDescription(QStringLiteral("Setup status"));
-    incomeSetupFeedback_->setWordWrap(true);
-    incomeSetupFeedback_->hide();
-    layout->addWidget(incomeSetupFeedback_);
-    auto *save = makeButton(QStringLiteral("Save"), true);
-    save->setObjectName(QStringLiteral("saveIncomeSetup"));
-    save->setMinimumHeight(44);
-    connect(save, &QPushButton::clicked, this, &BudgetView::saveIncomeSetup);
-    connect(incomeSetupForm_->incomeField(), &QLineEdit::returnPressed, this,
-            &BudgetView::saveIncomeSetup);
-    layout->addWidget(save);
-    return box;
-}
-
 void BudgetView::askIncomeSetup() {
     // Queued: loadSaved runs before the window is shown, and the sheet needs its size.
-    QMetaObject::invokeMethod(this, [this] { openIncomeSetup(); }, Qt::QueuedConnection);
-}
-
-void BudgetView::openIncomeSetup() {
-    // Suggested names cost nothing: a bill left without an amount is not saved.
-    incomeSetupForm_->setForm({QString(),
-                               {{QStringLiteral("Rent"), QString()},
-                                {QStringLiteral("Utilities"), QString()},
-                                {QStringLiteral("Phone"), QString()}}});
-    setInlineMessage(incomeSetupFeedback_, {}, false);
-    incomeSetupSheet_->open(this, incomeSetupForm_->incomeField());
-}
-
-void BudgetView::saveIncomeSetup() {
-    if (!incomeSetupSheet_->acceptsInput()) return;
-    if (controller_.saveIncomePlan(incomeSetupForm_->incomeText(), incomeSetupForm_->bills())) {
-        setInlineMessage(feedback_, incomeSetupFeedback_->text(), false);
-        incomeSetupSheet_->dismiss();
-    } else {
-        incomeSetupForm_->incomeField()->setFocus();
-    }
-}
-
-void BudgetView::skipIncomeSetup() {
-    if (!incomeSetupSheet_->acceptsInput()) return;
-    // A failed save leaves the sheet open with the error, so the answer is not lost.
-    if (controller_.skipIncomeSetup()) {
-        setInlineMessage(feedback_, incomeSetupFeedback_->text(), false);
-        incomeSetupSheet_->dismiss();
-    }
-}
-
-QWidget *BudgetView::makeRecurringPage() {
-    auto *scroll = new QScrollArea;
-    scroll->setObjectName(QStringLiteral("recurringScroll"));
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    auto *page = new QWidget;
-    page->setObjectName(QStringLiteral("recurringPage"));
-    auto *layout = makePageLayout(page);
-
-    auto *back = makeButton(QStringLiteral("← Budgets"));
-    back->setProperty("pageBack", true);
-    back->setAccessibleName(QStringLiteral("Back to Budgets"));
-    back->setFlat(true);
-    layout->addWidget(back, 0, Qt::AlignLeft);
-    connect(back, &QPushButton::clicked, this, &BudgetView::closeRecurringPage);
-    auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), scroll);
-    escape->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(escape, &QShortcut::activated, this, &BudgetView::closeRecurringPage);
-
-    auto *heading = new QVBoxLayout;
-    heading->setSpacing(4);
-    heading->addWidget(makeLabel(QStringLiteral("Income & bills"), 23, true));
-    auto *subtitle = makeLabel(QStringLiteral("Amounts per month. Budgets subtracts the "
-                                              "bills from your income."), 11, false, true);
-    subtitle->setWordWrap(true);
-    heading->addWidget(subtitle);
-    layout->addLayout(heading);
-
-    auto *box = new QWidget;
-    box->setProperty("pageCard", true);
-    auto *fields = new QVBoxLayout(box);
-    fields->setContentsMargins(16, 16, 16, 16);
-    fields->setSpacing(12);
-    recurringForm_ = new IncomePlanForm;
-    fields->addWidget(recurringForm_);
-    recurringFeedback_ = makeLabel(QString(), 12);
-    recurringFeedback_->setAccessibleDescription(QStringLiteral("Status"));
-    recurringFeedback_->setWordWrap(true);
-    recurringFeedback_->hide();
-    fields->addWidget(recurringFeedback_);
-    auto *save = makeButton(QStringLiteral("Save changes"), true);
-    save->setObjectName(QStringLiteral("saveRecurring"));
-    save->setMinimumHeight(44);
-    connect(save, &QPushButton::clicked, this, &BudgetView::saveRecurring);
-    connect(recurringForm_->incomeField(), &QLineEdit::returnPressed, this,
-            &BudgetView::saveRecurring);
-    fields->addWidget(save);
-    layout->addWidget(box);
-    layout->addStretch();
-    scroll->setWidget(page);
-    return scroll;
-}
-
-void BudgetView::openRecurringPage() {
-    recurringForm_->setForm(controller_.incomeForm());
-    setInlineMessage(recurringFeedback_, {}, false);
-    pages_->showPage(recurringPage_);
-    recurringForm_->incomeField()->setFocus();
-    recurringForm_->incomeField()->selectAll();
-}
-
-void BudgetView::closeRecurringPage() {
-    pages_->showPage(mainPage_);
-    monthlyMoneyAction_->setFocus();
-}
-
-void BudgetView::saveRecurring() {
-    if (controller_.saveIncomePlan(recurringForm_->incomeText(), recurringForm_->bills())) {
-        setInlineMessage(feedback_, recurringFeedback_->text(), false);
-        closeRecurringPage();
-    }
+    QMetaObject::invokeMethod(this, [this] { monthSetup_->open(this, true); }, Qt::QueuedConnection);
 }
 
 void BudgetView::askBudgetConflict(const QString &message) {
@@ -490,19 +596,17 @@ void BudgetView::askBudgetConflict(const QString &message) {
 }
 
 void BudgetView::showBudgetConflict(const QString &message) {
-    QMessageBox box(this);
-    box.setIcon(QMessageBox::Question);
-    box.setWindowTitle(QStringLiteral("Budget already exists"));
-    box.setText(message);
-    QPushButton *update = box.addButton(QStringLiteral("Update existing budget"), QMessageBox::AcceptRole);
-    QPushButton *another = box.addButton(QStringLiteral("Choose another category"), QMessageBox::ActionRole);
-    QPushButton *cancel = box.addButton(QStringLiteral("Cancel"), QMessageBox::RejectRole);
-    box.setDefaultButton(update);
-    box.setEscapeButton(cancel);
-    box.exec();
+    AskSheet sheet(this, QStringLiteral("Budget already exists"), message);
+    sheet.setAnimated(sheetsAnimate(*this));
+    QPushButton *update = sheet.addChoice(QStringLiteral("Update existing budget"),
+                                          AskSheet::Role::Primary);
+    QPushButton *another = sheet.addChoice(QStringLiteral("Choose another category"),
+                                           AskSheet::Role::Plain);
+    sheet.addChoice(QStringLiteral("Cancel"), AskSheet::Role::Cancel);
+    sheet.setDefaultChoice(update);
 
-    // Closing the box without a button counts as Cancel.
-    const QAbstractButton *clicked = box.clickedButton();
+    // Closing the sheet without a choice counts as Cancel.
+    const QPushButton *clicked = sheet.ask();
     if (clicked == update) {
         controller_.resolveBudgetConflict(ConflictChoice::UpdateExisting);
     } else if (clicked == another) {

@@ -32,11 +32,12 @@ struct BudgetForm {
 struct BillEntry {
     QString name;
     QString amount;
+    QString dueDay;  // "5"; empty means no due day
 };
 
-// The saved income and bills, ready to fill the form again.
+// The saved monthly money and bills, ready to fill the form again.
 struct IncomeForm {
-    QString monthlyIncome;  // plain dollars such as "1200.00"; empty when none was given
+    QString monthlyMoney;  // plain dollars such as "1200.00"; empty when none was given
     QVector<BillEntry> bills;
 };
 
@@ -92,24 +93,13 @@ struct ActiveBudgetRow {
     bool nearLimit = false;  // at least 80% spent but not over
 };
 
-struct DailySpendingRow {
-    QString day;
-    QString amount;
-    int percentOfPeak = 0;
-};
-
-struct DailySpendingWeek {
-    QString period;
-    QString total;
-    bool hasEarlier = false;
-    std::array<DailySpendingRow, 7> days;
-};
-
 struct WeeklySpendingBar {
     QString startLabel;
     QString period;
     QString amount;
     double fraction = 0;
+    QDate start;    // the Sunday the week begins
+    QString title;  // the Spending page's Week title, "Nov 29–Dec 5"
 };
 
 struct WeeklySpending {
@@ -142,7 +132,10 @@ struct SpendingSlice {
     double value = 0;  // approximate dollars, for the ring's proportions only
     bool isBills = false;
     QString change;  // "+$42.00 more", "$18.00 less", "Same", "New"; empty unless comparing
-    double fraction = 0;  // share of total spending, or change relative to the largest change
+    // Share of the total for a plain split. Comparisons use the largest amount on either side.
+    double fraction = 0;
+    QString otherAmount;       // the other side's amount when comparing, "$0.00" if it had none
+    double otherFraction = 0;  // the other side's bar length, on the same scale as fraction
 };
 
 // What the breakdown shows: this period's split, the average split, or either one compared.
@@ -151,7 +144,7 @@ enum class SpendingCompare { ThisPeriod, Average, VsAverage, VsLastPeriod };
 struct SpendingScreen {
     SpendingPeriod period = SpendingPeriod::Month;
     QDate anchor;           // any day inside the period
-    QString title;          // "December 2026", "Week of Nov 29", "Q4 2026", "2026"
+    QString title;          // "December 2026", "Nov 29–Dec 5", "Q4 2026", "2026"
     QString selectionTitle;  // the selected bar's step, or the whole period: "Dec 6–12"
     bool hasIncome = false;
     QVector<SpendingBar> bars;
@@ -162,7 +155,10 @@ struct SpendingScreen {
     // For the selected bar, or the whole period.
     QString income;     // empty without an income plan
     QString spend;
-    QString net;        // income minus spend (and bills when included); empty without income
+    QString bills;       // the bills share, only while bills are included
+    QString totalSpent;  // spend plus bills
+    QString totalsNote;  // how the totals rows relate, one sentence per fact that applies
+    QString net;         // income minus total spent; empty without income
     bool netNegative = false;
     bool hasBills = false;  // an income plan with bills, so the Include bills switch applies
     bool includeBills = true;
@@ -175,6 +171,11 @@ struct SpendingScreen {
     QString compareNote;   // "Average of the last 4 months with spending", "Not enough history yet"
     QString compareTotal;  // "+$42.00 more than average", or the average total
     bool notEnoughHistory = false;  // an average was asked for but no earlier period has spending
+    // The two sides of a vs. view, named and totaled; empty in any other view.
+    QString compareCurrentName;  // this period's title
+    QString compareOtherName;    // "November 2026" or "Average month"
+    QString compareCurrentTotal;
+    QString compareOtherTotal;
 };
 
 struct BudgetScreen {
@@ -187,19 +188,23 @@ struct BudgetScreen {
     int spendingPercent = 0;
     QVector<ActiveBudgetRow> activeBudgets;  // soonest end date first
     QString dailyAllowance;  // the active budgets' allowances added up; empty when none
-    WeeklySpending weeklySpending;
     QDate asOf;
 
-    // From the income-and-bills setup, per month. Each is empty when the student left it out.
-    QString monthlyIncome;
+    // From the monthly plan. Each is empty when the student left it out.
+    QString monthlyMoney;
     QString monthlyBills;     // fixed bills added up
     QVector<BillRow> bills;   // in the order they were entered
-    QString leftAfterBills;   // income minus fixed bills; needs an income
-    bool billsExceedIncome = false;
-    // This calendar month, measured against income minus bills. Empty without an income.
+    QString leftAfterBills;   // monthly money minus fixed bills; needs monthly money
+    bool billsExceedMoney = false;
+    // This calendar month, measured against monthly money minus bills. Empty without money.
     QString monthSpending;      // every expense dated this month
-    QString leftThisMonth;      // income minus bills minus monthSpending; may be negative
+    QString leftThisMonth;      // money minus bills minus monthSpending; may be negative
     int monthSpendingPercent = 0;
+    // Monthly money minus bills minus this calendar month's category budgets. Empty without
+    // monthly money.
+    QString leftToBudget;      // "$50.00" or "-$40.00"
+    QString leftToBudgetLine;  // "$50.00 left to budget this month" or "$40.00 over your monthly money"
+    bool leftToBudgetNegative = false;
 };
 
 // The user's answer to a duplicate-budget question.
@@ -207,6 +212,23 @@ enum class ConflictChoice { UpdateExisting, ChooseAnotherCategory, Cancel };
 
 // The user's answer to a delete confirmation.
 enum class DeleteChoice { Delete, Cancel };
+
+// A change that would quietly cost the student something, explained before it is saved.
+struct DecisionPrompt {
+    QString title;
+    QString beforeLabel;  // "Left to budget", "Groceries left"
+    QString before;       // "$300.00"
+    QString after;        // "$250.00", "-$12.40", "$50.00 short"
+    QString reason;       // one or two short lines
+    QString leftLabel;
+    QString rightLabel;   // applies the change
+    bool afterIsNegative = false;
+    QString fitAmount;            // plain dollars Left puts back in the editor; empty otherwise
+    bool leftOpensBudget = false; // Left also opens the Budgets tab
+};
+
+// The answer to a decision. Dismiss is closing the sheet: nothing changes.
+enum class DecisionChoice { Left, Right, Dismiss };
 
 // The controller pushes updates through this interface; the Model never sees it.
 class BudgetDisplay {
@@ -220,10 +242,13 @@ public:
     // Asks the user to confirm deleting the item the message names. The answer comes back
     // later through BudgetController::resolveDelete.
     virtual void askDeleteConfirmation(const QString &message) = 0;
-    // Asks for monthly income and fixed bills, right after the student's first budget is
+    // Asks for monthly money and fixed bills, right after the student's first budget is
     // added, unless they already answered. The answer comes back
     // later through BudgetController::saveIncomePlan or skipIncomeSetup.
     virtual void askIncomeSetup() = 0;
+    // Explains a change before it is saved. Nothing is saved until the answer comes back
+    // through BudgetController::resolveDecision.
+    virtual void askDecision(const DecisionPrompt &prompt) = 0;
 };
 
 // What the Transactions page shows. Every part is optional; an empty filter shows everything.
@@ -288,4 +313,114 @@ struct RulePreview {
     int matchCount = 0;               // saved expenses whose name matches
     int changeCount = 0;              // of those, the ones in another category
     QVector<TransactionRow> matches;  // newest first
+};
+
+// How a budget is doing. Watch means at least 85% used, or spent ahead of today's pace.
+enum class BudgetStatus { OnTrack, Watch, Over };
+
+// One budget counted in a month on the Budgets tab.
+struct BudgetMonthRow {
+    int shownRow = -1;  // what budgetDetails and budgetForm take
+    QString category;
+    QString budgeted;   // "$300.00"
+    QString actual;     // "$120.00": what counts toward this budget today
+    QString remaining;  // "$180.00 left" or "$20.00 over"
+    QString covers;     // "Covers Nov 15 – Jan 14"; empty for a budget of exactly this month
+    double spentFraction = 0;  // actual / budgeted, 0 to 1: the bullet bar's length
+    double paceFraction = -1;  // today's pace mark, 0 to 1; -1 when the budget is not running today
+    BudgetStatus status = BudgetStatus::OnTrack;
+};
+
+// The Budgets tab for one calendar month.
+struct BudgetMonthScreen {
+    int year = 0;
+    int month = 0;
+    QString title;  // "December 2026 Budget"
+    bool isCurrent = false;
+    bool isPast = false;
+    bool isFuture = false;
+
+    // Summary card: spending against the month's category budgets added up.
+    QString budgeted;          // "$500.00": the month's category budgets added up
+    QString spent;             // every expense dated in the month, categorized or not
+    QString leftToSpend;       // the ring's center: "$467.50", or "$20.00" when over
+    QString leftToSpendLabel;  // "Left to spend", or "Over budget"
+    QString leftOf;            // "of $500.00 budgeted"
+    QString paceLine;  // "That's $29.21/day for the next 16 days.", "Final", "Starts Jan 1"
+    double spentFraction = 0;  // spent / budgeted, 0 to 1: the ring's slice
+    bool overBudget = false;   // spent is more than budgeted
+    BudgetStatus status = BudgetStatus::OnTrack;
+    // Monthly money minus bills minus budgeted. Each is empty without monthly money.
+    QString leftToBudget;      // "$50.00" or "-$40.00"
+    QString leftToBudgetLine;  // "$50.00 left to budget" or "$40.00 over your monthly money"
+    bool leftToBudgetNegative = false;
+
+    // Monthly plan card. Empty texts are left out.
+    bool hasPlan = false;  // monthly money or bills saved
+    QString monthlyMoney;  // "$1,200.00"
+    QString fixedBills;    // "$650.00"; empty without bills
+
+    // Categories card.
+    QVector<BudgetMonthRow> categories;  // in the order the budgets were added
+};
+
+// The Set up your month sheet's values, ready to fill it again.
+struct MonthPlanForm {
+    QString monthlyMoney;  // plain dollars such as "1200.00"; empty when none was given
+    QVector<BillEntry> bills;
+};
+
+// What the Set up your month sheet sends, exactly as typed.
+struct MonthPlanEntry {
+    QString moneyText;  // empty saves no monthly money
+    QVector<BillEntry> bills;
+};
+
+// The month sheet's live line, for the month it was opened for.
+struct LeftToBudgetPreview {
+    QString line;    // "$50.00 left to budget" or "$40.00 over your monthly money"; empty when the amount is empty or does not parse
+    QString detail;  // "$1,200.00 − $650.00 in bills − $500.00 in December budgets"; bills part left out without bills
+    bool negative = false;
+};
+
+// A fixed bill on Home's Upcoming card.
+struct UpcomingBillRow {
+    QString name;
+    QString amount;  // "$650.00"
+    QString due;     // "Due today", "Due tomorrow", "Due Fri, Dec 5", or "Monthly, no due date set"
+    QDate dueDate;   // invalid without a due day
+};
+
+// Home's burn-up graph for the calendar month that holds today.
+struct PaceGraph {
+    QString title;              // "December 2026"
+    int dayCount = 0;           // days in the month
+    QVector<double> spent;      // running total in dollars, one per day from day 1 to today
+    QVector<double> lastMonth;  // running total for every day of last month; empty if it had no spending
+    double target = 0;          // the month's plan in dollars; 0 when there is none
+    QString targetName;         // "$500.00 budgeted" or "$550.00 monthly money after bills"; empty without a target
+    QString spentSoFar;         // "$412.30"
+    QString paceLine;           // "$87.50 under pace", "$12.00 over pace", "On pace"; empty without a target
+    bool overPace = false;
+    double top = 0;             // the chart's top gridline in dollars
+    QString topTick, middleTick;
+    QString firstDay, lastDay;  // "Dec 1", "Dec 31"
+};
+
+// Joins a Home heading to its date or month; the view splits a heading at the last one.
+inline const QString kHeadingSeparator = QStringLiteral(" · ");
+
+// Everything Home shows, worked out for one day, so the view does no number logic of its own.
+struct HomeScreen {
+    QDate today;
+    QString heroHeading, heroAmount, heroDetail;
+    bool heroNegative = false, detailNegative = false;
+    QString weekHeading, weekAmount;  // empty without active budgets
+    WeeklySpending weeks;             // four Sunday–Saturday weeks, this one last
+    PaceGraph pace;
+    QVector<UpcomingBillRow> upcoming;
+    int upcomingDays = 14;  // the window's length, today included
+    bool hasBills = false;
+    QVector<TransactionRow> recent;          // at most 5, newest first, none dated after today
+    QVector<BudgetMonthRow> closestBudgets;  // at most 3 of this month's, closest to limit first
 };

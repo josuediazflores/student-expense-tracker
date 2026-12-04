@@ -94,13 +94,13 @@ TEST_CASE("Theme category colors reach 3:1 on cards and the canvas, light and da
     }
 }
 
-TEST_CASE("Theme category colors: six distinct hues, a shared gray for the rest") {
+TEST_CASE("Theme category colors: twelve distinct hues, a shared gray for the rest") {
     for (const bool dark : {false, true}) {
         QSet<QRgb> seen;
         for (const QString &category : Theme::paletteCategories())
             seen.insert(Theme::categoryColor(category, dark).rgb());
         const QColor other = Theme::categoryColor(QStringLiteral("Other"), dark);
-        CHECK(seen.size() == 6);
+        CHECK(seen.size() == 12);
         CHECK_FALSE(seen.contains(other.rgb()));
         CHECK(Theme::categoryColor(QStringLiteral("Uncategorized"), dark) == other);
         CHECK(Theme::categoryColor(QStringLiteral("Textbooks"), dark) == other);

@@ -1,7 +1,8 @@
 // One card that holds several graphs, one at a time. Swipe left or right (drag, or a
 // sideways trackpad swipe), or use the ‹ › buttons, to move between them. Dots under the
 // graph show where you are. The star in the corner marks one graph as the default: the one
-// that shows first. Only one graph can be the default.
+// that shows first. Only one graph can be the default. The ▾ button beside it opens a menu
+// of every graph's title, to jump straight to one.
 #pragma once
 
 #include <QColor>
@@ -9,7 +10,9 @@
 #include <QVector>
 #include <QWidget>
 
+class QActionGroup;
 class QLabel;
+class QMenu;
 class QMouseEvent;
 class QVariantAnimation;
 class QToolButton;
@@ -72,6 +75,8 @@ private:
         QWidget *chart;
     };
     void toggleDefault();
+    // One menu action per graph, in order, to match pages_.
+    void rebuildPicker();
     // Whether moves between graphs slide (animations on and the card on screen) or jump.
     bool slides() const { return animated_ && isVisible(); }
     // The drag on a graph: press, move, release. Move and release return true when they
@@ -82,7 +87,7 @@ private:
     // Makes index current and slides there, starting at velocity.
     void changeTo(int index, double velocity);
     void layoutStrip();
-    // Sizes the card to its tallest graph.
+    // Sizes the card to its tallest graph and longest title.
     void fitHeight();
     // Slides to a graph on a spring that starts at velocity (pixels per second), so a
     // flick carries on at the finger's speed.
@@ -96,7 +101,6 @@ private:
     // A sideways move of dx over target: the scroll bar of a graph that can still scroll that
     // way (it takes the move before the card does), or null.
     QScrollBar *sidewaysScroller(QObject *target, int dx) const;
-    void elideTitle();
     bool handleWheel(QObject *target, QWheelEvent *event);
 
     QVector<Page> pages_;
@@ -108,6 +112,9 @@ private:
     QColor muted_;
 
     QLabel *title_;
+    QToolButton *picker_;
+    QMenu *pickerMenu_;
+    QActionGroup *pickerChoices_;
     QToolButton *star_;
     QWidget *viewport_;
     QWidget *strip_;

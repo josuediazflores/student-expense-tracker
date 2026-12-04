@@ -4,17 +4,22 @@
 #pragma once
 
 #include <QColor>
+#include <QIcon>
 #include <QScrollArea>
 #include <QString>
 #include <QStringList>
 #include <QVector>
 #include <QWidget>
 
+class QFont;
 class QPushButton;
 
 // The eight categorical colors, in a fixed order that stays readable with color blindness.
 // Slot i always goes to the same category; a ninth category folds into "Other".
 QVector<QColor> chartCategoryColors(bool dark);
+
+// The font chart labels and ticks are set in.
+QFont chartFont(const QWidget *widget);
 
 struct BarValue {
     double fraction = 0;  // bar height as a share of the top tick, 0 to 1
@@ -136,4 +141,91 @@ private:
     QColor muted_;
     int selected_ = -1;
     int pressedSlice_ = -1;  // where a tap started, until it is released
+};
+
+// A bullet bar: what is spent, as a filled bar on a track as wide as the budget, with a thin
+// tick at today's pace. Lengths are read against a mark more accurately than ring angles.
+class BulletBar : public QWidget {
+public:
+    explicit BulletBar(QWidget *parent = nullptr);
+
+    // fraction: spent / budget, clamped to 0..1. pace: the tick's position, clamped to 0..1;
+    // a negative pace draws no tick.
+    void setValues(double fraction, double pace);
+    void setColors(const QColor &fill, const QColor &track, const QColor &tick);
+    double fraction() const { return fraction_; }
+    double pace() const { return pace_; }
+    bool hasTick() const { return pace_ >= 0; }
+
+    QSize sizeHint() const override { return {160, 12}; }
+    QSize minimumSizeHint() const override { return {48, 12}; }
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    double fraction_ = 0;
+    double pace_ = -1;
+    QColor fill_;
+    QColor track_;
+    QColor tick_;
+};
+
+struct LineChartData {
+    int dayCount = 0;            // days in the period; the plot's width
+    QVector<double> values;      // the solid line, from day 1
+    QVector<double> comparison;  // a thin grey line from day 1; empty for none
+    double reference = 0;        // a dashed straight line from 0 to this at dayCount; 0 for none
+    double top = 0;              // the top gridline's value; lines are drawn as shares of it
+    QString topTick, middleTick, firstLabel, lastLabel;
+    QString valuesName, comparisonName, referenceName;  // the key; an empty name leaves its entry out
+};
+
+class LinePlot;
+
+// A line graph over a period's days, such as spending against the budgeted pace. The key under
+// the plot names each line and shows its style (solid, dashed or thin), so no line is told
+// apart by color alone. Text is what the controller already formatted.
+class LineChart : public QWidget {
+public:
+    explicit LineChart(QWidget *parent = nullptr);
+
+    void setData(const LineChartData &data);
+    const LineChartData &data() const { return data_; }
+    // line paints the values and the key's solid sample; comparison the thin line; muted the
+    // dashed reference and the axis text.
+    void setColors(const QColor &line, const QColor &comparison, const QColor &grid, const QColor &muted);
+
+private:
+    friend class LinePlot;
+    void rebuildKey();
+    void updateDescription();
+
+    LineChartData data_;
+    QColor line_;
+    QColor comparison_;
+    QColor grid_;
+    QColor muted_;
+    LinePlot *plot_;
+    QWidget *key_;
+};
+
+struct ChartKeyItem {
+    QColor color;
+    QIcon icon;
+    QString name;
+    QString amount;  // formatted
+};
+
+// What the colors of a ring mean: one row per item with its swatch, icon, name and amount.
+// A long name elides; the amount stays whole.
+class ChartKey : public QWidget {
+public:
+    explicit ChartKey(QWidget *parent = nullptr);
+
+    void setItems(const QVector<ChartKeyItem> &items);
+    int count() const { return count_; }
+
+private:
+    int count_ = 0;
 };
