@@ -277,7 +277,6 @@ private:
     QLabel *spendingCompareNote_ = nullptr;
     QLabel *spendingCompareTotal_ = nullptr;
     QPushButton *spendingPeriodPurchases_ = nullptr;
-    QPushButton *spendingRingToggle_ = nullptr;
     RingChart *spendingRing_ = nullptr;
     CategoryBars *spendingBars_ = nullptr;
     QLabel *spendingEmpty_ = nullptr;

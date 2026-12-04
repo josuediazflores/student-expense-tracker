@@ -267,6 +267,7 @@ void CategoryBars::setRows(const QVector<CategoryBarRow> &rows, const CompareKey
                            const QString &purchaseAction) {
     qDeleteAll(rows_);
     rows_.clear();
+    rowColors_.clear();
     key_->setVisible(!key.isEmpty());
     keyCurrentName_->setText(key.currentName);
     keyCurrentTotal_->setText(key.currentTotal);
@@ -288,6 +289,7 @@ void CategoryBars::setRows(const QVector<CategoryBarRow> &rows, const CompareKey
         }
         layout_->insertWidget(kKeySlots + int(rows_.size()), widget);
         rows_.append(widget);
+        rowColors_.append(row.color);
     }
     updateRows();
 }

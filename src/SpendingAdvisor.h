@@ -12,7 +12,7 @@
 #include <optional>
 
 struct AdvisorCategory {
-    QString name;              // the app's category name, e.g. "Food"
+    QString name;              // the app's category name, e.g. "Groceries"
     qint64 budgetCents = -1;   // this period's budget; -1 when the category has none
     qint64 spentCents = 0;     // spent so far this period
     qint64 averageCents = 0;   // average monthly spend over the last 3 full calendar months

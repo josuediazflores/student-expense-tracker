@@ -301,7 +301,6 @@ public:
     // CSV preview: same rules, duplicate checks and Undo, tagged "Bank <Mon d>".
     ImportPreview previewBankImport(const QJsonArray &transactions) const;
 
-public:
     // The aggregates the spending plan sends, as of today: no names, notes or tags.
     AdvisorInput spendingPlanInput(const QDate &today) const;
     // Sets this period's budget for each recommendation: updates the category's budget whose dates

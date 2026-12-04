@@ -105,6 +105,8 @@ public:
     void setColors(const QVector<QColor> &sliceColors, const QColor &track, const QColor &muted);
     void setSelectedSlice(int index);
     int selectedSlice() const { return selected_; }
+    QVector<RingSlice> slices() const { return slices_; }
+    QVector<QColor> colors() const { return colors_; }
     // The slice under a point in widget coordinates, or -1 (outside the ring, the middle,
     // or the empty track). A point in the thin gap between two slices counts as the slice
     // whose span it falls in.

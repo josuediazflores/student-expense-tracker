@@ -217,3 +217,51 @@ DiningPace diningPace(const DiningQuarter &q, const QVector<DiningEntry> &entrie
     }
     return pace;
 }
+
+const DiningQuarter *diningQuarterHolding(const QVector<DiningQuarter> &quarters, const QDate &date) {
+    for (const DiningQuarter &q : quarters)
+        if (q.start <= date && date <= q.end) return &q;
+    return nullptr;
+}
+
+std::optional<qint64> diningWalletBalanceCents(const QVector<DiningQuarter> &quarters,
+                                               const QVector<DiningEntry> &ledger,
+                                               DiningWallet wallet, const QDate &date) {
+    if (wallet == DiningWallet::DiningPlus) return diningPlusBalanceCents(ledger, date);
+    const DiningQuarter *q = diningQuarterHolding(quarters, date);
+    if (!q) return std::nullopt;
+    return diningBalanceCents(*q, ledger, date);
+}
+
+QString diningDateProblem(const QVector<DiningQuarter> &quarters, DiningWallet wallet,
+                          const QDate &date) {
+    if (wallet == DiningWallet::DiningPlus) return QString();
+    if (quarters.isEmpty()) return QStringLiteral("Set up your quarter first.");
+    if (diningQuarterHolding(quarters, date)) return QString();
+    return QStringLiteral("That date is outside your quarter.");
+}
+
+qint64 wholePoints(qint64 cents) { return qRound64(static_cast<double>(cents) / 100.0); }
+
+std::optional<DiningEntry> diningBalanceAdjustment(const QVector<DiningQuarter> &quarters,
+                                                   const QVector<DiningEntry> &ledger,
+                                                   DiningWallet wallet, const QDate &date,
+                                                   qint64 typedCents, QString *error) {
+    *error = diningDateProblem(quarters, wallet, date);
+    if (!error->isEmpty()) return std::nullopt;
+    const qint64 before = *diningWalletBalanceCents(quarters, ledger, wallet, date);
+    return DiningEntry{wallet, DiningEntryKind::Adjustment, date, typedCents - before, QString()};
+}
+
+std::optional<qsizetype> currentDiningQuarter(const QVector<DiningQuarter> &quarters,
+                                              const QDate &today) {
+    std::optional<qsizetype> ended, upcoming;
+    for (qsizetype i = 0; i < quarters.size(); ++i) {
+        const DiningQuarter &q = quarters.at(i);
+        if (q.start <= today && today <= q.end) return i;
+        if (q.end < today && (!ended || q.end > quarters.at(*ended).end)) ended = i;
+        if (q.start > today && (!upcoming || q.start < quarters.at(*upcoming).start)) upcoming = i;
+    }
+    // An upcoming quarter beats an ended one, so a student who set up Winter sees it during the break.
+    return upcoming ? upcoming : ended;
+}

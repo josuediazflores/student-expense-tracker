@@ -207,7 +207,7 @@ QWidget *BudgetView::makeSpendingPage() {
     totals->addWidget(spendingTotalsNote_, 6, 0, 1, 2);
     layout->addWidget(totalsCard);
 
-    // Breakdown: category bars, or a ring when there are few categories.
+    // Breakdown: a ring of this period's split above the category bars, or bars alone when comparing.
     auto *breakdownCard = new QWidget;
     breakdownCard->setProperty("pageCard", true);
     auto *breakdown = new QVBoxLayout(breakdownCard);
@@ -249,6 +249,7 @@ QWidget *BudgetView::makeSpendingPage() {
     spendingPeriodPurchases_->setProperty("pageBack", true);
     breakdown->addWidget(spendingPeriodPurchases_, 0, Qt::AlignLeft);
     spendingRing_ = new RingChart;
+    spendingRing_->setObjectName(QStringLiteral("spendingRing"));
     spendingRing_->setAccessibleName(QStringLiteral("Spending by category"));
     spendingRing_->setMinimumHeight(200);
     spendingRing_->setMaximumHeight(220);
@@ -280,13 +281,6 @@ QWidget *BudgetView::makeSpendingPage() {
     spendingEmpty_->setWordWrap(true);
     breakdown->addWidget(spendingEmpty_);
     auto *options = new QHBoxLayout;
-    spendingRingToggle_ = new QPushButton;
-    spendingRingToggle_->setObjectName(QStringLiteral("spendingRingToggle"));
-    spendingRingToggle_->setProperty("pageBack", true);
-    spendingRingToggle_->setIcon(QIcon::fromTheme(QStringLiteral("chart.pie")));
-    spendingRingToggle_->setCheckable(true);
-    connect(spendingRingToggle_, &QPushButton::toggled, this, [this] { refreshSpending(); });
-    options->addWidget(spendingRingToggle_, 0, Qt::AlignLeft);
     options->addStretch();
     spendingIncludeBills_ = new QPushButton(QStringLiteral("Leave out bills"));
     spendingIncludeBills_->setObjectName(QStringLiteral("spendingIncludeBills"));
@@ -385,20 +379,12 @@ void BudgetView::refreshSpendingBreakdown(const SpendingScreen &screen, bool dar
     spendingCompareTotal_->setText(screen.compareTotal);
     spendingCompareTotal_->setVisible(!screen.compareTotal.isEmpty() && screen.compare != SpendingCompare::Average);
 
-    // The ring has no way to show a change, so only the two plain splits can use it.
     const bool plainSplit = screen.compare == SpendingCompare::ThisPeriod ||
                             screen.compare == SpendingCompare::Average;
-    const bool ringFits = plainSplit && !screen.notEnoughHistory && !screen.slices.isEmpty() &&
-                          screen.slices.size() <= kRingParts;
-    spendingRingToggle_->setVisible(ringFits);
-    const bool showRing = ringFits && spendingRingToggle_->isChecked();
-    // The text says what a press does: the checked state has no style of its own. The choice
-    // is kept while the ring isn't allowed, so it comes back with the next allowed view.
-    const QString ringText = showRing ? QStringLiteral("Hide ring chart") : QStringLiteral("Show ring chart");
-    spendingRingToggle_->setText(ringText);
-    spendingRingToggle_->setAccessibleName(ringText);
-    // The ring is a summary above the bars; the bars are what name each category.
+    // The ring is a summary above the bars; the bars are what name each category. It has no
+    // way to show a change, and Average keeps its headline, so only This period draws it.
     const bool showBars = !screen.slices.isEmpty() && !screen.notEnoughHistory;
+    const bool showRing = showBars && screen.compare == SpendingCompare::ThisPeriod;
     spendingBreakdownLabel_->setText(screen.breakdownLabel);
     spendingBreakdownAmount_->setText(screen.breakdownTotal);
     spendingBreakdownLabel_->setVisible(plainSplit && showBars && !showRing);
@@ -411,11 +397,15 @@ void BudgetView::refreshSpendingBreakdown(const SpendingScreen &screen, bool dar
     spendingRing_->setVisible(showRing);
 
     QVector<CategoryBarRow> rows;
-    for (const SpendingSlice &slice : screen.slices) {
+    for (int i = 0; i < screen.slices.size(); ++i) {
+        const SpendingSlice &slice = screen.slices.at(i);
+        // Under the ring the bars are its key: a row takes the color of the slice it is counted
+        // in, so the rows folded into "Everything else" share that slice's color.
+        const QColor color = showRing ? ring.colors.at(qMin(i, int(ring.colors.size()) - 1))
+                                      : spendingCategoryColor(slice, dark);
         // Bills are not expenses, so their row has no transactions to open.
         rows.append({slice.category, slice.amount, slice.change.isEmpty() ? slice.percent : slice.change,
-                     slice.fraction, spendingCategoryColor(slice, dark), !slice.isBills, slice.otherAmount,
-                     slice.otherFraction});
+                     slice.fraction, color, !slice.isBills, slice.otherAmount, slice.otherFraction});
     }
     CompareKey key;
     if (!screen.compareCurrentName.isEmpty())
