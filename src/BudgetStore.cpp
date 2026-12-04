@@ -746,6 +746,89 @@ bool writeSubscriptions(QSqlDatabase &db, const BudgetModel &model, QString *err
     return true;
 }
 
+// The budget period's settings. Each key is absent while its value is the default: Monthly,
+// no quarter money, no custom dates.
+const QString kBudgetPeriodKey = QStringLiteral("budget_period");
+const QString kQuarterMoneyKey = QStringLiteral("quarter_money_cents");
+const QString kCustomStartKey = QStringLiteral("custom_period_start");
+const QString kCustomEndKey = QStringLiteral("custom_period_end");
+const QString kQuarterValue = QStringLiteral("quarter");
+
+// The setting's text, or empty when there is no row for key.
+bool readSetting(QSqlDatabase &db, const QString &key, std::optional<QString> &value,
+                 QString *error) {
+    QSqlQuery query(db);
+    if (!query.prepare(QStringLiteral("SELECT value FROM app_settings WHERE key = ?")))
+        return fail(error, query.lastError().text());
+    query.bindValue(0, key);
+    if (!query.exec()) return fail(error, query.lastError().text());
+    if (query.next()) value = query.value(0).toString();
+    return !query.lastError().isValid() || fail(error, query.lastError().text());
+}
+
+// Writes the setting, or deletes its row when value is empty.
+bool writeSetting(QSqlDatabase &db, const QString &key, const std::optional<QString> &value,
+                  QString *error) {
+    QSqlQuery setting(db);
+    const QString sql = value
+        ? QStringLiteral("INSERT OR REPLACE INTO app_settings(key, value) VALUES(?, ?)")
+        : QStringLiteral("DELETE FROM app_settings WHERE key = ?");
+    if (!setting.prepare(sql)) return fail(error, setting.lastError().text());
+    setting.bindValue(0, key);
+    if (value) setting.bindValue(1, *value);
+    return setting.exec() || fail(error, setting.lastError().text());
+}
+
+bool readPeriodPlan(QSqlDatabase &db, BudgetModel &model, QString *error) {
+    const QString rejected = QStringLiteral("The saved budget period was rejected. ");
+    std::optional<QString> kind, money, start, end;
+    if (!readSetting(db, kBudgetPeriodKey, kind, error) ||
+        !readSetting(db, kQuarterMoneyKey, money, error) ||
+        !readSetting(db, kCustomStartKey, start, error) ||
+        !readSetting(db, kCustomEndKey, end, error))
+        return false;
+
+    BudgetPeriodPlan plan;
+    if (kind) {
+        if (*kind != kQuarterValue)
+            return fail(error, rejected + QStringLiteral("The period is not quarter."));
+        plan.kind = BudgetPeriodKind::Quarter;
+    }
+    if (money) {
+        bool isNumber = false;
+        const qint64 cents = money->toLongLong(&isNumber);
+        // Only the digits the store wrote; "+5" or " 5" would parse but are not ours.
+        if (!isNumber || QString::number(cents) != *money || cents < 0)
+            return fail(error, rejected + QStringLiteral("The quarter money is not a whole "
+                                                         "number of cents."));
+        plan.quarterMoneyCents = cents;
+    }
+    if (start) plan.customStart = QDate::fromString(*start, kDateFormat);
+    if (end) plan.customEnd = QDate::fromString(*end, kDateFormat);
+    if ((start && !plan.customStart.isValid()) || (end && !plan.customEnd.isValid()))
+        return fail(error, rejected + QStringLiteral("A custom date is not yyyy-MM-dd."));
+    QString modelError;
+    return model.setPeriodPlan(plan, &modelError) || fail(error, rejected + modelError);
+}
+
+bool writePeriodPlan(QSqlDatabase &db, const BudgetModel &model, QString *error) {
+    const BudgetPeriodPlan &plan = model.periodPlan();
+    const std::optional<QString> start = dateText(plan.customStart);
+    const std::optional<QString> end = dateText(plan.customEnd);
+    if (plan.customStart.isValid() && (!start || !end))
+        return fail(error, QStringLiteral("A custom date cannot be saved as yyyy-MM-dd."));
+    return writeSetting(db, kBudgetPeriodKey,
+                        plan.kind == BudgetPeriodKind::Quarter ? std::optional(kQuarterValue)
+                                                               : std::nullopt,
+                        error) &&
+           writeSetting(db, kQuarterMoneyKey,
+                        plan.quarterMoneyCents ? std::optional(QString::number(*plan.quarterMoneyCents))
+                                               : std::nullopt,
+                        error) &&
+           writeSetting(db, kCustomStartKey, start, error) &&
+           writeSetting(db, kCustomEndKey, end, error);
+}
+
 // Every save drops the old key: once folded into the plan it would only fold again.
 bool deleteOldMonthlyBudget(QSqlDatabase &db, QString *error) {
     QSqlQuery setting(db);
@@ -812,7 +895,7 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
                readCategoryRules(db, saved, error) &&
                readDisabledBuiltInRules(db, saved, error) && readRulesFolds(db, saved, error) &&
                readDining(db, saved, error) &&
-               readSubscriptions(db, saved, error);
+               readSubscriptions(db, saved, error) && readPeriodPlan(db, saved, error);
     };
     bool replayed = false;
     if (*version == 0) {
@@ -855,7 +938,8 @@ bool BudgetStore::save(const BudgetModel &model, QString *error) {
                writeIncomePlan(db, model.incomePlan(), error) &&
                writeCategoryRules(db, model, error) && writeRulesFolds(db, model, error) &&
                writeDining(db, model, error) &&
-               writeSubscriptions(db, model, error) && deleteOldMonthlyBudget(db, error);
+               writeSubscriptions(db, model, error) && writePeriodPlan(db, model, error) &&
+               deleteOldMonthlyBudget(db, error);
     });
     if (saved && error) error->clear();
     return saved;

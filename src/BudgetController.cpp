@@ -1519,7 +1519,8 @@ std::optional<DecimalCents> billsTotalCents(const QVector<BillEntry> &bills) {
 // Everything the Set up your month sheet sent, checked on its own before any of it is saved.
 std::optional<IncomePlan> parseMonthPlan(const MonthPlanEntry &entry, QString *error) {
     IncomePlan plan;
-    if (!entry.moneyText.trimmed().isEmpty()) {
+    // In quarter mode the sheet's amount is the quarter money, read by parseQuarterPlan.
+    if (!entry.quarter && !entry.moneyText.trimmed().isEmpty()) {
         const auto money =
             BudgetModel::parseWholeCents(entry.moneyText, QStringLiteral("Monthly money"), error);
         if (!money) return std::nullopt;
@@ -1538,6 +1539,29 @@ std::optional<IncomePlan> parseMonthPlan(const MonthPlanEntry &entry, QString *e
         plan.bills.append({name, *cents, dueDay});
     }
     return plan;
+}
+
+// The saved period plan with the sheet's quarter money, and its dates when it sent any.
+// The model checks the dates when the plan is set.
+std::optional<BudgetPeriodPlan> parseQuarterPlan(const QuarterPlanEntry &entry,
+                                                 BudgetPeriodPlan plan, QString *error) {
+    plan.quarterMoneyCents.reset();
+    if (!entry.moneyText.trimmed().isEmpty()) {
+        const auto money =
+            BudgetModel::parseWholeCents(entry.moneyText, QStringLiteral("Quarter money"), error);
+        if (!money) return std::nullopt;
+        plan.quarterMoneyCents = *money;
+    }
+    if (!entry.customStart.isNull() || !entry.customEnd.isNull()) {
+        plan.customStart = entry.customStart;
+        plan.customEnd = entry.customEnd;
+    }
+    return plan;
+}
+
+QString quarterTitleOf(const BudgetQuarter &quarter) {
+    return quarter.name + kHeadingSeparator +
+           QStringLiteral("%1 to %2").arg(monthDay(quarter.start), monthDay(quarter.end));
 }
 }  // namespace
 
@@ -1567,7 +1591,9 @@ BudgetMonthScreen BudgetController::budgetMonthScreen(int year, int month,
     screen.paceLine = monthPaceLine(summary, today, screen.overBudget);
     screen.spentFraction = spentShare(summary.spentCents, summary.assignedCents);
     screen.status = summary.status;
-    if (summary.leftToBudgetCents) {
+    const BudgetPeriodPlan &period = model_.periodPlan();
+    screen.quarterMode = period.kind == BudgetPeriodKind::Quarter;
+    if (summary.leftToBudgetCents && !screen.quarterMode) {
         const DecimalCents &left = *summary.leftToBudgetCents;
         screen.leftToBudget = formatMoney(left);
         screen.leftToBudgetLine = leftToBudgetLine(left, QString());
@@ -1580,25 +1606,129 @@ BudgetMonthScreen BudgetController::budgetMonthScreen(int year, int month,
     if (summary.monthlyMoneyCents) screen.monthlyMoney = formatMoney(DecimalCents(*summary.monthlyMoneyCents));
     if (hasBills) screen.fixedBills = formatMoney(DecimalCents(summary.billsCents));
 
+    // The quarter card describes today's quarter whichever month is shown.
+    if (screen.quarterMode) {
+        const std::optional<BudgetQuarter> quarter = budgetQuarterFor(period, today);
+        if (quarter) screen.quarterTitle = quarterTitleOf(*quarter);
+        if (quarter && hasBills)
+            screen.quarterBills = formatMoney(DecimalCents(
+                proratedBillsCents(summary.billsCents, quarter->start, quarter->end)));
+        if (period.quarterMoneyCents)
+            screen.quarterMoney = formatMoney(DecimalCents(*period.quarterMoneyCents));
+        if (const std::optional<QuarterWeek> week = buildQuarterWeek(model_, today)) {
+            screen.quarterLeft = formatMoney(week->leftCents);
+            screen.quarterLeftNegative = week->leftCents.isNegative();
+            screen.weekLeft = formatMoney(week->leftThisWeekCents);
+            screen.weekLeftLabel = QStringLiteral("Left to spend this week") + kHeadingSeparator +
+                                   QStringLiteral("Week %1 of %2").arg(week->weekNumber).arg(week->weekCount);
+            screen.weekLeftNegative = week->leftThisWeekCents.isNegative();
+        } else if (!period.quarterMoneyCents) {
+            screen.quarterPrompt = QStringLiteral("Add your quarter money");
+            screen.quarterPromptHint = QStringLiteral(
+                "Your financial aid refund, your allowance, or the most you want to spend this "
+                "quarter. Bills come out of it, and the rest is spread over the quarter's weeks.");
+        } else {
+            const QVector<BudgetQuarter> calendar = calendarBudgetQuarters();
+            screen.quarterPrompt = QStringLiteral("Set your quarter dates");
+            screen.quarterPromptHint =
+                QStringLiteral("The app knows SCU's quarters from %1 to %2. Choose Set up to pick "
+                               "your own start and end dates.")
+                    .arg(formatDate(calendar.first().start), formatDate(calendar.last().end));
+        }
+    }
+
     for (const BudgetMonthCategory &category : summary.categories)
         screen.categories.append(monthRow(model_.budgets().at(category.budgetIndex), category, today));
     return screen;
 }
 
+bool BudgetController::setBudgetPeriod(BudgetPeriodKind kind) {
+    BudgetModel next = model_;
+    BudgetPeriodPlan plan = model_.periodPlan();
+    plan.kind = kind;
+    // Only the kind changes, and the kind is never rejected.
+    next.setPeriodPlan(plan);
+    return keepIfSaved(std::move(next), QStringLiteral("The budget period was not changed: "));
+}
+
+BudgetPeriodKind BudgetController::budgetPeriod() const { return model_.periodPlan().kind; }
+
 MonthPlanForm BudgetController::monthPlanForm() const {
+    return monthPlanForm(QDate::currentDate());
+}
+
+MonthPlanForm BudgetController::monthPlanForm(const QDate &today) const {
     const IncomeForm saved = incomeForm();
-    return MonthPlanForm{saved.monthlyMoney, saved.bills};
+    MonthPlanForm form{saved.monthlyMoney, saved.bills};
+    const BudgetPeriodPlan &period = model_.periodPlan();
+    form.quarter = period.kind == BudgetPeriodKind::Quarter;
+    if (period.quarterMoneyCents) form.quarterMoney = plainDollars(*period.quarterMoneyCents);
+    // Only a calendar quarter spares the student the dates; saved ones just fill the fields.
+    if (const std::optional<BudgetQuarter> calendar = budgetQuarterFor(BudgetPeriodPlan(), today))
+        form.quarterTitle = quarterTitleOf(*calendar);
+    else
+        form.needsDates = true;
+    form.customStart = period.customStart;
+    form.customEnd = period.customEnd;
+    return form;
 }
 
 bool BudgetController::saveMonthPlan(const MonthPlanEntry &entry) {
     QString error;
-    const std::optional<IncomePlan> plan = parseMonthPlan(entry, &error);
+    std::optional<IncomePlan> plan = parseMonthPlan(entry, &error);
+    if (!plan) return commitAndShow(false, error, {});
     // The change goes onto a copy first, so the decision can compare before and after.
     BudgetModel next = model_;
-    if (!plan || !next.setIncomePlan(*plan, &error)) return commitAndShow(false, error, {});
-    const QString message = QStringLiteral("Monthly plan saved.");
+    if (entry.quarter) {
+        if (model_.incomePlan()) plan->monthlyMoneyCents = model_.incomePlan()->monthlyMoneyCents;
+        const std::optional<BudgetPeriodPlan> period =
+            parseQuarterPlan(*entry.quarter, model_.periodPlan(), &error);
+        if (!period || !next.setPeriodPlan(*period, &error)) return commitAndShow(false, error, {});
+    }
+    if (!next.setIncomePlan(*plan, &error)) return commitAndShow(false, error, {});
+    const QString message = entry.quarter ? QStringLiteral("Quarter plan saved.")
+                                          : QStringLiteral("Monthly plan saved.");
     auto decision = decidePlanChange(model_, next, message);
     return saveOrAsk(std::move(next), std::move(decision), message);
+}
+
+QuarterPreview BudgetController::previewQuarter(const QString &moneyText,
+                                                const QVector<BillEntry> &bills,
+                                                const QDate &customStart, const QDate &customEnd,
+                                                const QDate &today) const {
+    if (moneyText.trimmed().isEmpty()) return {};
+    const auto money = BudgetModel::parseWholeCents(moneyText, QString(), nullptr);
+    const auto billsCents = billsTotalCents(bills);
+    if (!money || !billsCents) return {};
+
+    std::optional<BudgetQuarter> quarter = budgetQuarterFor(BudgetPeriodPlan(), today);
+    if (!quarter) {
+        BudgetPeriodPlan typed;
+        typed.customStart = customStart;
+        typed.customEnd = customEnd;
+        // The model's own rules decide whether the typed dates can be saved.
+        if (!customStart.isValid() || !BudgetModel().setPeriodPlan(typed)) return {};
+        quarter = BudgetQuarter{QStringLiteral("your dates"), customStart, customEnd, true};
+    }
+    // billsTotalCents is whole cents that fit in qint64, so its text is a whole number.
+    const qint64 prorated =
+        proratedBillsCents(billsCents->toString().toLongLong(), quarter->start, quarter->end);
+    const DecimalCents left = DecimalCents(*money) - DecimalCents(prorated);
+    const int weeks = quarterWeekCount(*quarter);
+
+    QuarterPreview preview;
+    preview.negative = left.isNegative();
+    preview.line = preview.negative
+        ? QStringLiteral("%1 more in bills than your quarter money").arg(formatMoney(DecimalCents() - left))
+        : QStringLiteral("%1 to spread over %2 %3")
+              .arg(formatMoney(left))
+              .arg(weeks)
+              .arg(weeks == 1 ? QStringLiteral("week") : QStringLiteral("weeks"));
+    preview.detail = formatMoney(DecimalCents(*money));
+    if (prorated != 0)
+        preview.detail += QStringLiteral(" − %1 in bills").arg(formatMoney(DecimalCents(prorated)));
+    preview.detail += QStringLiteral(" for ") + quarter->name;
+    return preview;
 }
 
 LeftToBudgetPreview BudgetController::previewLeftToBudget(const QString &moneyText,

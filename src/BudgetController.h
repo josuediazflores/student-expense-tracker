@@ -16,6 +16,8 @@
 class BudgetModel;
 class BudgetStore;
 struct BudgetDecision;
+// Defined in BudgetModel.h; declared here without its values for the same reason.
+enum class BudgetPeriodKind;
 
 class BudgetController {
 public:
@@ -251,11 +253,22 @@ public:
     // The Budgets tab for one calendar month, as of today (or the given day, for tests).
     BudgetMonthScreen budgetMonthScreen(int year, int month) const;
     BudgetMonthScreen budgetMonthScreen(int year, int month, const QDate &today) const;
-    // The saved monthly plan, for the Set up your month sheet.
+    // Saves the period choice at once; the quarter money and dates stay as saved.
+    bool setBudgetPeriod(BudgetPeriodKind kind);
+    BudgetPeriodKind budgetPeriod() const;
+    // The saved monthly plan and quarter fields, for the Set up your month sheet, as of today.
+    // The first calls the second with QDate::currentDate().
     MonthPlanForm monthPlanForm() const;
+    MonthPlanForm monthPlanForm(const QDate &today) const;
     // Saves the monthly money and bills together, or neither. Empty money text saves none;
-    // bill lines follow saveIncomePlan's rules.
+    // bill lines follow saveIncomePlan's rules. With entry.quarter it saves the quarter money
+    // (and the dates, when sent) instead of the monthly money, all or nothing.
     bool saveMonthPlan(const MonthPlanEntry &entry);
+    // The quarter sheet's live line for the typed amounts: the money less the bills prorated
+    // to today's calendar quarter, or to the typed dates when no calendar quarter holds today.
+    QuarterPreview previewQuarter(const QString &moneyText, const QVector<BillEntry> &bills,
+                                  const QDate &customStart, const QDate &customEnd,
+                                  const QDate &today) const;
     // The sheet's live left-to-budget line for the typed amounts, against the category budgets
     // counted in year/month. Bill lines follow the save rules. Empty when the money is empty
     // or any typed amount does not parse.

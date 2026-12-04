@@ -143,13 +143,6 @@ RunningTotals runningTotals(const QVector<Expense> &expenses, const QDate &first
     return result;
 }
 
-// round(targetCents * day / dayCount), halves up, without overflowing for any target.
-qint64 idealCents(qint64 targetCents, int day, int dayCount) {
-    const qint64 whole = targetCents / dayCount * day;
-    const qint64 rest = targetCents % dayCount * day;
-    return whole + (2 * rest + dayCount) / (2 * dayCount);
-}
-
 PaceGraph paceOf(const BudgetModel &model, const QDate &today) {
     const QLocale locale = usEnglish();
     const QDate first(today.year(), today.month(), 1);
@@ -183,7 +176,7 @@ PaceGraph paceOf(const BudgetModel &model, const QDate &today) {
     pace.target = targetCents / 100.0;
 
     if (targetCents > 0) {
-        const DecimalCents ideal(idealCents(targetCents, today.day(), pace.dayCount));
+        const DecimalCents ideal(roundedShareCents(targetCents, today.day(), pace.dayCount));
         if (spent.total == ideal) {
             pace.paceLine = QStringLiteral("On pace");
         } else if (spent.total < ideal) {
@@ -258,7 +251,14 @@ HomeScreen BudgetController::homeScreen(const QDate &today) const {
     const QDate weekStart = shiftPeriod(SpendingPeriod::Week, today, 0);
     const QDate saturday = weekStart.addDays(6);
     const Allowances allowances = allowancesOf(model_, today, saturday);
-    if (allowances.anyActive) {
+    if (const std::optional<QuarterWeek> week = buildQuarterWeek(model_, today)) {
+        home.heroHeading = dotted(QStringLiteral("Left to spend today"), dateLabel);
+        home.heroAmount = formatMoney(week->leftTodayCents);
+        home.heroNegative = week->leftTodayCents.isNegative();
+        home.weekHeading = dotted(QStringLiteral("Left to spend this week"),
+                                  shortPeriod(week->weekStart, week->weekEnd));
+        home.weekAmount = formatMoney(week->leftThisWeekCents);
+    } else if (allowances.anyActive) {
         home.heroHeading = dotted(QStringLiteral("Left to spend today"), dateLabel);
         home.heroAmount = formatMoney(DecimalCents(allowances.todayCents));
         home.weekHeading =

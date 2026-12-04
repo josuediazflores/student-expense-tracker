@@ -227,6 +227,28 @@ bool BudgetModel::setIncomePlan(const IncomePlan &plan, QString *error) {
     return true;
 }
 
+bool BudgetModel::setPeriodPlan(const BudgetPeriodPlan &plan, QString *error) {
+    auto reject = [error](const QString &message) {
+        if (error) *error = message;
+        return false;
+    };
+    constexpr qint64 kLongestCustomDays = 366;
+    if (plan.quarterMoneyCents && *plan.quarterMoneyCents < 0)
+        return reject(QStringLiteral("Quarter money cannot be negative."));
+    // An invalid QDate is also null, so a bad date reads as a missing one here.
+    if (plan.customStart.isValid() != plan.customEnd.isValid())
+        return reject(QStringLiteral("Give both a valid start date and a valid end date."));
+    if (plan.customStart.isValid()) {
+        if (plan.customEnd < plan.customStart)
+            return reject(QStringLiteral("The end date cannot be before the start date."));
+        if (plan.customStart.daysTo(plan.customEnd) + 1 > kLongestCustomDays)
+            return reject(QStringLiteral("Your dates can span at most 366 days."));
+    }
+    periodPlan_ = plan;
+    if (error) error->clear();
+    return true;
+}
+
 bool BudgetModel::addExpense(const QString &amountDollars, QString *error) {
     return addExpense(amountDollars, QDate::currentDate(), error);
 }
