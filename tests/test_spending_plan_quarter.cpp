@@ -293,3 +293,26 @@ TEST_CASE("quarter apply spending plan feeds the next plan input as the quarter'
     REQUIRE(groceries != nullptr);
     CHECK(groceries->budgetCents == 18025);
 }
+
+// A purchase logged in the "Dining points" category is an expense paid with points, so the points
+// the AI plan is told about must already have it taken off.
+TEST_CASE("spending plan dining points left counts purchases logged as Dining points expenses") {
+    QuarterWorld w;
+    w.quarterMode(500000);
+    DiningQuarter quarter;  // a Custom quarter holding kToday, starting with 2,617.00 points
+    quarter.name = "Fall 2026";
+    quarter.plan = "Custom";
+    quarter.start = kDec1;
+    quarter.end = QDate(2027, 2, 28);
+    quarter.startingCents = 261700;
+    QString error;
+    REQUIRE_MESSAGE(w.model.addDiningQuarter(quarter, &error), error.toStdString());
+
+    // 100.00 in points on Dec 2, so 2,617.00 - 100.00 = 2,517.00 points are left.
+    REQUIRE(w.controller.addExpense(S("100"), QDate(2026, 12, 2), "Dining points", {}, S("scu dining")));
+
+    const AdvisorInput input = w.controller.spendingPlanInput(kToday);
+
+    CHECK(input.hasDining);
+    CHECK(input.diningPointsLeft == doctest::Approx(2517.00));
+}
