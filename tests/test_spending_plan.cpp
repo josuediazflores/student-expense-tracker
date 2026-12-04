@@ -85,6 +85,13 @@ QString parseError(const QByteArray &body, const AdvisorInput &input) {
     return error;
 }
 
+AdvisorCategory &categoryIn(AdvisorInput &input, const char *name) {
+    for (AdvisorCategory &c : input.categories)
+        if (c.name == S(name)) return c;
+    FAIL("no such category in the input: " << name);
+    return input.categories[0];
+}
+
 QJsonObject parseBody(const QByteArray &body) {
     QJsonParseError parseErr;
     const QJsonDocument doc = QJsonDocument::fromJson(body, &parseErr);
@@ -100,6 +107,7 @@ const QString kEmptyPlan = S("Claude's plan was empty. Try again.");
 const QString kUnknownCategory = S("Claude suggested a category the app doesn't have. Try again.");
 const QString kNegative = S("Claude suggested a negative amount. Try again.");
 const QString kTooMuch = S("Claude's plan spends more than the money you have. Try again.");
+const QString kBelowSpent = S("Claude suggested a budget below what you've already spent. Try again.");
 
 // ---- Controller helpers ----------------------------------------------------------------------
 
@@ -285,6 +293,41 @@ TEST_CASE("spending plan available money is money minus bills or -1 without mone
     CHECK(SpendingAdvisor::availableCents(input) == -1);
 }
 
+TEST_CASE("spending plan available money is negative when bills exceed the money that is set") {
+    AdvisorInput input = sampleInput(100000);
+    input.billsCents = 150000;
+    CHECK(SpendingAdvisor::availableCents(input) == -50000);
+    input.billsCents = 100000;
+    CHECK(SpendingAdvisor::availableCents(input) == 0);
+    input.moneyCents = 0;  // $0.00 is a set amount, not "not set"
+    input.billsCents = 5000;
+    CHECK(SpendingAdvisor::availableCents(input) == -5000);
+    input.moneyCents = -1;
+    CHECK(SpendingAdvisor::availableCents(input) == -1);
+}
+
+TEST_CASE("spending plan request sends a negative available number, not null, when bills exceed money") {
+    AdvisorInput input = sampleInput(100000);
+    input.billsCents = 150000;
+    const auto userData = [](const AdvisorInput &in) {
+        const QJsonObject json = parseBody(SpendingAdvisor::requestBody(in));
+        const QString content = json.value("messages").toArray().at(0).toObject().value("content").toString();
+        return parseBody(content.toUtf8());
+    };
+    const QJsonObject negative = userData(input);
+    REQUIRE(negative.contains("available"));
+    CHECK_FALSE(negative.value("available").isNull());
+    CHECK(negative.value("available").toDouble() == doctest::Approx(-500.0));
+
+    input.billsCents = 100000;  // all of the money goes to bills: available is zero, still a number
+    const QJsonObject zero = userData(input);
+    CHECK_FALSE(zero.value("available").isNull());
+    CHECK(zero.value("available").toDouble() == doctest::Approx(0.0));
+
+    input.moneyCents = -1;  // money not set: available is null
+    CHECK(userData(input).value("available").isNull());
+}
+
 // ---- Parsing ---------------------------------------------------------------------------------
 
 TEST_CASE("spending plan parse happy path reads the text block after a thinking block") {
@@ -385,6 +428,94 @@ TEST_CASE("spending plan parse skips the total check when money is not set") {
     CHECK(plan->recommendations.at(0).amountCents == 9999900);
 }
 
+TEST_CASE("spending plan parse counts budgets Claude left alone toward the total") {
+    AdvisorInput input = sampleInput();  // 80000 available
+    categoryIn(input, "Groceries").budgetCents = 30000;  // not recommended: still spends $300.00
+    categoryIn(input, "Dining out").budgetCents = -1;    // no budget: counts nothing
+    categoryIn(input, "Transport").budgetCents = 0;      // $0.00 budget: counts nothing
+
+    // 500.00 + 300.00 = exactly the money available: accepted.
+    QString error;
+    const auto fits =
+        SpendingAdvisor::parseResponse(response(planJson(QJsonArray{rec("Dining out", 500)})), input, &error);
+    CHECK_MESSAGE(fits.has_value(), error.toStdString());
+
+    // One cent more is rejected.
+    CHECK(parseError(response(planJson(QJsonArray{rec("Dining out", 500.01)})), input) == kTooMuch);
+}
+
+TEST_CASE("spending plan parse does not count the old budget of a category Claude recommends") {
+    AdvisorInput input = sampleInput();  // 80000 available
+    categoryIn(input, "Groceries").budgetCents = 70000;
+    categoryIn(input, "Dining out").budgetCents = 5000;  // left alone: counts $50.00
+    // Groceries' old 700.00 is replaced, so 750.00 + Dining out's 50.00 = 800.00 exactly.
+    QString error;
+    const auto plan =
+        SpendingAdvisor::parseResponse(response(planJson(QJsonArray{rec("Groceries", 750)})), input, &error);
+    CHECK_MESSAGE(plan.has_value(), error.toStdString());
+    CHECK(parseError(response(planJson(QJsonArray{rec("Groceries", 750.01)})), input) == kTooMuch);
+}
+
+TEST_CASE("spending plan parse skips budgets left alone when money is not set") {
+    AdvisorInput input = sampleInput(-1);
+    categoryIn(input, "Groceries").budgetCents = 99999999;
+    QString error;
+    const auto plan =
+        SpendingAdvisor::parseResponse(response(planJson(QJsonArray{rec("Dining out", 99999)})), input, &error);
+    CHECK_MESSAGE(plan.has_value(), error.toStdString());
+}
+
+TEST_CASE("spending plan parse rejects any plan whose total is over what is available when bills exceed money") {
+    AdvisorInput input = sampleInput(100000);
+    input.billsCents = 150000;  // available is -50000
+    REQUIRE(SpendingAdvisor::availableCents(input) == -50000);
+    CHECK(parseError(response(planJson(QJsonArray{rec("Groceries", 1)})), input) == kTooMuch);
+    CHECK(parseError(response(planJson(QJsonArray{rec("Groceries", 0)})), input) == kTooMuch);  // 0 > -500.00
+}
+
+TEST_CASE("spending plan parse rejects any money for a plan when nothing is available") {
+    AdvisorInput input = sampleInput(100000);
+    input.billsCents = 100000;  // available is exactly 0
+    REQUIRE(SpendingAdvisor::availableCents(input) == 0);
+    CHECK(parseError(response(planJson(QJsonArray{rec("Groceries", 0.01)})), input) == kTooMuch);
+}
+
+TEST_CASE("spending plan parse rejects an amount below what the category has already spent") {
+    AdvisorInput input = sampleInput();
+    categoryIn(input, "Groceries").spentCents = 5000;
+    CHECK(parseError(response(planJson(QJsonArray{rec("Groceries", 49.99)})), input) == kBelowSpent);
+    CHECK(parseError(response(planJson(QJsonArray{rec("Dining out", 10), rec("Groceries", 0)})), input) ==
+          kBelowSpent);
+
+    // Exactly what was spent is fine, and so is a category with nothing spent.
+    QString error;
+    const auto plan = SpendingAdvisor::parseResponse(
+        response(planJson(QJsonArray{rec("Groceries", 50), rec("Dining out", 0)})), input, &error);
+    CHECK_MESSAGE(plan.has_value(), error.toStdString());
+}
+
+TEST_CASE("spending plan parse rejects an absurd amount without crashing") {
+    const AdvisorInput unset = sampleInput(-1);  // money not set, so only the number itself can be wrong
+    CHECK(parseError(response(planJson(QJsonArray{rec("Groceries", 1e300)})), unset) == kCouldntRead);
+    CHECK(parseError(response(planJson(QJsonArray{rec("Groceries", 1000000001.0)})), unset) == kCouldntRead);
+    CHECK(parseError(response(planJson(QJsonArray{rec("Groceries", 1e300)})), sampleInput()) == kCouldntRead);
+}
+
+TEST_CASE("spending plan parse rejects an absurd week left without crashing") {
+    const AdvisorInput unset = sampleInput(-1);
+    CHECK(parseError(response(planJson(QJsonArray{rec("Groceries", 10)}, 1e300)), unset) == kCouldntRead);
+    CHECK(parseError(response(planJson(QJsonArray{rec("Groceries", 10)}, 1000000001.0)), unset) == kCouldntRead);
+}
+
+TEST_CASE("spending plan parse accepts a large amount up to one billion dollars") {
+    const AdvisorInput unset = sampleInput(-1);
+    QString error;
+    const auto plan = SpendingAdvisor::parseResponse(
+        response(planJson(QJsonArray{rec("Groceries", 1000000000.0)}, 1000000000.0)), unset, &error);
+    REQUIRE_MESSAGE(plan.has_value(), error.toStdString());
+    CHECK(plan->recommendations.at(0).amountCents == 100000000000LL);
+}
+
 TEST_CASE("spending plan parse accepts a null error pointer on failure") {
     const auto plan = SpendingAdvisor::parseResponse("nope", sampleInput(), nullptr);
     CHECK_FALSE(plan.has_value());
@@ -446,4 +577,46 @@ TEST_CASE("apply spending plan with no recommendations sets nothing") {
     CHECK(w.controller.applySpendingPlan(plan, kToday) == 0);
     CHECK(w.model.budgets().size() == 1);
     CHECK(w.model.budgets().at(0).amountCents == 10000);
+}
+
+TEST_CASE("apply spending plan lowers budgets before raising others so monthly money is never exceeded") {
+    World w;
+    w.money(100000);  // $1,000.00 a month, no bills
+    w.budget("Groceries", 60000);
+    w.budget("Dining out", 40000);  // $1,000.00 budgeted: all of the money
+    // The plan lists the raise first. Raising Groceries to 800.00 before lowering Dining out
+    // would be $1,200.00 for a moment; the finished plan is $1,000.00.
+    const SpendingPlan plan = planOf({{"Groceries", 80000}, {"Dining out", 20000}});
+
+    CHECK(w.controller.applySpendingPlan(plan, kToday) == 2);
+
+    CHECK(w.display.decisions.empty());
+    CHECK(w.display.conflicts.empty());
+    const auto groceries = w.row("Groceries");
+    REQUIRE(groceries.has_value());
+    CHECK(groceries->budgeted == S("$800.00"));
+    const auto dining = w.row("Dining out");
+    REQUIRE(dining.has_value());
+    CHECK(dining->budgeted == S("$200.00"));
+    CHECK_FALSE(w.controller.resolveDecision(DecisionChoice::Left));  // no question is pending
+}
+
+TEST_CASE("apply spending plan lowers budgets before creating new ones so monthly money is never exceeded") {
+    World w;
+    w.money(100000);
+    w.budget("Groceries", 50000);
+    w.budget("Dining out", 40000);  // $900.00 budgeted
+    // A new Transport budget of 300.00 first would be $1,200.00; lowering Dining out first fits.
+    const SpendingPlan plan = planOf({{"Transport", 30000}, {"Dining out", 20000}});
+
+    CHECK(w.controller.applySpendingPlan(plan, kToday) == 2);
+
+    CHECK(w.display.decisions.empty());
+    const auto transport = w.row("Transport");
+    REQUIRE(transport.has_value());
+    CHECK(transport->budgeted == S("$300.00"));
+    const auto dining = w.row("Dining out");
+    REQUIRE(dining.has_value());
+    CHECK(dining->budgeted == S("$200.00"));
+    CHECK_FALSE(w.controller.resolveDecision(DecisionChoice::Left));  // no question is pending
 }
