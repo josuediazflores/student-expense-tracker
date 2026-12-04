@@ -120,8 +120,6 @@ QPushButton *AskSheet::addChoice(const QString &label, Role role) {
 
 void AskSheet::addContent(QWidget *widget) {
     widget->setParent(body_);
-    // Same reason as the choices: lay out by the real rect, not the macOS layout-item margins.
-    widget->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     content_->addWidget(widget);
     positionCard();
 }
