@@ -79,6 +79,11 @@ TEST_CASE("Delete all data: rules, switched-off built-in rules, folds and subscr
 
 TEST_CASE("Delete all data: exporting an empty app writes only the CSV header row") {
     CoverageDeleteSession s;
+    REQUIRE(s.controller.createBudget("Food", "100", QDate(2026, 12, 1), QDate(2026, 12, 31)));
+    REQUIRE(s.controller.addExpense("10", QDate(2026, 12, 3), "Groceries", {}));
+    QString error;
+    REQUIRE_MESSAGE(s.controller.deleteAllData(&error), error.toStdString());
+
     const QString out = s.tmp.path(QStringLiteral("empty.csv"));
     REQUIRE(s.controller.exportCsv(out));
 

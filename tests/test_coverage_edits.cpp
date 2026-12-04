@@ -1,5 +1,5 @@
-// Coverage for editing saved data through the controller: the quarter budget period's money
-// and dates, an expense's fields, and a budget after a rejected action are all written to the
+// Coverage for edits saved through the controller: the quarter budget period's money and dates,
+// an expense's fields, and budgets after a rejected create or update are all written to the
 // file and read back by a fresh app. Each case releases the first store before reopening.
 #include "doctest.h"
 
@@ -96,6 +96,7 @@ TEST_CASE("Budgets: a rejected create saves nothing, and a valid create afterwar
         CoverageMoneySession first(tmp.path());
         CHECK_FALSE(first.controller.createBudget("Food", "abc", QDate(2027, 6, 1), QDate(2027, 6, 30)));
         CHECK(first.model.budgets().isEmpty());
+        CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM budgets") == 0);
         CHECK(first.controller.createBudget("Food", "100", QDate(2027, 6, 1), QDate(2027, 6, 30)));
     }
     const BudgetModel reloaded = reopen(tmp.path());
@@ -110,10 +111,10 @@ TEST_CASE("Budgets: an update with a negative amount is refused, and a valid upd
         CoverageMoneySession first(tmp.path());
         REQUIRE(first.controller.createBudget("Food", "100", QDate(2027, 6, 1), QDate(2027, 6, 30)));
         REQUIRE(first.controller.createBudget("Fun", "50", QDate(2027, 7, 1), QDate(2027, 7, 31)));
-        const qsizetype beforeCount = first.model.budgets().size();
-        // A negative amount is refused and changes nothing.
+        // A negative amount is refused and the saved amount stays the original, in memory and on disk.
         CHECK_FALSE(first.controller.updateBudget(0, "Food", "-5", QDate(2027, 6, 1), QDate(2027, 6, 30)));
-        CHECK(first.model.budgets().size() == beforeCount);
+        CHECK(first.model.budgets().at(0).amountCents == 10000);
+        CHECK(rawInt(tmp.path(), "SELECT amount_cents FROM budgets WHERE category = 'Food'") == 10000);
         CHECK(first.controller.updateBudget(0, "Food", "120", QDate(2027, 6, 1), QDate(2027, 6, 30)));
     }
     CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM budgets") == 2);
