@@ -677,7 +677,7 @@ TEST_CASE("editing the current quarter fills the form with its own values") {
     CHECK(f.setAside == "150.00");
     CHECK(f.start == d(2027, 1, 4));
     CHECK(f.end == d(2027, 3, 19));
-    CHECK(f.plans.size() == 5);
+    CHECK(f.plans.size() == 7); // six presets then Custom (Grad and Law added)
 }
 
 namespace {
