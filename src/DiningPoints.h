@@ -15,7 +15,7 @@ enum class DiningStatus { OnTrack, Watch, Over };
 
 constexpr qsizetype maxDiningPlaceLength = 40;
 constexpr qsizetype maxDiningQuarterNameLength = 40;
-constexpr qint64 kDiningCarryCapCents = 10000;   // 100 points carry into the next quarter
+constexpr qint64 kDiningCarryCapCents = 10000;   // 100 points carry into the next term
 constexpr int kDiningPaceWarmupDays = 3;         // your pace is hidden while daysElapsed <= this
 constexpr int kDiningOverDaysEarly = 3;          // Over: runs out more than this many days early
 constexpr int kDiningWatchDays = 7;              // Watch: more than this many days of SCU pace behind
@@ -61,8 +61,12 @@ qint64 diningBalanceCents(const DiningQuarter &q, const QVector<DiningEntry> &en
 QVector<qint64> diningUnloggedCents(const DiningQuarter &q, const QVector<DiningEntry> &entries);
 // Dining Plus never expires: top-ups minus Dining Plus purchases; a Dining Plus BalanceUpdate resets it. Entries dated <= asOf.
 qint64 diningPlusBalanceCents(const QVector<DiningEntry> &entries, const QDate &asOf);
-// True when the name starts with "Fall" or "Winter" (any case) and the plan is Preferred, Basic,
-// Junior/Senior or Apartment: Grad, Law and Custom points are all lost.
+// The term a quarter's leftover points roll into, up to 100 of them: "Winter" after a Fall quarter
+// and "Spring" after a Winter one on Preferred, Basic, Junior/Senior, Apartment and Grad, and
+// "Spring" after a Law Fall semester. Names match by their start, in any case. Empty when every
+// point left at the end is lost: Spring, any Custom term, a Law term not named Fall, other names.
+std::optional<QString> diningCarryOverInto(const DiningQuarter &q);
+// True when diningCarryOverInto(q) names a term: some of the points left at the end carry over.
 bool diningQuarterCarriesOver(const DiningQuarter &q);
 // The carried points a quarter starting on newStart gets from previous: min(100 points, max(0, previous's balance at its end))
 // when previous carries over and newStart is 1..30 days after previous.end; otherwise empty.

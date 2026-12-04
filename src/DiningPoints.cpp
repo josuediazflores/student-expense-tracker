@@ -77,12 +77,23 @@ qint64 diningPlusBalanceCents(const QVector<DiningEntry> &entries, const QDate &
     return balance;
 }
 
-bool diningQuarterCarriesOver(const DiningQuarter &q) {
-    return (q.name.startsWith(QStringLiteral("Fall"), Qt::CaseInsensitive) ||
-            q.name.startsWith(QStringLiteral("Winter"), Qt::CaseInsensitive)) &&
-           (q.plan == QStringLiteral("Preferred") || q.plan == QStringLiteral("Basic") ||
-            q.plan == QStringLiteral("Junior/Senior") || q.plan == QStringLiteral("Apartment"));
+std::optional<QString> diningCarryOverInto(const DiningQuarter &q) {
+    const bool fall = q.name.startsWith(QStringLiteral("Fall"), Qt::CaseInsensitive);
+    const bool winter = q.name.startsWith(QStringLiteral("Winter"), Qt::CaseInsensitive);
+    if (q.plan == QStringLiteral("Law")) {
+        if (fall) return QStringLiteral("Spring");
+        return std::nullopt;
+    }
+    if (q.plan != QStringLiteral("Preferred") && q.plan != QStringLiteral("Basic") &&
+        q.plan != QStringLiteral("Junior/Senior") && q.plan != QStringLiteral("Apartment") &&
+        q.plan != QStringLiteral("Grad"))
+        return std::nullopt;
+    if (fall) return QStringLiteral("Winter");
+    if (winter) return QStringLiteral("Spring");
+    return std::nullopt;
 }
+
+bool diningQuarterCarriesOver(const DiningQuarter &q) { return diningCarryOverInto(q).has_value(); }
 
 std::optional<qint64> diningCarryOverCents(const DiningQuarter &previous,
                                            const QVector<DiningEntry> &entries,

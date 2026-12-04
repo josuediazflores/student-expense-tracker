@@ -160,7 +160,7 @@ QWidget *DiningSheets::makeSetupForm() {
     addLabeled(layout, QStringLiteral("Points for the quarter"), points_);
     carried_ = makeField(QStringLiteral("diningSetupCarried"), QStringLiteral("0.00"));
     addLabeled(layout, QStringLiteral("Carried over from last quarter"), carried_);
-    layout->addWidget(makeHint(QStringLiteral("Up to 100 points carry from Fall to Winter and Winter to Spring.")));
+    layout->addWidget(makeHint(QStringLiteral("Up to 100 points carry from Fall to Winter and Winter to Spring, and from the Law Fall semester to Spring.")));
     setAside_ = makeField(QStringLiteral("diningSetupSetAside"), QStringLiteral("0.00"));
     addLabeled(layout, QStringLiteral("Keep some points for later"), setAside_);
     layout->addWidget(makeHint(QStringLiteral("Optional. The daily pace leaves these out, like points you want for The Cellar Market at the end.")));

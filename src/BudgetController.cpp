@@ -1646,16 +1646,14 @@ DiningScreen BudgetController::diningScreen(const QDate &today) const {
 
     const qint64 lost = wholePoints(pace.pointsLostCents);
     if (lost >= 1 && today >= q.end.addDays(1 - kDiningHeadsUpDays)) {
-        // Only Fall and Winter carry over: Fall into Winter, Winter into Spring.
-        const QString next = q.name.startsWith(QStringLiteral("Fall"), Qt::CaseInsensitive)
-                                 ? QStringLiteral("Winter")
-                                 : QStringLiteral("Spring");
+        // The term the points roll into comes from the dining rule; empty means every point is lost.
+        const std::optional<QString> into = diningCarryOverInto(q);
         screen.headsUp =
-            pace.carriesOver
+            into
                 ? QStringLiteral("About %1 won't carry over. Up to %2 roll into %3; the rest are lost.")
                       .arg(pointCount(lost))
                       .arg(kDiningCarryCapCents / 100)
-                      .arg(next)
+                      .arg(*into)
                 : QStringLiteral("All points left after %1 are lost. At this pace that's %2, about $%3.")
                       .arg(monthDay(q.end), pointCount(lost),
                            QLocale(QLocale::English, QLocale::UnitedStates).toString(lost));
