@@ -466,6 +466,9 @@ TEST_CASE("after the quarter ends the page says so, warns about the loss, and of
 
     CHECK(s.pointsLeft == "417.00");
     CHECK(s.safePace == "Fall 2026 ended Dec 11.");
+    // Round 2: after the end there is no pace and no projection, only the points, the heads-up and the next quarter.
+    CHECK(s.yourPace.isEmpty());
+    CHECK(s.projection.isEmpty());
     CHECK(s.statusText == "On track");
     CHECK(s.headsUp == "About 317 points won't carry over. Up to 100 roll into Winter; the rest are lost.");
     CHECK(s.nextQuarter == "Set up Winter 2027");
@@ -475,10 +478,12 @@ TEST_CASE("after the quarter ends the page says so, warns about the loss, and of
     addQuarter(spr.model, spring());
     const DiningScreen t = screenOf(spr.model, d(2027, 6, 12));
     CHECK(t.safePace == "Spring 2027 ended Jun 10.");
+    CHECK(t.yourPace.isEmpty());
+    CHECK(t.projection.isEmpty());
     CHECK(t.nextQuarter == "Set up next quarter");
 }
 
-TEST_CASE("the current quarter is the one holding today, else the latest ended, else the next to start") {
+TEST_CASE("the current quarter is the one holding today, else the earliest upcoming, else the latest ended") {
     Wired w;
     addQuarter(w.model, winter());  // added out of date order on purpose
     addQuarter(w.model, fall());
@@ -487,10 +492,11 @@ TEST_CASE("the current quarter is the one holding today, else the latest ended, 
     CHECK(screenOf(w.model, kFeb2).title.startsWith("Winter 2027"));
     CHECK(screenOf(w.model, d(2027, 1, 4)).title.startsWith("Winter 2027"));
     CHECK(screenOf(w.model, d(2027, 3, 19)).title.startsWith("Winter 2027"));
-    // A break between two quarters: the one that just ended, not the one that is coming.
+    // A break between two quarters: the earliest upcoming one (Winter, not Spring), not the one that just ended.
+    // Round 2 changed this: it used to be Fall, the quarter that just ended.
     const DiningScreen gap = screenOf(w.model, d(2026, 12, 20));
-    CHECK(gap.title.startsWith("Fall 2026"));
-    CHECK(gap.safePace == "Fall 2026 ended Dec 11.");
+    CHECK(gap.title.startsWith("Winter 2027"));
+    CHECK(gap.safePace == "Winter 2027 starts Mon, Jan 4.");
     // Before all of them: the first to start.
     const DiningScreen before = screenOf(w.model, d(2026, 8, 1));
     CHECK(before.title.startsWith("Fall 2026"));
@@ -499,6 +505,76 @@ TEST_CASE("the current quarter is the one holding today, else the latest ended, 
     const DiningScreen after = screenOf(w.model, d(2027, 7, 1));
     CHECK(after.title.startsWith("Spring 2027"));
     CHECK(after.safePace == "Spring 2027 ended Jun 10.");
+}
+
+TEST_CASE("during the break after Fall, a saved Winter is shown and nothing asks to set it up again") {
+    // Fall (ended Dec 11) and Winter (starts Jan 4) are both saved; today Dec 15 is in the break.
+    // Winter is upcoming, so it is the shown quarter: no next-quarter prompt, and the Home card says when it starts.
+    Wired w;
+    addQuarter(w.model, fall());
+    addQuarter(w.model, winter());
+    const DiningScreen s = screenOf(w.model, d(2026, 12, 15));
+
+    CHECK(s.title == "Winter 2027" + kDot + "Preferred");
+    CHECK(s.safePace == "Winter 2027 starts Mon, Jan 4.");
+    CHECK(s.nextQuarter.isEmpty());
+    CHECK(homeOf(w.model, d(2026, 12, 15)).dining.line == "Starts Mon, Jan 4");
+
+    // With only Fall saved, Fall stays the shown quarter and the prompt is still there.
+    Wired onlyFall;
+    addQuarter(onlyFall.model, fall());
+    CHECK(screenOf(onlyFall.model, d(2026, 12, 15)).nextQuarter == "Set up Winter 2027");
+}
+
+TEST_CASE("the screen carries the shown quarter's start and end dates, invalid with no quarter") {
+    Wired w;
+    addQuarter(w.model, fall());
+    addQuarter(w.model, winter());
+
+    const DiningScreen inWinter = screenOf(w.model, kFeb2);
+    CHECK(inWinter.start == d(2027, 1, 4));
+    CHECK(inWinter.end == d(2027, 3, 19));
+
+    // The break with Winter saved shows Winter's dates.
+    const DiningScreen gap = screenOf(w.model, d(2026, 12, 15));
+    CHECK(gap.start == d(2027, 1, 4));
+    CHECK(gap.end == d(2027, 3, 19));
+
+    // An ended quarter with nothing upcoming still shows its own dates.
+    Wired ended;
+    addQuarter(ended.model, fall());
+    const DiningScreen afterFall = screenOf(ended.model, d(2026, 12, 15));
+    CHECK(afterFall.start == d(2026, 9, 21));
+    CHECK(afterFall.end == d(2026, 12, 11));
+
+    Wired none;
+    const DiningScreen empty = screenOf(none.model, kFeb2);
+    CHECK_FALSE(empty.start.isValid());
+    CHECK_FALSE(empty.end.isValid());
+}
+
+TEST_CASE("with fewer than 7 days left the weekly figure is dropped, with exactly 7 it stays") {
+    // Fall ends Dec 11, both ends counted. Fall is 2617.00 = 261700.
+    // 2 days left (Dec 10, 11): 251700 used, balance 100.00, 10000 / 2 = 50.00 a day, no week.
+    Wired two;
+    addQuarter(two.model, fall());
+    addPurchase(two.model, d(2026, 10, 1), 251700);
+    const DiningScreen s2 = screenOf(two.model, d(2026, 12, 10));
+    CHECK(s2.pointsLeft == "100.00");
+    CHECK(s2.safePace == "That's 50.00 a day until finals end Dec 11.");
+
+    // 6 days left (Dec 6..11): 201700 used, balance 600.00, 60000 / 6 = 100.00 a day, still no week.
+    Wired six;
+    addQuarter(six.model, fall());
+    addPurchase(six.model, d(2026, 10, 1), 201700);
+    CHECK(screenOf(six.model, d(2026, 12, 6)).safePace == "That's 100.00 a day until finals end Dec 11.");
+
+    // 7 days left (Dec 5..11): 191700 used, balance 700.00, 70000 / 7 = 100.00 a day, x7 = 700.00 a week.
+    Wired seven;
+    addQuarter(seven.model, fall());
+    addPurchase(seven.model, d(2026, 10, 1), 191700);
+    CHECK(screenOf(seven.model, d(2026, 12, 5)).safePace ==
+          "That's 100.00 a day, or 700.00 a week, until finals end Dec 11.");
 }
 
 TEST_CASE("with no quarter the screen says there is none") {
@@ -535,6 +611,20 @@ TEST_CASE("the Quarter card shows the heading, points, weekly pace and status") 
     CHECK(card.status == BudgetStatus::OnTrack);
     CHECK(card.statusText == "On track");
     CHECK_FALSE(card.negative);
+}
+
+TEST_CASE("the card's line drops the week with fewer than 7 days left and keeps it with exactly 7") {
+    // Same balances as the screen test above: 2 days left (Dec 10) is 100.00 / 2 = 50.00 a day;
+    // 7 days left (Dec 5) is 700.00 / 7 = 100.00 a day, x7 = 700.00 a week.
+    Wired two;
+    addQuarter(two.model, fall());
+    addPurchase(two.model, d(2026, 10, 1), 251700);
+    CHECK(homeOf(two.model, d(2026, 12, 10)).dining.line == "50.00 a day until Dec 11");
+
+    Wired seven;
+    addQuarter(seven.model, fall());
+    addPurchase(seven.model, d(2026, 10, 1), 191700);
+    CHECK(homeOf(seven.model, d(2026, 12, 5)).dining.line == "700.00 a week until Dec 11");
 }
 
 TEST_CASE("the card's line before the start and after the end") {
