@@ -3,6 +3,7 @@
 
 #include "BudgetPageStack.h"
 #include "ExpenseSheet.h"
+#include "ImportSheet.h"
 #include "RulesPage.h"
 #include "SpendingWidgets.h"
 #include "TransactionDetailPage.h"
@@ -180,6 +181,11 @@ TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack
     rulesButton_->setAccessibleName(QStringLiteral("Category rules"));
     rulesButton_->setMinimumHeight(44);
     header->addWidget(rulesButton_);
+    importButton_ = makeButton(QStringLiteral("Import"));
+    importButton_->setObjectName(QStringLiteral("transactionImportButton"));
+    importButton_->setAccessibleName(QStringLiteral("Import expenses from a CSV file"));
+    importButton_->setMinimumHeight(44);
+    header->addWidget(importButton_);
     layout->addLayout(header);
 
     filterChips_ = new QToolBar;
@@ -241,6 +247,9 @@ TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack
     filterSheet_ = new ExpenseSheet(pages, makeFilterForm(), sheetHost,
                                     QStringLiteral("Filter transactions"));
     filterSheet_->setObjectName(QStringLiteral("transactionFilterSheet"));
+    importForm_ = makeImportForm();
+    importSheet_ = new ExpenseSheet(pages, importForm_, sheetHost, QStringLiteral("Import expenses"));
+    importSheet_->setObjectName(QStringLiteral("transactionImportSheet"));
 
     connect(search_, &QLineEdit::textChanged, this, [this](const QString &text) {
         filter_.query = text;
@@ -249,6 +258,7 @@ TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack
     });
     connect(filtersButton_, &QPushButton::clicked, this, &TransactionsPage::openFilterSheet);
     connect(rulesButton_, &QPushButton::clicked, this, [this] { rules_->open(rulesButton_); });
+    connect(importButton_, &QPushButton::clicked, this, &TransactionsPage::chooseImportFile);
     connect(emptyClear_, &QPushButton::clicked, this, [this] {
         clearFilters(true);
         search_->setFocus();
@@ -367,7 +377,7 @@ bool TransactionsPage::showMessage(const QString &text, bool isError) {
 }
 
 QList<ExpenseSheet *> TransactionsPage::sheets() const {
-    return QList<ExpenseSheet *>{filterSheet_} + detail_->sheets() + rules_->sheets();
+    return QList<ExpenseSheet *>{filterSheet_, importSheet_} + detail_->sheets() + rules_->sheets();
 }
 
 QWidget *TransactionsPage::makeMonthCard(const TransactionMonth &month) {
@@ -592,4 +602,63 @@ void TransactionsPage::clearFilters(bool clearSearch) {
     if (!clearSearch) cleared.query = filter_.query;
     openWith(cleared);
     filterSheet_->dismiss();
+}
+
+ImportSheet *TransactionsPage::makeImportForm() {
+    auto *form = new ImportSheet;
+    form->onCancel = [this] { importSheet_->dismiss(); };
+    form->onColumnsChosen = [this](const CsvColumns &columns) {
+        // The file's path travels in the preview the sheet is showing.
+        const ImportPreview preview =
+            controller_.previewCsvImport(importForm_->editedPreview().path, columns);
+        importForm_->showPreview(preview);
+        importSheet_->positionPanel();
+        if (auto *confirm = importForm_->findChild<QPushButton *>(QStringLiteral("importConfirm")))
+            confirm->setFocus();
+    };
+    form->onImport = [this](const ImportPreview &preview) {
+        const ImportResult result = controller_.importCsvRows(preview, QDate::currentDate());
+        importSheet_->dismiss();
+        // A failed import says why on the page's own message line and has no summary.
+        if (!result.message.isEmpty()) showImportSummary(result);
+    };
+    return form;
+}
+
+void TransactionsPage::chooseImportFile() {
+    QFileDialog dialog(this, QStringLiteral("Import CSV"));
+    dialog.setAcceptMode(QFileDialog::AcceptOpen);
+    dialog.setFileMode(QFileDialog::ExistingFile);
+    dialog.setNameFilter(QStringLiteral("CSV files (*.csv)"));
+    dialog.setDirectory(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
+    if (dialog.exec() != QDialog::Accepted) return;
+    importFile(dialog.selectedFiles().constFirst());
+}
+
+void TransactionsPage::importFile(const QString &path) {
+    const ImportPreview preview = controller_.previewCsvImport(path);
+    if (!preview.error.isEmpty()) {
+        setInlineMessage(feedback_, preview.error, true);
+        return;
+    }
+    clearMessage();
+    importForm_->setDark(appearanceIsDark());
+    importForm_->showPreview(preview);
+    const QString firstField = preview.needsColumns ? QStringLiteral("importColumnsContinue")
+                               : !preview.rows.isEmpty() ? QStringLiteral("importConfirm")
+                                                         : QStringLiteral("importSheetCancel");
+    importSheet_->open(importButton_, importForm_->findChild<QPushButton *>(firstField));
+}
+
+void TransactionsPage::showImportSummary(const ImportResult &result) {
+    AskSheet sheet(this, QStringLiteral("Import done"), result.message,
+                   result.added > 0 ? QStringLiteral("Tagged %1.").arg(result.tag) : QString());
+    sheet.setAnimated(sheetsAnimate(*this));
+    auto *done = sheet.addChoice(QStringLiteral("Done"), AskSheet::Role::Primary);
+    QPushButton *undo = result.canUndo ? sheet.addChoice(QStringLiteral("Undo import"),
+                                                         AskSheet::Role::Destructive)
+                                       : nullptr;
+    sheet.setDefaultChoice(done);
+    const QPushButton *clicked = sheet.ask();
+    if (undo && clicked == undo) controller_.undoLastImport();
 }

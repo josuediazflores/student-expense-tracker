@@ -1,12 +1,13 @@
 #pragma once
 
 // The Transactions tab: every expense by month, with search and a filter sheet. Tapping one
-// opens its detail page; the header opens the Rules page.
+// opens its detail page; the header opens the Rules page and the CSV import.
 
 #include "Theme.h"
 
 class BudgetPageStack;
 class ExpenseSheet;
+class ImportSheet;
 class RulesPage;
 class QToolBar;
 class TransactionDetailPage;
@@ -92,6 +93,10 @@ public:
     bool showMessage(const QString &text, bool isError);
     // Drops the list's last message: it described an action, not what the list shows now.
     void clearMessage();
+    // Reads a bank's CSV file and opens the import sheet over the list: Match the columns
+    // when the layout is unknown, else the new expenses. The Import button calls it after the
+    // file picker.
+    void importFile(const QString &path);
     // Every sheet the page and its detail and Rules pages can open, for the window to dock
     // when it is resized.
     QList<ExpenseSheet *> sheets() const;
@@ -106,6 +111,10 @@ private:
     TransactionFilter filterFromForm() const;
     void applyFilterForm();
     void clearFilters(bool clearSearch);
+    ImportSheet *makeImportForm();
+    void chooseImportFile();
+    // The one summary after an import, with Undo import while the import can still be undone.
+    void showImportSummary(const ImportResult &result);
     QWidget *makeMonthCard(const TransactionMonth &month);
     QWidget *makeRow(const TransactionRow &row);
 
@@ -116,6 +125,7 @@ private:
     QLineEdit *search_;
     QPushButton *filtersButton_;
     QPushButton *rulesButton_;
+    QPushButton *importButton_;
     QToolBar *filterChips_;
     QLabel *feedback_;
     QLabel *error_;
@@ -141,4 +151,7 @@ private:
     QLineEdit *maxAmount_;
     QLabel *filterError_;
     QPushButton *applyFilters_;
+
+    ExpenseSheet *importSheet_;
+    ImportSheet *importForm_;
 };
