@@ -1,6 +1,4 @@
-// Home: what can be spent today and this week, the graphs, bills coming up, recent expenses and
-// the budgets closest to their limit. Each card only summarizes; its link opens the tab with
-// the details.
+// Home shows spending allowances, charts, upcoming bills, and the budgets closest to their limit.
 #include "BudgetView.h"
 
 #include "AlertBanner.h"
@@ -11,7 +9,6 @@
 #include "DiningSheets.h"
 #include "ExpenseSheet.h"
 #include "SpendingPage.h"
-#include "SpendingWidgets.h"
 #include "Theme.h"
 
 namespace {
@@ -57,34 +54,55 @@ QWidget *BudgetView::makeHomePage() {
     alertBanner_ = new AlertBanner;
     layout->addWidget(alertBanner_);
 
-    // The hero: each amount first and large with its muted caption under it. Today's block is
-    // the big one; the week's follows, stacked so a 42 pt amount has the card's full width.
+    // Keep each spending amount directly beside its time period.
     auto *balanceCard = new QWidget;
     balanceCard->setObjectName(QStringLiteral("balanceCard"));
     auto *balance = new QVBoxLayout(balanceCard);
     balance->setContentsMargins(20, 16, 20, 18);
-    balance->setSpacing(4);
-    heroHeading_ = makeLabel({}, 13, false, true);
+    balance->setSpacing(8);
+    heroHeading_ = makeRowLabel({}, 17, true, false);
     heroHeading_->setObjectName(QStringLiteral("homeHeroHeading"));
-    heroAmount_ = makeLabel({}, 42, true);
-    heroAmount_->setObjectName(QStringLiteral("homeHeroAmount"));
-    heroDetail_ = makeLabel({}, 12, false, true);
-    heroDetail_->setObjectName(QStringLiteral("homeHeroDetail"));
-    weekHeading_ = makeLabel({}, 12, false, true);
-    weekHeading_->setObjectName(QStringLiteral("homeWeekHeading"));
-    weekAmount_ = makeLabel({}, 26, true);
-    weekAmount_->setObjectName(QStringLiteral("homeWeekAmount"));
-    for (QLabel *label : {heroHeading_, heroDetail_, weekHeading_}) label->setWordWrap(true);
-    balance->addWidget(heroAmount_);
     balance->addWidget(heroHeading_);
-    balance->addWidget(heroDetail_);
-    balance->addSpacing(14);
-    balance->addWidget(weekAmount_);
-    balance->addWidget(weekHeading_);
+
+    auto *today = new QHBoxLayout;
+    today->setSpacing(12);
+    auto *todayText = new QVBoxLayout;
+    todayText->setSpacing(3);
+    todayHeading_ = makeRowLabel(QStringLiteral("Today"), 14, true, false);
+    todayHeading_->setObjectName(QStringLiteral("homeTodayHeading"));
+    heroDetail_ = makeRowLabel({}, 12, false, true);
+    heroDetail_->setObjectName(QStringLiteral("homeHeroDetail"));
+    todayText->addWidget(todayHeading_);
+    todayText->addWidget(heroDetail_);
+    today->addLayout(todayText, 1);
+    heroAmount_ = makeRowLabel({}, 32, true, false);
+    heroAmount_->setObjectName(QStringLiteral("homeHeroAmount"));
+    heroAmount_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    today->addWidget(heroAmount_);
+    balance->addLayout(today);
+
+    weekAllowanceRow_ = new QWidget;
+    auto *week = new QHBoxLayout(weekAllowanceRow_);
+    week->setContentsMargins(0, 0, 0, 0);
+    week->setSpacing(12);
+    auto *weekText = new QVBoxLayout;
+    weekText->setSpacing(3);
+    auto *weekHeading = makeRowLabel(QStringLiteral("This week"), 14, true, false);
+    weekHeading->setObjectName(QStringLiteral("homeWeekHeading"));
+    weekPeriod_ = makeRowLabel({}, 12, false, true);
+    weekPeriod_->setObjectName(QStringLiteral("homeWeekPeriod"));
+    weekText->addWidget(weekHeading);
+    weekText->addWidget(weekPeriod_);
+    week->addLayout(weekText, 1);
+    weekAmount_ = makeRowLabel({}, 26, true, false);
+    weekAmount_->setObjectName(QStringLiteral("homeWeekAmount"));
+    weekAmount_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    week->addWidget(weekAmount_);
+    balance->addWidget(weekAllowanceRow_);
     layout->addWidget(balanceCard);
     layout->addWidget(makeHomeDiningCard());
 
-    // The graph card: pace, weekly spending, the category ring, and monthly money against
+    // The graph card: weekly spending, pace, the category ring, and monthly money against
     // expenses, one at a time.
     auto *graphCard = new QWidget;
     graphCard->setObjectName(QStringLiteral("graphCard"));
@@ -99,25 +117,8 @@ QWidget *BudgetView::makeHomePage() {
     connect(graphLink, &QPushButton::clicked, this, [this] { openSpendingMonth(-1); });
     graphLayout->addWidget(graphLink, 0, Qt::AlignRight);
 
-    // Graph 1: this month's spending against the budgeted pace.
-    auto *pace = new QWidget;
-    auto *paceLayout = new QVBoxLayout(pace);
-    paceLayout->setContentsMargins(0, 0, 0, 0);
-    paceLayout->setSpacing(6);
-    homePaceSummary_ = makeLabel(QString(), 11, false, true);
-    homePaceSummary_->setObjectName(QStringLiteral("homePaceSummary"));
-    homePaceSummary_->setWordWrap(true);
-    paceLayout->addWidget(homePaceSummary_);
-    homePace_ = new LineChart;
-    homePace_->setObjectName(QStringLiteral("homePaceChart"));
-    // The line has no parts of its own to tap, so a tap anywhere on it opens Spending. Installed
-    // before the carousel adds the graph, so a swipe is the carousel's and never reaches here.
-    homePace_->installEventFilter(this);
-    paceLayout->addWidget(homePace_);
-    paceLayout->addStretch(1);
-    homeGraphs_->addChart(QStringLiteral("month-pace"), QStringLiteral("Pace this month"), pace);
-
-    // Graph 2: the past four weeks. A bar opens that week on Spending.
+    // Add Weekly spending first so it opens when no chart is starred.
+    // A bar opens that week on Spending.
     auto *weekly = new QWidget;
     weekly->setObjectName(QStringLiteral("weeklySpending"));
     auto *weeklyLayout = new QVBoxLayout(weekly);
@@ -143,6 +144,24 @@ QWidget *BudgetView::makeHomePage() {
         openSpendingWeek(homeWeekStarts_.at(i));
     });
     homeGraphs_->addChart(QStringLiteral("weekly-spending"), QStringLiteral("Weekly spending"), weekly);
+
+    // Graph 2: this month's spending against the budgeted pace.
+    auto *pace = new QWidget;
+    auto *paceLayout = new QVBoxLayout(pace);
+    paceLayout->setContentsMargins(0, 0, 0, 0);
+    paceLayout->setSpacing(6);
+    homePaceSummary_ = makeLabel(QString(), 11, false, true);
+    homePaceSummary_->setObjectName(QStringLiteral("homePaceSummary"));
+    homePaceSummary_->setWordWrap(true);
+    paceLayout->addWidget(homePaceSummary_);
+    homePace_ = new LineChart;
+    homePace_->setObjectName(QStringLiteral("homePaceChart"));
+    // The line has no parts of its own to tap, so a tap anywhere on it opens Spending. Installed
+    // before the carousel adds the graph, so a swipe is the carousel's and never reaches here.
+    homePace_->installEventFilter(this);
+    paceLayout->addWidget(homePace_);
+    paceLayout->addStretch(1);
+    homeGraphs_->addChart(QStringLiteral("month-pace"), QStringLiteral("Pace this month"), pace);
 
     // Graph 3: this month by category, with what the colors of the top three mean.
     // "Monthly money vs. expenses" joins when there is monthly money.
@@ -189,19 +208,6 @@ QWidget *BudgetView::makeHomePage() {
     upcoming->addWidget(homeUpcomingEmpty_);
     connect(upcomingLink, &QPushButton::clicked, this, [this] { tabs_->setCurrentIndex(budgetsTab_); });
 
-    // Recent: the latest five expenses; a row opens Transactions.
-    auto *recentCard = new QWidget;
-    recentExpensesAction_ = new QPushButton;
-    recentExpensesAction_->setObjectName(QStringLiteral("recentExpensesAction"));
-    recentExpensesAction_->setFlat(true);
-    auto *recent = makeHomeCard(recentCard, QStringLiteral("homeRecentCard"),
-                                QStringLiteral("Recent transactions"), recentExpensesAction_);
-    homeRecentRows_ = new QVBoxLayout;
-    homeRecentRows_->setSpacing(0);
-    recent->addLayout(homeRecentRows_);
-    recentExpensesEmpty_ = makeLabel(QStringLiteral("No expenses yet."), 12, false, true);
-    recent->addWidget(recentExpensesEmpty_);
-
     // Budgets: the three closest to their limit; a row opens that budget from the Budgets tab.
     auto *budgetCard = new QWidget;
     auto *budgetLink = makeHomeLink(QStringLiteral("homeBudgetLink"), QStringLiteral("View all"),
@@ -231,14 +237,8 @@ QWidget *BudgetView::makeHomePage() {
     leftCards->setSpacing(12);
     leftCards->addWidget(graphCard);
     leftCards->addWidget(upcomingCard);
-    auto *right = new QWidget;
-    auto *rightCards = new QVBoxLayout(right);
-    rightCards->setContentsMargins(0, 0, 0, 0);
-    rightCards->setSpacing(12);
-    rightCards->addWidget(recentCard);
-    rightCards->addWidget(budgetCard);
     homeColumns_->addWidget(left, 6, Qt::AlignTop);
-    homeColumns_->addWidget(right, 5, Qt::AlignTop);
+    homeColumns_->addWidget(budgetCard, 5, Qt::AlignTop);
     layout->addLayout(homeColumns_);
     layout->addStretch(1);
     scroll->setWidget(page);
@@ -260,23 +260,23 @@ QWidget *BudgetView::makeHomeDiningCard() {
     homeDiningQuarter_->setProperty("pageBack", true);
     homeDiningQuarter_->setCursor(Qt::PointingHandCursor);
     homeDiningQuarter_->setAccessibleDescription(QStringLiteral("Open dining points."));
-    // The heading keeps the full width; the badge sits beside the amount.
+    // Put the status beside the heading so the balance has its own line.
     auto *quarter = new QVBoxLayout(homeDiningQuarter_);
     quarter->setContentsMargins(2, 4, 2, 4);
-    quarter->setSpacing(2);
-    homeDiningHeading_ = makeRowLabel({}, 13, true, false);
+    quarter->setSpacing(4);
+    auto *heading = new QHBoxLayout;
+    heading->setSpacing(10);
+    homeDiningHeading_ = makeRowLabel({}, 17, true, false);
     homeDiningHeading_->setObjectName(QStringLiteral("homeDiningHeading"));
-    homeDiningAmount_ = makeLabel({}, 22, true);
-    homeDiningAmount_->setObjectName(QStringLiteral("homeDiningAmount"));
-    homeDiningLine_ = makeRowLabel({}, 11, false, true);
-    homeDiningLine_->setObjectName(QStringLiteral("homeDiningLine"));
-    quarter->addWidget(homeDiningHeading_);
-    auto *amountRow = new QHBoxLayout;
-    amountRow->setSpacing(10);
-    amountRow->addWidget(homeDiningAmount_, 1);
+    heading->addWidget(homeDiningHeading_, 1);
     homeDiningStatus_ = new QHBoxLayout;
-    amountRow->addLayout(homeDiningStatus_);
-    quarter->addLayout(amountRow);
+    heading->addLayout(homeDiningStatus_);
+    quarter->addLayout(heading);
+    homeDiningAmount_ = makeRowLabel({}, 32, true, false);
+    homeDiningAmount_->setObjectName(QStringLiteral("homeDiningAmount"));
+    quarter->addWidget(homeDiningAmount_);
+    homeDiningLine_ = makeRowLabel({}, 12, false, true);
+    homeDiningLine_->setObjectName(QStringLiteral("homeDiningLine"));
     quarter->addWidget(homeDiningLine_);
     for (auto *child : homeDiningQuarter_->findChildren<QWidget *>())
         child->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -318,7 +318,7 @@ void BudgetView::showHomeDining(const DiningCard &dining) {
     homeDiningQuarter_->setVisible(hasQuarter);
     homeDiningPrompt_->setVisible(dining.state == DiningCard::State::Prompt);
     if (!hasQuarter) return;
-    setUnbrokenDate(homeDiningHeading_, dining.heading);
+    homeDiningHeading_->setText(dining.heading);
     homeDiningAmount_->setText(dining.amount);
     setLabelNegative(homeDiningAmount_, dining.negative);
     homeDiningLine_->setText(dining.line);
@@ -358,46 +358,6 @@ QWidget *BudgetView::makeUpcomingRow(const UpcomingBillRow &bill) {
     return row;
 }
 
-QWidget *BudgetView::makeRecentRow(const TransactionRow &expense) {
-    // The Transactions page's row: a list row with no button fill, inside a divider.
-    auto *container = new QWidget;
-    container->setProperty("recentExpenseRow", true);
-    auto *outer = new QVBoxLayout(container);
-    outer->setContentsMargins(0, 0, 0, 0);
-    auto *button = new BudgetCard;
-    button->setObjectName(QStringLiteral("homeRecentRow"));
-    button->setProperty("pageBack", true);
-    button->setCursor(Qt::PointingHandCursor);
-    button->setAccessibleName(QStringLiteral("%1, %2, %3, %4")
-                                  .arg(expense.title, expense.category, expense.date, expense.amount));
-    button->setAccessibleDescription(QStringLiteral("Open Transactions."));
-    auto *line = new QHBoxLayout(button);
-    line->setContentsMargins(2, 8, 2, 8);
-    line->setSpacing(10);
-    auto *glyph = new CategoryGlyph;
-    glyph->setIcon(category_->itemIcon(category_->findText(expense.category)));
-    line->addWidget(glyph);
-    auto *text = new QVBoxLayout;
-    text->setSpacing(2);
-    auto *title = new ElidedLabel(expense.title);
-    QFont titleFont = title->font();
-    titleFont.setPointSize(12);
-    title->setFont(titleFont);
-    text->addWidget(title);
-    text->addWidget(makeRowLabel(QStringLiteral("%1 · %2").arg(expense.category, expense.date), 11, false, true));
-    line->addLayout(text, 1);
-    auto *amount = makeRowLabel(expense.amount, 12, true, false);
-    amount->setWordWrap(false);
-    amount->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    line->addWidget(amount);
-    outer->addWidget(button);
-    container->setMinimumHeight(qMax(44, line->minimumSize().height()));
-    for (auto *child : button->findChildren<QWidget *>())
-        child->setAttribute(Qt::WA_TransparentForMouseEvents);
-    connect(button, &QPushButton::clicked, this, [this] { openTransactions({}); });
-    return container;
-}
-
 QPushButton *BudgetView::makeHomeBudgetRow(const BudgetMonthRow &row, bool dark, const QColor &track) {
     QPushButton *button = makeBudgetRow(row, category_->itemIcon(category_->findText(row.category)), dark, track);
     button->setObjectName(QStringLiteral("homeBudgetRow"));
@@ -412,15 +372,16 @@ QPushButton *BudgetView::makeHomeBudgetRow(const BudgetMonthRow &row, bool dark,
 void BudgetView::showHome(const BudgetScreen &screen) {
     const HomeScreen home = controller_.homeScreen(screen.asOf);
     homeToday_ = home.today;
-    setUnbrokenDate(heroHeading_, home.heroHeading);
+    heroHeading_->setText(home.heroHeading);
     heroAmount_->setText(home.heroAmount);
     heroDetail_->setText(home.heroDetail);
     heroDetail_->setVisible(!home.heroDetail.isEmpty());
     setLabelNegative(heroAmount_, home.heroNegative);
-    setUnbrokenDate(weekHeading_, home.weekHeading);
+    const bool hasActiveBudget = !home.weekPeriod.isEmpty();
+    todayHeading_->setVisible(hasActiveBudget);
+    setUnbrokenDate(weekPeriod_, home.weekPeriod);
     weekAmount_->setText(home.weekAmount);
-    weekHeading_->setVisible(!home.weekHeading.isEmpty());
-    weekAmount_->setVisible(!home.weekHeading.isEmpty());
+    weekAllowanceRow_->setVisible(hasActiveBudget);
 
     // Bills are left out of Home's ring: they cost the same every month and would hide the
     // categories. The Spending page has a switch for them.
@@ -542,18 +503,6 @@ void BudgetView::showHomeLists(const HomeScreen &home, const BudgetScreen &scree
                                     ? QStringLiteral("Nothing due in the next %1 days.").arg(home.upcomingDays)
                                     : QStringLiteral("No fixed bills yet."));
     homeUpcomingEmpty_->setVisible(home.upcoming.isEmpty());
-
-    clearRows(homeRecentRows_);
-    for (const TransactionRow &expense : home.recent) homeRecentRows_->addWidget(makeRecentRow(expense));
-    recentExpensesEmpty_->setVisible(home.recent.isEmpty());
-    const bool hasExpenses = !screen.expenses.isEmpty();
-    // Expenses can exist yet all be dated after today, so the card is empty but "View all" still applies.
-    recentExpensesEmpty_->setText(hasExpenses ? QStringLiteral("No expenses up to today.")
-                                              : QStringLiteral("No expenses yet."));
-    recentExpensesAction_->setText(hasExpenses ? QStringLiteral("View all")
-                                               : QStringLiteral("Log your first expense"));
-    recentExpensesAction_->setAccessibleName(hasExpenses ? QStringLiteral("View all transactions")
-                                                         : recentExpensesAction_->text());
 
     const bool dark = appearanceIsDark();
     clearRows(homeBudgetRows_);

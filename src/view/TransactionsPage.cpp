@@ -176,9 +176,8 @@ TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack
     filtersButton_->setObjectName(QStringLiteral("transactionFiltersButton"));
     filtersButton_->setMinimumHeight(44);
     header->addWidget(filtersButton_);
-    rulesButton_ = makeButton(QStringLiteral("Rules"));
+    rulesButton_ = makeButton(QStringLiteral("Category Rules"));
     rulesButton_->setObjectName(QStringLiteral("transactionRulesButton"));
-    rulesButton_->setAccessibleName(QStringLiteral("Category rules"));
     rulesButton_->setMinimumHeight(44);
     header->addWidget(rulesButton_);
     importButton_ = makeButton(QStringLiteral("Import"));

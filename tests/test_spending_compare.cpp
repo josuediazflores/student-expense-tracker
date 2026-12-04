@@ -330,7 +330,7 @@ TEST_CASE("Spending compare view: total spent is expenses plus the bills share a
     CHECK(day.net == money(moneyCents - 1000 - billsCents));
 }
 
-TEST_CASE("Spending compare view: a whole month with bills adds up and explains itself") {
+TEST_CASE("Spending compare view: a whole month adds expenses and bills") {
     BudgetModel model = withIncome(310000, {{QStringLiteral("Rent"), 62000}});
     spend(model, "40", QDate(2026, 12, 2), "Groceries");
     spend(model, "10", QDate(2026, 12, 8), "Transport");
@@ -341,13 +341,9 @@ TEST_CASE("Spending compare view: a whole month with bills adds up and explains 
     CHECK(screen.bills == QStringLiteral("$620.00"));
     CHECK(screen.totalSpent == QStringLiteral("$670.00"));
     CHECK(screen.net == QStringLiteral("$2,430.00"));
-    CHECK(screen.totalsNote ==
-          QStringLiteral("Monthly money is your $3,100.00 a month, shared out evenly by day. "
-                         "Bills are your fixed bills, shared out the same way. "
-                         "Left is monthly money minus expenses and bills."));
 }
 
-TEST_CASE("Spending compare view: leaving bills out empties bills and says so in the note") {
+TEST_CASE("Spending compare view: leaving bills out omits the bills amount") {
     BudgetModel model = withIncome(310000, {{QStringLiteral("Rent"), 62000}});
     spend(model, "40", QDate(2026, 12, 2), "Groceries");
     spend(model, "10", QDate(2026, 12, 8), "Transport");
@@ -358,30 +354,22 @@ TEST_CASE("Spending compare view: leaving bills out empties bills and says so in
     CHECK(screen.spend == QStringLiteral("$50.00"));
     CHECK(screen.totalSpent == screen.spend);
     CHECK(screen.net == QStringLiteral("$3,050.00"));
-    CHECK(screen.totalsNote ==
-          QStringLiteral("Monthly money is your $3,100.00 a month, shared out evenly by day. "
-                         "Bills are left out. "
-                         "Left is monthly money minus expenses."));
 }
 
-TEST_CASE("Spending compare view: monthly money without bills skips the bills sentence") {
+TEST_CASE("Spending compare view: monthly money without bills totals only expenses") {
     BudgetModel model = withIncome(310000);
     spend(model, "25", QDate(2026, 12, 2), "Groceries");
     BudgetController controller(model);
     const SpendingScreen screen = controller.spendingScreen(SpendingPeriod::Month, QDate(2026, 12, 15));
     CHECK(screen.bills.isEmpty());
     CHECK(screen.totalSpent == QStringLiteral("$25.00"));
-    CHECK(screen.totalsNote ==
-          QStringLiteral("Monthly money is your $3,100.00 a month, shared out evenly by day. "
-                         "Left is monthly money minus expenses."));
 }
 
-TEST_CASE("Spending compare view: no monthly money and no bills means no note and no bills line") {
+TEST_CASE("Spending compare view: no monthly money and no bills means no bills line") {
     BudgetModel model;
     spend(model, "25", QDate(2026, 12, 2), "Groceries");
     BudgetController controller(model);
     const SpendingScreen screen = controller.spendingScreen(SpendingPeriod::Month, QDate(2026, 12, 15));
-    CHECK(screen.totalsNote.isEmpty());
     CHECK(screen.bills.isEmpty());
     CHECK(screen.spend == QStringLiteral("$25.00"));
     CHECK(screen.totalSpent == screen.spend);

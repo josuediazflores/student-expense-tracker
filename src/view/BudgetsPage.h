@@ -1,8 +1,7 @@
 #pragma once
 
-// The Budgets tab: one month at a time, with its Summary, Monthly plan and Categories cards
-// and Add budget at the bottom. The overview and editor pages stay in BudgetsPage.cpp's
-// BudgetView methods; this page asks the window to open them.
+// The Budgets tab shows a selectable spending chart and a list for each month.
+// The overview and editor pages are built by BudgetView.
 
 #include "Theme.h"
 
@@ -34,7 +33,8 @@ private:
     QWidget *makePlanCard();
     QWidget *makeSubscriptionsCard();
     QWidget *makeCategoriesCard();
-    void fillSummary(const BudgetMonthScreen &screen, bool dark, const QColor &track);
+    void updateChartPicker(const QVariant &selection);
+    void fillSummary();
     void fillPlan(const BudgetMonthScreen &screen);
     void fillSubscriptions();
     void fillCategories(const BudgetMonthScreen &screen, bool dark, const QColor &track);
@@ -45,7 +45,11 @@ private:
     QDate currentMonth_;  // the first day of today's month at the last refresh
     QComboBox *icons_;  // never shown: the picker the glyph icons come from
     QLabel *title_;
+    BudgetMonthScreen monthScreen_;
 
+    QComboBox *chartPicker_;
+    QPushButton *chartPrevious_;
+    QPushButton *chartNext_;
     RingChart *ring_;
     QLabel *leftOf_;
     QLabel *pace_;

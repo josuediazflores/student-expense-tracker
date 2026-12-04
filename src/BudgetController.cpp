@@ -1025,23 +1025,6 @@ QString totalChangeText(const DecimalCents &difference, const QString &against) 
     return changeText(difference) + QStringLiteral(" than ") + against;
 }
 
-// What the totals card's rows mean, one sentence per fact that applies.
-QString totalsNote(const std::optional<qint64> &monthlyMoneyCents, bool hasBills, bool includeBills) {
-    QStringList sentences;
-    if (monthlyMoneyCents)
-        sentences << QStringLiteral("Monthly money is your %1 a month, shared out evenly by day.")
-                         .arg(formatMoney(DecimalCents(*monthlyMoneyCents)));
-    if (hasBills && includeBills)
-        sentences << (monthlyMoneyCents ? QStringLiteral("Bills are your fixed bills, shared out the same way.")
-                                        : QStringLiteral("Bills are your fixed bills, shared out evenly by day."));
-    else if (hasBills)
-        sentences << QStringLiteral("Bills are left out.");
-    if (monthlyMoneyCents)
-        sentences << (hasBills && includeBills ? QStringLiteral("Left is monthly money minus expenses and bills.")
-                                               : QStringLiteral("Left is monthly money minus expenses."));
-    return sentences.join(QLatin1Char(' '));
-}
-
 // Replaces the breakdown for an Average or vs. view. start is the period's first day, split
 // its spending by category, and currentTotal that split added up.
 void applyComparison(SpendingScreen &screen, const BudgetModel &model, const QDate &start,
@@ -1195,8 +1178,6 @@ SpendingScreen BudgetController::spendingScreen(SpendingPeriod period, const QDa
         screen.net = formatMoney(net);
         screen.netNegative = net.isNegative();
     }
-    screen.totalsNote = totalsNote(screen.hasIncome ? plan->monthlyMoneyCents : std::nullopt,
-                                   screen.hasBills, includeBills);
 
     const QVector<CategorySpend> split = spendByCategory(model_, from, to, includeBills);
     DecimalCents breakdown;
@@ -1467,6 +1448,15 @@ QString coversText(const Budget &budget) {
         .arg(budget.startDate.toString(format), budget.endDate.toString(format));
 }
 
+QString allowancePaceLine(const Budget &budget, const DecimalCents &spent, const QDate &today) {
+    const BudgetStanding standing{spent, QString(), QString(), false, 0, false};
+    const qint64 daysLeft = today.daysTo(budget.endDate) + 1;
+    return QStringLiteral("That's %1 for %2.")
+        .arg(perDay(dailyAllowanceCents(standing, budget, today)),
+             daysLeft == 1 ? QStringLiteral("today")
+                           : QStringLiteral("the next %1 days").arg(daysLeft));
+}
+
 QString monthPaceLine(const BudgetMonthSummary &summary, const QDate &today, bool overBudget) {
     if (summary.timing == MonthTiming::Past) return QStringLiteral("Final");
     if (summary.timing == MonthTiming::Future)
@@ -1476,12 +1466,7 @@ QString monthPaceLine(const BudgetMonthSummary &summary, const QDate &today, boo
 
     // The month as one budget, so the per-day figure follows the same rounding as a budget's.
     const Budget month{QString(), summary.assignedCents, summary.firstDay, summary.lastDay};
-    const BudgetStanding standing{summary.spentCents, QString(), QString(), false, 0, false};
-    const qint64 daysLeft = today.daysTo(summary.lastDay) + 1;
-    return QStringLiteral("That's %1 for %2.")
-        .arg(perDay(dailyAllowanceCents(standing, month, today)),
-             daysLeft == 1 ? QStringLiteral("today")
-                           : QStringLiteral("the next %1 days").arg(daysLeft));
+    return allowancePaceLine(month, summary.spentCents, today);
 }
 
 BudgetMonthRow monthRow(const Budget &budget, const BudgetMonthCategory &category,
@@ -1493,8 +1478,16 @@ BudgetMonthRow monthRow(const Budget &budget, const BudgetMonthCategory &categor
     row.category = budget.category;
     row.budgeted = formatMoney(limit);
     row.actual = formatMoney(category.actualCents);
-    row.remaining = over ? QStringLiteral("%1 over").arg(formatMoney(category.actualCents - limit))
-                         : QStringLiteral("%1 left").arg(formatMoney(limit - category.actualCents));
+    row.balanceAmount = formatMoney(over ? category.actualCents - limit : limit - category.actualCents);
+    row.remaining = (over ? QStringLiteral("%1 over") : QStringLiteral("%1 left")).arg(row.balanceAmount);
+    if (today < budget.startDate)
+        row.paceLine = QStringLiteral("Starts %1").arg(budget.startDate.toString(QStringLiteral("MMM d")));
+    else if (today > budget.endDate)
+        row.paceLine = QStringLiteral("Final");
+    else if (over)
+        row.paceLine = QStringLiteral("You're over this budget.");
+    else
+        row.paceLine = allowancePaceLine(budget, category.actualCents, today);
     if (!category.wholeMonth) row.covers = coversText(budget);
     row.spentFraction = spentShare(category.actualCents, budget.amountCents);
     if (budget.startDate <= today && today <= budget.endDate) row.paceFraction = category.paceFraction;
@@ -1551,7 +1544,7 @@ BudgetMonthScreen BudgetController::budgetMonthScreen(int year, int month,
     BudgetMonthScreen screen;
     screen.year = year;
     screen.month = month;
-    screen.title = summary.firstDay.toString(QStringLiteral("MMMM yyyy")) + QStringLiteral(" Budget");
+    screen.title = summary.firstDay.toString(QStringLiteral("MMMM yyyy"));
     screen.isCurrent = summary.timing == MonthTiming::Current;
     screen.isPast = summary.timing == MonthTiming::Past;
     screen.isFuture = summary.timing == MonthTiming::Future;

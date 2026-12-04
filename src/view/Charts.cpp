@@ -62,13 +62,13 @@ QPainterPath barShape(const QRectF &bar) {
 
 // Keep the radial ends inside their category's angular span. A narrow slice gets
 // smaller corners so its neighbors cannot cover it.
-QPainterPath roundedRingSlice(const QRectF &ring, qreal thickness, qreal start, qreal sweep) {
+QPainterPath roundedRingSlice(const QRectF &ring, qreal thickness, qreal start, qreal sweep, qreal maxCorner) {
     const qreal half = thickness / 2;
     const QRectF outer = ring.adjusted(-half, -half, half, half);
     const QRectF inner = ring.adjusted(half, half, -half, -half);
     const qreal innerRadius = inner.width() / 2;
     const qreal outerRadius = outer.width() / 2;
-    const qreal corner = qMin(0.45 * thickness, innerRadius * qDegreesToRadians(sweep) / 2);
+    const qreal corner = qMin(maxCorner, innerRadius * qDegreesToRadians(sweep) / 2);
     const qreal outerTrim = qRadiansToDegrees(corner / outerRadius);
     const qreal innerTrim = qRadiansToDegrees(corner / innerRadius);
     const qreal end = start - sweep;
@@ -447,6 +447,7 @@ void RingChart::setSelectedSlice(int index) {
     selected_ = next;
     updateDescription();
     update();
+    emit selectionChanged(next);
 }
 
 QRectF RingChart::ringBounds() const {
@@ -457,7 +458,9 @@ QRectF RingChart::ringBounds() const {
                   side - 2 * inset);
 }
 
-qreal RingChart::thickness() const { return qMax(8.0, qMin(width(), height()) * 0.08); }
+qreal RingChart::thickness() const {
+    return qMax(8.0, qMin(width(), height()) * (wideBand_ ? 0.22 : 0.08));
+}
 
 double RingChart::ringTotal() const {
     double sum = 0;
@@ -478,7 +481,8 @@ int RingChart::sliceAt(const QPointF &point) const {
     const QPointF offset = point - ring.center();
     const qreal distance = std::hypot(offset.x(), offset.y());
     const qreal radius = ring.width() / 2;
-    if (distance < radius - thickness() || distance > radius + thickness()) return -1;
+    const qreal hitWidth = wideBand_ ? thickness() / 2 + 3 : thickness();
+    if (distance < radius - hitWidth || distance > radius + hitWidth) return -1;
     // Degrees clockwise from 12 o'clock; screen y grows downward.
     double angle = qRadiansToDegrees(std::atan2(offset.x(), -offset.y()));
     if (angle < 0) angle += 360;
@@ -510,7 +514,8 @@ void RingChart::paintEvent(QPaintEvent *) {
         if (selected_ >= 0 && selected_ != i) color.setAlphaF(color.alphaF() * 0.35);
         const qreal sliceWidth = i == selected_ ? width + 6 : width;
         if (visible > 1) {
-            painter.fillPath(roundedRingSlice(ring, sliceWidth, 90 - start - gap / 2, sweep), color);
+            const qreal corner = wideBand_ ? 7.0 : 0.45 * sliceWidth;
+            painter.fillPath(roundedRingSlice(ring, sliceWidth, 90 - start - gap / 2, sweep, corner), color);
             continue;
         }
         // A lone slice on its track gets round ends, like a progress ring.
@@ -523,10 +528,11 @@ void RingChart::paintEvent(QPaintEvent *) {
     const bool showSlice = selected_ >= 0;
     const QString label = showSlice ? slices_.at(selected_).label : centerLabel_;
     const QString amount = showSlice ? slices_.at(selected_).amount : centerAmount_;
-    const QRectF inner = ring.adjusted(width, width, -width, -width);
+    const qreal inset = wideBand_ ? width / 2 : width;
+    const QRectF inner = ring.adjusted(inset, inset, -inset, -inset);
     QFont amountFont = font();
     amountFont.setBold(true);
-    amountFont.setPointSizeF(qBound(13.0, inner.width() / 7, 26.0));
+    amountFont.setPointSizeF(qBound(13.0, inner.width() / (wideBand_ ? 5 : 7), 26.0));
     // A long total ("$10,444.00") shrinks to fit inside the ring rather than losing digits.
     const qreal room = inner.width() * 0.88;
     while (amountFont.pointSizeF() > 11 && QFontMetricsF(amountFont, this).horizontalAdvance(amount) > room)

@@ -7,12 +7,13 @@
 #include "Theme.h"
 
 #include <QButtonGroup>
+#include <QPainter>
 
 namespace {
 constexpr int kRingParts = 5;
 
 // The picker's indices match SpendingCompare.
-const QStringList kCompareNames{QStringLiteral("This period"), QStringLiteral("Average"),
+const QStringList kCompareNames{QStringLiteral("Selected dates"), QStringLiteral("Average"),
                                 QStringLiteral("vs. average"), QStringLiteral("vs. last period")};
 }  // namespace
 
@@ -116,7 +117,7 @@ QWidget *BudgetView::makeSpendingPage() {
     });
     layout->addWidget(segments);
 
-    // The chart card: ‹ December 2026 › over monthly money and spend bars.
+    // The chart divides expenses across the days, weeks or months in the period.
     auto *chartCard = new QWidget;
     chartCard->setProperty("pageCard", true);
     auto *chartLayout = new QVBoxLayout(chartCard);
@@ -145,18 +146,35 @@ QWidget *BudgetView::makeSpendingPage() {
     periodRow->addWidget(spendingTitle_, 1);
     spendingLater_ = stepButton(QStringLiteral("›"), QStringLiteral("Later period"), 1);
     chartLayout->addLayout(periodRow);
-    spendingChart_ = new BarChart;
-    spendingChart_->setAccessibleName(QStringLiteral("Monthly money and expenses chart, oldest first"));
+    spendingChart_ = new RingChart;
+    spendingChart_->setObjectName(QStringLiteral("spendingPeriodRing"));
+    spendingChart_->setAccessibleName(tr("Expenses by period"));
+    spendingChart_->setWideBand(true);
+    spendingChart_->setFixedHeight(208);
     chartLayout->addWidget(spendingChart_);
-    // Queued: the refresh rebuilds the chart's bar buttons, and the tapped one is still
-    // sending its click.
-    connect(spendingChart_, &BarChart::groupSelected, this, [this](int i) {
-        // Tapping the selected bar again goes back to the whole period.
-        spendingSelected_ = i == spendingSelected_ ? -1 : i;
+    connect(spendingChart_, &RingChart::selectionChanged, this, [this](int index) {
+        if (spendingSelected_ == index) return;
+        spendingSelected_ = index;
         refreshSpending();
-    }, Qt::QueuedConnection);
-    spendingHint_ = makeLabel(QStringLiteral("Select a bar to see just that part"), 11, false, true);
-    chartLayout->addWidget(spendingHint_);
+    });
+
+    auto *key = new QGridLayout;
+    key->setHorizontalSpacing(12);
+    key->setVerticalSpacing(2);
+    for (int i = 0; i < 12; ++i) {
+        auto *button = new QPushButton;
+        button->setProperty("periodKey", true);
+        button->setCheckable(true);
+        button->setMinimumHeight(28);
+        key->addWidget(button, i / 2, i % 2);
+        spendingPeriodKeys_.append(button);
+        connect(button, &QPushButton::clicked, this, [this, i] {
+            spendingChart_->setSelectedSlice(i == spendingSelected_ ? -1 : i);
+        });
+    }
+    key->setColumnStretch(0, 1);
+    key->setColumnStretch(1, 1);
+    chartLayout->addLayout(key);
     layout->addWidget(chartCard);
     // A drag anywhere on the card moves the period like the arrows; there is no later
     // period to move to once the arrow is disabled.
@@ -166,7 +184,7 @@ QWidget *BudgetView::makeSpendingPage() {
         movePeriod(moves);
     });
 
-    // Monthly money, Expenses, Bills, Total spent, Left, then what they mean.
+    // Totals for the selected period.
     auto *totalsCard = new QWidget;
     totalsCard->setProperty("pageCard", true);
     auto *totals = new QGridLayout(totalsCard);
@@ -200,11 +218,6 @@ QWidget *BudgetView::makeSpendingPage() {
         monthSetup_->open(spendingAddIncome_, false, spendingPeriods_->checkedButton());
     });
     totals->addWidget(spendingAddIncome_, 5, 1, Qt::AlignRight);
-    spendingTotalsNote_ = makeLabel({}, 12, false, true);
-    spendingTotalsNote_->setObjectName(QStringLiteral("spendingTotalsNote"));
-    spendingTotalsNote_->setTextFormat(Qt::PlainText);
-    spendingTotalsNote_->setWordWrap(true);
-    totals->addWidget(spendingTotalsNote_, 6, 0, 1, 2);
     layout->addWidget(totalsCard);
 
     // Breakdown: category bars, or a ring when there are few categories.
@@ -220,6 +233,7 @@ QWidget *BudgetView::makeSpendingPage() {
     spendingComparePicker_->setObjectName(QStringLiteral("spendingCompare"));
     spendingComparePicker_->setAccessibleName(QStringLiteral("Spending comparison"));
     spendingComparePicker_->setMinimumHeight(28);
+    spendingComparePicker_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     spendingComparePicker_->addItems(kCompareNames);
     connect(spendingComparePicker_, &QComboBox::activated, this, [this, showFreshView](int index) {
         spendingCompare_ = SpendingCompare(index);
@@ -317,33 +331,62 @@ void BudgetView::refreshSpending() {
     spendingSelected_ = screen.selected;
     if (auto *segment = spendingPeriods_->button(int(spendingPeriod_))) segment->setChecked(true);
     const bool dark = appearanceIsDark();
-    const QVector<QColor> colors = chartCategoryColors(dark);
     const QColor grid(dark ? "#414148" : "#dcdce3");
     const QColor muted(dark ? "#b5b5bf" : "#60606b");
 
     spendingTitle_->setText(screen.title);
     const QDate next = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 1);
     spendingLater_->setEnabled(next <= QDate::currentDate());
-    spendingChart_->setColors(screen.hasIncome ? QVector<QColor>{colors.at(2), colors.at(0)}
-                                               : QVector<QColor>{colors.at(0)},
-                              grid, muted);
-    spendingChart_->setData(spendingBarData(screen));
-    spendingChart_->setSelectedGroup(screen.selected);
-    spendingHint_->setText(screen.selected >= 0 ? QStringLiteral("Tap the bar again to see all of %1")
-                                                      .arg(screen.title)
-                                                : QStringLiteral("Select a bar to see just that part"));
+    static const QVector<QColor> palette{
+        QColor("#2464e9"), QColor("#2799f0"), QColor("#9856d4"), QColor("#ee578f"),
+        QColor("#198d9e"), QColor("#e38c31"), QColor("#6273be"), QColor("#4aa573"),
+        QColor("#ba6277"), QColor("#5f9abd"), QColor("#aa8047"), QColor("#9284ad")
+    };
+    QVector<RingSlice> slices;
+    QVector<QColor> colors;
+    int colorIndex = 0;
+    for (int i = 0; i < spendingPeriodKeys_.size(); ++i) {
+        auto *button = spendingPeriodKeys_.at(i);
+        button->setVisible(i < screen.bars.size());
+        if (i >= screen.bars.size()) continue;
+        const auto &bar = screen.bars.at(i);
+        const QString label = spendingPeriod_ == SpendingPeriod::Month ? bar.period : bar.label;
+        const QColor color = bar.spendFraction > 0 ? palette.at(colorIndex++) : grid;
+        slices.append({bar.spendFraction, label, bar.spend});
+        colors.append(color);
+        QPixmap dot(24, 24);
+        dot.fill(Qt::transparent);
+        QPainter painter(&dot);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(QRectF(2, 2, 20, 20));
+        painter.end();
+        button->setIcon(QIcon(dot));
+        button->setIconSize(QSize(12, 12));
+        button->setText(tr("%1   %2").arg(label, bar.spend));
+        button->setAccessibleName(tr("%1, %2 in expenses").arg(bar.period, bar.spend));
+        button->setChecked(i == screen.selected);
+    }
+    spendingChart_->setSlices(slices);
+    spendingChart_->setColors(colors, grid, muted);
+    spendingChart_->setCenter(tr("Expenses"), screen.spend);
+    spendingChart_->setSelectedSlice(screen.selected);
 
     spendingTotalsTitle_->setText(screen.selectionTitle);
     spendingIncomeLabel_->setVisible(screen.hasIncome);
     spendingIncome_->setVisible(screen.hasIncome);
     spendingIncome_->setText(screen.income);
     spendingSpend_->setText(screen.spend);
-    const bool showBills = !screen.bills.isEmpty();
-    spendingBillsLabel_->setVisible(showBills);
-    spendingBills_->setVisible(showBills);
+    // Keep the selected period's totals here when the breakdown has only history or no rows.
+    const bool breakdownShowsPeriod = screen.compare != SpendingCompare::Average &&
+                                      !screen.notEnoughHistory && !screen.slices.isEmpty();
+    const bool showBillTotals = !screen.bills.isEmpty() && !breakdownShowsPeriod;
+    spendingBillsLabel_->setVisible(showBillTotals);
+    spendingBills_->setVisible(showBillTotals);
     spendingBills_->setText(screen.bills);
-    spendingTotalSpentLabel_->setVisible(showBills);
-    spendingTotalSpent_->setVisible(showBills);
+    spendingTotalSpentLabel_->setVisible(showBillTotals);
+    spendingTotalSpent_->setVisible(showBillTotals);
     spendingTotalSpent_->setText(screen.totalSpent);
     spendingNetLabel_->setVisible(screen.hasIncome);
     spendingNet_->setVisible(screen.hasIncome);
@@ -352,8 +395,6 @@ void BudgetView::refreshSpending() {
     spendingNet_->style()->unpolish(spendingNet_);
     spendingNet_->style()->polish(spendingNet_);
     spendingAddIncome_->setVisible(!screen.hasIncome);
-    spendingTotalsNote_->setText(screen.totalsNote);
-    spendingTotalsNote_->setVisible(!screen.totalsNote.isEmpty());
 
     spendingIncludeBills_->setVisible(screen.hasBills);
     refreshSpendingBreakdown(screen, dark, grid, muted);
@@ -361,11 +402,12 @@ void BudgetView::refreshSpending() {
 
 void BudgetView::refreshSpendingBreakdown(const SpendingScreen &screen, bool dark, const QColor &grid,
                                           const QColor &muted) {
+    spendingComparePicker_->setItemText(int(SpendingCompare::ThisPeriod), screen.selectionTitle);
     spendingComparePicker_->setCurrentIndex(int(screen.compare));
     spendingComparePicker_->setEnabled(screen.compareAvailable);
     spendingComparePicker_->setToolTip(screen.compareAvailable
                                            ? QString()
-                                           : QStringLiteral("Tap the bar again to compare whole periods"));
+                                           : QStringLiteral("Clear the selected period to compare whole periods"));
     // With not enough history the note is the page's message instead, below.
     const bool average = screen.compare == SpendingCompare::Average && !screen.notEnoughHistory;
     QString purchaseAction;

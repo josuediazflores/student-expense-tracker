@@ -65,7 +65,6 @@ signals:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
 
 private:
@@ -87,8 +86,9 @@ private:
     // Makes index current and slides there, starting at velocity.
     void changeTo(int index, double velocity);
     void layoutStrip();
-    // Sizes the card to its tallest graph and longest title.
+    void positionStrip(int x);
     void fitHeight();
+    void fitTitle();
     // Slides to a graph on a spring that starts at velocity (pixels per second), so a
     // flick carries on at the finger's speed.
     void moveStripTo(int index, bool animate, double velocity = 0);
