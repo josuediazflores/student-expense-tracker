@@ -244,28 +244,18 @@ HomeScreen BudgetController::homeScreen(const QDate &today) const {
     const QDate weekStart = shiftPeriod(SpendingPeriod::Week, today, 0);
     const QDate saturday = weekStart.addDays(6);
     const Allowances allowances = allowancesOf(model_, today, saturday);
-    const std::optional<DecimalCents> left =
-        buildBudgetMonth(model_, today.year(), today.month(), today).leftToBudgetCents;
     if (allowances.anyActive) {
-        home.heroHeading = dotted(QStringLiteral("Available to spend today"), dateLabel);
+        home.heroHeading = dotted(QStringLiteral("Left to spend today"), dateLabel);
         home.heroAmount = formatMoney(DecimalCents(allowances.todayCents));
-        home.heroDetail = left ? leftToBudgetLine(*left, QStringLiteral(" this month"))
-                               : QStringLiteral("%1 remaining across all budgets")
-                                     .arg(formatMoney(model_.remainingBudgetCents()));
-        home.detailNegative = left && left->isNegative();
-        home.weekHeading = dotted(QStringLiteral("Available to spend this week"),
-                                  shortPeriod(weekStart, saturday));
+        home.weekHeading =
+            dotted(QStringLiteral("Left to spend this week"), shortPeriod(weekStart, saturday));
         home.weekAmount = formatMoney(DecimalCents(allowances.weekCents));
-    } else if (left) {
-        home.heroHeading = dotted(QStringLiteral("Left to budget"),
-                                  locale.toString(today, QStringLiteral("MMMM yyyy")));
-        home.heroAmount = formatMoney(*left);
-        home.heroDetail = QStringLiteral("No active budgets today");
-        home.heroNegative = left->isNegative();
     } else {
+        const DecimalCents remaining = model_.remainingBudgetCents();
         home.heroHeading = dotted(QStringLiteral("Remaining budget"), dateLabel);
-        home.heroAmount = formatMoney(model_.remainingBudgetCents());
+        home.heroAmount = formatMoney(remaining);
         home.heroDetail = QStringLiteral("No active budgets today");
+        home.heroNegative = remaining.isNegative();
     }
 
     home.dining = diningCardOf(model_, today);

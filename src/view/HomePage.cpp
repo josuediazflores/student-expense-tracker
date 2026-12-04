@@ -54,29 +54,30 @@ QWidget *BudgetView::makeHomePage() {
     page->setObjectName(QStringLiteral("homePage"));
     auto *layout = makePageLayout(page);
 
-    // The hero: what can be spent today, with its date, and what can be spent this week.
+    // The hero: each amount first and large with its muted caption under it. Today's block is
+    // the big one; the week's follows, stacked so a 42 pt amount has the card's full width.
     auto *balanceCard = new QWidget;
     balanceCard->setObjectName(QStringLiteral("balanceCard"));
     auto *balance = new QVBoxLayout(balanceCard);
     balance->setContentsMargins(20, 16, 20, 18);
     balance->setSpacing(4);
-    heroHeading_ = makeLabel({}, 13, true);
+    heroHeading_ = makeLabel({}, 13, false, true);
     heroHeading_->setObjectName(QStringLiteral("homeHeroHeading"));
     heroAmount_ = makeLabel({}, 42, true);
     heroAmount_->setObjectName(QStringLiteral("homeHeroAmount"));
     heroDetail_ = makeLabel({}, 12, false, true);
     heroDetail_->setObjectName(QStringLiteral("homeHeroDetail"));
-    weekHeading_ = makeLabel({}, 12, true, true);
+    weekHeading_ = makeLabel({}, 12, false, true);
     weekHeading_->setObjectName(QStringLiteral("homeWeekHeading"));
-    weekAmount_ = makeLabel({}, 22, true);
+    weekAmount_ = makeLabel({}, 26, true);
     weekAmount_->setObjectName(QStringLiteral("homeWeekAmount"));
     for (QLabel *label : {heroHeading_, heroDetail_, weekHeading_}) label->setWordWrap(true);
-    balance->addWidget(heroHeading_);
     balance->addWidget(heroAmount_);
+    balance->addWidget(heroHeading_);
     balance->addWidget(heroDetail_);
-    balance->addSpacing(10);
-    balance->addWidget(weekHeading_);
+    balance->addSpacing(14);
     balance->addWidget(weekAmount_);
+    balance->addWidget(weekHeading_);
     layout->addWidget(balanceCard);
     layout->addWidget(makeHomeDiningCard());
 
@@ -404,8 +405,8 @@ void BudgetView::showHome(const BudgetScreen &screen) {
     setUnbrokenDate(heroHeading_, home.heroHeading);
     heroAmount_->setText(home.heroAmount);
     heroDetail_->setText(home.heroDetail);
+    heroDetail_->setVisible(!home.heroDetail.isEmpty());
     setLabelNegative(heroAmount_, home.heroNegative);
-    setLabelNegative(heroDetail_, home.detailNegative);
     setUnbrokenDate(weekHeading_, home.weekHeading);
     weekAmount_->setText(home.weekAmount);
     weekHeading_->setVisible(!home.weekHeading.isEmpty());

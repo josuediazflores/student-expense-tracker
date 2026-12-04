@@ -511,9 +511,10 @@ struct DiningEntryForm {
 // Everything Home shows, worked out for one day, so the view does no number logic of its own.
 struct HomeScreen {
     QDate today;
-    QString heroHeading, heroAmount, heroDetail;
-    bool heroNegative = false, detailNegative = false;
-    QString weekHeading, weekAmount;  // empty without active budgets
+    QString heroHeading, heroAmount;  // "Left to spend today · <date>", or "Remaining budget · <date>"
+    QString heroDetail;               // "No active budgets today"; empty when a budget is active
+    bool heroNegative = false;        // the remaining amount is negative (no active budget)
+    QString weekHeading, weekAmount;  // "Left to spend this week · <dates>"; empty without active budgets
     WeeklySpending weeks;             // four Sunday–Saturday weeks, this one last
     PaceGraph pace;
     QVector<UpcomingBillRow> upcoming;
