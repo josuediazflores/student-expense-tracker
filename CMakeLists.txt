@@ -10,7 +10,7 @@ set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
 # Qt6::Sql gives you QSqlDatabase/QSqlQuery, backed by SQLite.
-find_package(Qt6 COMPONENTS Core Widgets Sql REQUIRED)
+find_package(Qt6 COMPONENTS Core Widgets Sql Network REQUIRED)
 
 # Each MVC layer is its own target, so a Model or Controller that touches a
 # Widgets symbol fails to link instead of quietly depending on the GUI.
@@ -103,3 +103,11 @@ target_sources(budget_controller PRIVATE src/HomeScreen.cpp)
 target_sources(budget_model PRIVATE src/Subscriptions.cpp src/CsvImport.cpp)
 target_sources(budget_controller PRIVATE src/BudgetAlerts.cpp)
 target_sources(app PRIVATE src/view/AlertBanner.cpp)
+# The AI spending plan: the request and reply rules, and the Claude API client. Only this
+# library links Qt6::Network.
+add_library(budget_ai STATIC src/SpendingAdvisor.cpp src/AnthropicClient.cpp)
+target_include_directories(budget_ai PUBLIC src)
+target_link_libraries(budget_ai PUBLIC Qt6::Core Qt6::Network)
+target_link_libraries(budget_controller PUBLIC budget_ai)
+target_link_libraries(budget_charts PUBLIC budget_ai)
+target_sources(budget_charts PRIVATE src/view/SpendingPlanSheet.cpp)

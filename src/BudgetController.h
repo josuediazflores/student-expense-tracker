@@ -3,6 +3,7 @@
 #include "BudgetAlerts.h"
 #include "BudgetDisplay.h"
 #include "BudgetPeriod.h"
+#include "SpendingAdvisor.h"
 
 #include <QDate>
 #include <QSet>
@@ -289,4 +290,13 @@ public:
     // thresholdPercent goes through validAlertPercent. Order: Passed (most over first), then
     // BillDue (soonest first), then Nearing (highest share first); ties by name A–Z.
     QVector<BudgetAlert> alerts(const QDate &today, int thresholdPercent) const;
+
+public:
+    // The aggregates the spending plan sends, as of today: no names, notes or tags.
+    AdvisorInput spendingPlanInput(const QDate &today) const;
+    // Sets this period's budget for each recommendation: updates the category's budget whose dates
+    // are exactly this period, else creates one through createBudget (same validation and
+    // over-allocation questions). Stops at the first change that is refused or asks a question.
+    // Returns how many budgets it set.
+    int applySpendingPlan(const SpendingPlan &plan, const QDate &today);
 };

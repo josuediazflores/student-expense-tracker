@@ -2526,3 +2526,103 @@ bool BudgetController::keepIfSaved(BudgetModel next, const QString &failure) {
     if (display_) display_->showScreen(screen());
     return true;
 }
+
+namespace {
+// What the spending plan covers: the quarter holding today in Quarter mode (the dates the
+// Budgets tab's quarter card uses), else today's calendar month.
+struct PlanPeriod {
+    BudgetPeriodKind kind;
+    QString label;
+    QDate start, end;
+};
+
+PlanPeriod planPeriodFor(const BudgetModel &model, const QDate &today) {
+    const BudgetPeriodPlan &plan = model.periodPlan();
+    if (plan.kind == BudgetPeriodKind::Quarter) {
+        if (const std::optional<BudgetQuarter> quarter = budgetQuarterFor(plan, today))
+            return {BudgetPeriodKind::Quarter, quarterTitleOf(*quarter), quarter->start, quarter->end};
+    }
+    const QDate first(today.year(), today.month(), 1);
+    return {BudgetPeriodKind::Monthly, first.toString(QStringLiteral("MMMM yyyy")), first,
+            first.addMonths(1).addDays(-1)};
+}
+
+// The category's budget that runs exactly start..end, or -1.
+qsizetype exactBudgetIndex(const BudgetModel &model, const QString &category, const QDate &start,
+                           const QDate &end) {
+    const QVector<Budget> &budgets = model.budgets();
+    for (qsizetype i = 0; i < budgets.size(); ++i) {
+        const Budget &budget = budgets.at(i);
+        if (budget.category == category && budget.startDate == start && budget.endDate == end) return i;
+    }
+    return -1;
+}
+
+// Whole cents spent in the category from start to end, both counted, as a budget counts them.
+qint64 categorySpentCents(const BudgetModel &model, const QString &category, const QDate &start,
+                          const QDate &end) {
+    const Budget range{category, 0, start, end};
+    DecimalCents total;
+    for (const Expense &expense : model.expenses())
+        if (matchesBudget(expense, range)) total = total + expense.amountCents;
+    return wholeCentsOf(total);
+}
+}  // namespace
+
+AdvisorInput BudgetController::spendingPlanInput(const QDate &today) const {
+    const PlanPeriod period = planPeriodFor(model_, today);
+    AdvisorInput input;
+    input.period = period.kind;
+    input.periodLabel = period.label;
+    input.daysLeft = int(today.daysTo(period.end)) + 1;
+    const std::optional<IncomePlan> &plan = model_.incomePlan();
+    const qint64 monthlyBills = plan ? plan->billsCents() : 0;
+    if (period.kind == BudgetPeriodKind::Quarter) {
+        if (model_.periodPlan().quarterMoneyCents) input.moneyCents = *model_.periodPlan().quarterMoneyCents;
+        input.billsCents = proratedBillsCents(monthlyBills, period.start, period.end);
+    } else {
+        if (plan && plan->monthlyMoneyCents) input.moneyCents = *plan->monthlyMoneyCents;
+        input.billsCents = monthlyBills;
+    }
+    input.subscriptionsCents = model_.subscriptionsMonthlyCents();
+
+    // The three full calendar months before today's month.
+    const QDate thisMonth(today.year(), today.month(), 1);
+    const QDate averageStart = thisMonth.addMonths(-3);
+    const QDate averageEnd = thisMonth.addDays(-1);
+    for (const QString &name : ruleCategories()) {
+        AdvisorCategory category;
+        category.name = name;
+        const qsizetype budget = exactBudgetIndex(model_, name, period.start, period.end);
+        if (budget >= 0) category.budgetCents = model_.budgets().at(budget).amountCents;
+        category.spentCents = categorySpentCents(model_, name, period.start, period.end);
+        category.averageCents = categorySpentCents(model_, name, averageStart, averageEnd) / 3;
+        input.categories.append(category);
+    }
+
+    for (const DiningQuarter &quarter : model_.diningQuarters()) {
+        if (today < quarter.start || today > quarter.end) continue;
+        const DiningPace pace = diningPace(quarter, model_.diningEntries(), today);
+        input.hasDining = true;
+        input.diningPointsLeft = double(pace.balanceCents) / 100.0;
+        input.diningPacePointsLeft = double(pace.scuLineCents) / 100.0;
+        break;
+    }
+    return input;
+}
+
+int BudgetController::applySpendingPlan(const SpendingPlan &plan, const QDate &today) {
+    const PlanPeriod period = planPeriodFor(model_, today);
+    int set = 0;
+    for (const PlanRecommendation &recommendation : plan.recommendations) {
+        const QString amount = plainDollars(recommendation.amountCents);
+        const qsizetype index =
+            exactBudgetIndex(model_, recommendation.category, period.start, period.end);
+        const bool changed =
+            index >= 0 ? updateBudgetAmount(int(index), amount)
+                       : createBudget(recommendation.category, amount, period.start, period.end);
+        if (!changed) break;
+        ++set;
+    }
+    return set;
+}
