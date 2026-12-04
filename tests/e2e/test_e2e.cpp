@@ -225,14 +225,17 @@ std::shared_ptr<AskAnswer> answerAskSheet(const QString &title, const QString &c
     return state;
 }
 
-// Answers the Import file dialog by typing a path, then pressing Open. If a "From a CSV file"
+// Answers the Import file dialog by entering a path, then pressing Open. If a "From a CSV file"
 // choice shows first, it clicks that (from its own single-shot, so a dialog it opens does not
-// block this poll). Typing a path makes the dialog show a completion popup, and while that popup
-// is up a click on Open only closes the popup (on Linux the click never reaches the button). So
-// on every tick after typing: if a popup is open, press Escape in it (the dialog stays open);
-// otherwise click Open, or press Return in the File name box while Open is still disabled. It
-// counts as answered only once the dialog has closed; after kWaitMs it rejects every open dialog
-// so the click that opened it returns and the slot fails.
+// block this poll). The path goes into the File name box in one step, like pasting it. Typing it
+// key by key is unsafe on a loaded machine: every typed prefix that is a real folder ("/", "/home",
+// ...) also gets selected in the dialog's list, so the dialog ends up with a selection of
+// "/", "/home", ..., "chase_three.csv", and Open takes the first entry, a folder, and just
+// navigates into "/" instead of accepting the file. On every tick after entering the path: if a
+// completion popup is open, press Escape in it (the dialog stays open); otherwise click Open, or
+// press Return in the File name box while Open is still disabled. It counts as answered only
+// once the dialog has closed; after kWaitMs it rejects every open dialog so the click that
+// opened it returns and the slot fails.
 struct FileAnswer {
     bool answered = false;
     bool gaveUp = false;
@@ -278,8 +281,8 @@ std::shared_ptr<FileAnswer> answerFileDialog(const QString &path) {
             if (*typed || !dialog || !dialog->isVisible() ||
                 dialog->windowTitle() != QLatin1String("Import CSV"))
                 continue;
-            // selectFile() on a folder the dialog has not loaded yet selects nothing, so type
-            // the full path into the File name box like a user would; later ticks press Open.
+            // Put the full path into the File name box in one step (not key by key, see above);
+            // later ticks press Open.
             auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
             QPushButton *open = nullptr;
             for (QPushButton *b : dialog->findChildren<QPushButton *>())
@@ -288,7 +291,7 @@ std::shared_ptr<FileAnswer> answerFileDialog(const QString &path) {
             if (!edit || !open) break;
             *typed = true;
             edit->clear();
-            QTest::keyClicks(edit, path);
+            edit->setText(path);
             return;
         }
         if (!state->choseCsvSource) {
