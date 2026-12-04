@@ -52,6 +52,7 @@ QByteArray requestBody(const AdvisorInput &input);
 // null) to one plain sentence for the sheet.
 std::optional<SpendingPlan> parseResponse(const QByteArray &responseBody, const AdvisorInput &input,
                                           QString *error);
-// Money available to budget this period: moneyCents - billsCents, or -1 when moneyCents < 0.
+// Money available to budget this period: moneyCents - billsCents (negative when bills exceed the
+// money), or -1 when moneyCents < 0 (not set). Check moneyCents, not the result, for "not set".
 qint64 availableCents(const AdvisorInput &input);
 }  // namespace SpendingAdvisor

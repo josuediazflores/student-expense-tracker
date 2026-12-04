@@ -2613,8 +2613,15 @@ AdvisorInput BudgetController::spendingPlanInput(const QDate &today) const {
 
 int BudgetController::applySpendingPlan(const SpendingPlan &plan, const QDate &today) {
     const PlanPeriod period = planPeriodFor(model_, today);
+    // Lower budgets first so a plan that fits overall never trips the over-money question midway.
+    QVector<PlanRecommendation> ordered = plan.recommendations;
+    std::stable_partition(ordered.begin(), ordered.end(), [&](const PlanRecommendation &recommendation) {
+        const qsizetype index =
+            exactBudgetIndex(model_, recommendation.category, period.start, period.end);
+        return index >= 0 && recommendation.amountCents < model_.budgets().at(index).amountCents;
+    });
     int set = 0;
-    for (const PlanRecommendation &recommendation : plan.recommendations) {
+    for (const PlanRecommendation &recommendation : ordered) {
         const QString amount = plainDollars(recommendation.amountCents);
         const qsizetype index =
             exactBudgetIndex(model_, recommendation.category, period.start, period.end);
