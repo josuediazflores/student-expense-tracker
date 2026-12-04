@@ -99,14 +99,14 @@ protected:
         const QFontMetrics metrics(font, this);
         painter.setFont(font);
 
-        const int axisWidth = std::max({metrics.horizontalAdvance(QStringLiteral("$0")),
+        const int axisWidth = std::max({metrics.horizontalAdvance(data.bottomTick),
                                         metrics.horizontalAdvance(data.topTick),
                                         metrics.horizontalAdvance(data.middleTick)});
         const QRectF plot(axisWidth + 8, metrics.height() / 2.0 + 2, width() - axisWidth - 8 - 4,
                           height() - metrics.height() * 1.5 - 8);
         if (plot.width() <= 0 || plot.height() <= 0) return;
 
-        const std::array<QString, 3> ticks{data.topTick, data.middleTick, QStringLiteral("$0")};
+        const std::array<QString, 3> ticks{data.topTick, data.middleTick, data.bottomTick};
         for (int i = 0; i < 3; ++i) {
             const qreal y = plot.top() + i * plot.height() / 2;
             painter.setPen(QPen(chart_->grid_, 1));
@@ -148,9 +148,10 @@ protected:
         };
 
         line(data.comparison, int(data.comparison.size()), QPen(chart_->comparison_, 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        if (data.reference > 0) {
+        if (data.reference > 0 || data.referenceStart > 0) {
             painter.setPen(referencePen(chart_->muted_));
-            painter.drawLine(QPointF(plot.left(), plot.bottom()), point(data.dayCount, data.reference, data.dayCount));
+            painter.drawLine(point(1, data.referenceStart, data.dayCount),
+                             point(data.dayCount, data.reference, data.dayCount));
         }
         line(data.values, data.dayCount, QPen(chart_->line_, kLineWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         // A dot on the latest value, so a single day still shows.

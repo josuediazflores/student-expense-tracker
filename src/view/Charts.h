@@ -175,9 +175,11 @@ struct LineChartData {
     int dayCount = 0;            // days in the period; the plot's width
     QVector<double> values;      // the solid line, from day 1
     QVector<double> comparison;  // a thin grey line from day 1; empty for none
-    double reference = 0;        // a dashed straight line from 0 to this at dayCount; 0 for none
+    double reference = 0;        // a dashed straight line ending at this on day dayCount
+    double referenceStart = 0;   // ...and starting at this on day 1 (0 rises from the bottom); no line when both are 0
     double top = 0;              // the top gridline's value; lines are drawn as shares of it
     QString topTick, middleTick, firstLabel, lastLabel;
+    QString bottomTick = QStringLiteral("$0");  // the baseline's tick; points have no dollar sign
     QString valuesName, comparisonName, referenceName;  // the key; an empty name leaves its entry out
 };
 

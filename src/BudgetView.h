@@ -17,6 +17,8 @@ class BudgetPageStack;
 class BudgetsPage;
 class CategoryGlyph;
 class DecisionSheet;
+class DiningPage;
+class DiningSheets;
 class ExpenseSheet;
 class MonthSetupSheet;
 class QButtonGroup;
@@ -58,6 +60,8 @@ public:
     void askIncomeSetup() override;
     // Opens the decision sheet after the controller call that asked has returned.
     void askDecision(const DecisionPrompt &prompt) override;
+    // Opens the three-choice question about a Dining Plus top-up and its expense.
+    void askLinkedDelete(const LinkedDeletePrompt &prompt) override;
     // An editor calls this just before a controller call that may ask a decision. The answer
     // then goes through resolve, which calls resolveDecision and, when the change saved,
     // finishes like the editor's own save; without one, the screen the controller shows
@@ -90,6 +94,11 @@ private:
     void showHomeRing(const SpendingScreen &month, bool dark);
     void showHomeMoney(const SpendingScreen &month, bool dark);
     void showHomeLists(const HomeScreen &home, const BudgetScreen &screen);
+    // Home's dining points card, and the Dining page it opens.
+    QWidget *makeHomeDiningCard();
+    void showHomeDining(const DiningCard &dining);
+    void openDiningPage();
+    void closeDiningPage();
     QWidget *makeBudgetOverviewPage();
     void openBudgetOverview(int row, QPushButton *source, bool fromBudgets);
     void closeBudgetOverview();
@@ -112,6 +121,7 @@ private:
     void refreshExpenseTags();
     void showBudgetConflict(const QString &message);
     void showDeleteConfirmation(const QString &message);
+    void showLinkedDelete(const LinkedDeletePrompt &prompt);
     void showDecision(const DecisionPrompt &prompt);
     void answerDecision(DecisionChoice choice);
     // Every sheet that covers the pages, for docking and for keeping the pages disabled.
@@ -122,6 +132,8 @@ private:
     QWidget *mainPage_;
     QWidget *budgetOverviewPage_;
     QWidget *budgetEditorPage_;
+    DiningPage *diningPage_ = nullptr;
+    DiningSheets *diningSheets_ = nullptr;
     int overviewRow_ = -1;
     int editingRow_ = -1;
     QWidget *budgetManagement_;
@@ -170,6 +182,14 @@ private:
     QLabel *heroDetail_;
     QLabel *weekHeading_;
     QLabel *weekAmount_;
+    QWidget *homeDiningCard_ = nullptr;
+    QPushButton *homeDiningQuarter_ = nullptr;
+    QWidget *homeDiningPrompt_ = nullptr;
+    QPushButton *homeDiningSetUp_ = nullptr;
+    QLabel *homeDiningHeading_ = nullptr;
+    QLabel *homeDiningAmount_ = nullptr;
+    QLabel *homeDiningLine_ = nullptr;
+    QHBoxLayout *homeDiningStatus_ = nullptr;
     QHBoxLayout *homeColumns_ = nullptr;
     QVBoxLayout *homeBudgetRows_;
     QWidget *homeBudgetsEmpty_;

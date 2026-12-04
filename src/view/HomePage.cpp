@@ -7,6 +7,7 @@
 #include "BudgetsPage.h"
 #include "ChartCarousel.h"
 #include "Charts.h"
+#include "DiningSheets.h"
 #include "ExpenseSheet.h"
 #include "SpendingPage.h"
 #include "SpendingWidgets.h"
@@ -15,35 +16,6 @@
 namespace {
 // Remembers which graph the student starred, so it shows first next time.
 const QString kHomeDefaultGraph = QStringLiteral("home/defaultGraph");
-
-// Home lists most rows from the controller again with each screen.
-void clearRows(QLayout *rows) {
-    while (auto *item = rows->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
-}
-
-// Joiners and no-break spaces keep a date like "Nov 29\u2013Dec 5" on one line; screen readers get plain text.
-void setUnbrokenDate(QLabel *label, const QString &text) {
-    QString joined = text;
-    joined.replace(QChar(0x2013), QStringLiteral("\u2060\u2013\u2060"));
-    const int separator = joined.lastIndexOf(kHeadingSeparator);
-    if (separator >= 0) {
-        const int dateStart = separator + int(kHeadingSeparator.size());
-        QString date = joined.mid(dateStart);
-        date.replace(QChar(' '), QChar(0x00A0));
-        joined = joined.left(dateStart) + date;
-    }
-    label->setText(joined);
-    label->setAccessibleName(text);
-}
-
-void setNegative(QLabel *label, bool negative) {
-    label->setProperty("negative", negative);
-    label->style()->unpolish(label);
-    label->style()->polish(label);
-}
 
 // A link that looks like the other pages' flat blue buttons.
 QPushButton *makeHomeLink(const QString &name, const QString &text, const QString &accessibleName) {
@@ -69,14 +41,6 @@ QVBoxLayout *makeHomeCard(QWidget *card, const QString &name, const QString &tit
     if (link) heading->addWidget(link);
     layout->addLayout(heading);
     return layout;
-}
-
-// A row's lines never push the amount off a narrow screen.
-QLabel *makeRowLabel(const QString &text, int size, bool bold, bool muted) {
-    auto *label = makeLabel(text, size, bold, muted);
-    label->setTextFormat(Qt::PlainText);
-    label->setWordWrap(true);
-    return label;
 }
 }  // namespace
 
@@ -114,6 +78,7 @@ QWidget *BudgetView::makeHomePage() {
     balance->addWidget(weekHeading_);
     balance->addWidget(weekAmount_);
     layout->addWidget(balanceCard);
+    layout->addWidget(makeHomeDiningCard());
 
     // The graph card: pace, weekly spending, the category ring, and monthly money against
     // expenses, one at a time.
@@ -276,6 +241,90 @@ QWidget *BudgetView::makeHomePage() {
     return scroll;
 }
 
+// Dining points, right under the hero: the points left and what they allow, or the offer to track
+// them. The quarter state opens the Dining page; the prompt state has its own two buttons.
+QWidget *BudgetView::makeHomeDiningCard() {
+    homeDiningCard_ = new QWidget;
+    homeDiningCard_->setObjectName(QStringLiteral("homeDiningCard"));
+    homeDiningCard_->setProperty("pageCard", true);
+    auto *card = new QVBoxLayout(homeDiningCard_);
+    card->setContentsMargins(16, 12, 16, 12);
+    card->setSpacing(0);
+
+    homeDiningQuarter_ = new BudgetCard;
+    homeDiningQuarter_->setObjectName(QStringLiteral("homeDiningQuarter"));
+    homeDiningQuarter_->setProperty("pageBack", true);
+    homeDiningQuarter_->setCursor(Qt::PointingHandCursor);
+    homeDiningQuarter_->setAccessibleDescription(QStringLiteral("Open dining points."));
+    auto *quarter = new QHBoxLayout(homeDiningQuarter_);
+    quarter->setContentsMargins(2, 4, 2, 4);
+    quarter->setSpacing(10);
+    auto *text = new QVBoxLayout;
+    text->setSpacing(2);
+    homeDiningHeading_ = makeRowLabel({}, 13, true, false);
+    homeDiningHeading_->setObjectName(QStringLiteral("homeDiningHeading"));
+    homeDiningAmount_ = makeLabel({}, 22, true);
+    homeDiningAmount_->setObjectName(QStringLiteral("homeDiningAmount"));
+    homeDiningLine_ = makeRowLabel({}, 11, false, true);
+    homeDiningLine_->setObjectName(QStringLiteral("homeDiningLine"));
+    text->addWidget(homeDiningHeading_);
+    text->addWidget(homeDiningAmount_);
+    text->addWidget(homeDiningLine_);
+    quarter->addLayout(text, 1);
+    homeDiningStatus_ = new QHBoxLayout;
+    quarter->addLayout(homeDiningStatus_);
+    for (auto *child : homeDiningQuarter_->findChildren<QWidget *>())
+        child->setAttribute(Qt::WA_TransparentForMouseEvents);
+    connect(homeDiningQuarter_, &QPushButton::clicked, this, &BudgetView::openDiningPage);
+    card->addWidget(homeDiningQuarter_);
+
+    homeDiningPrompt_ = new QWidget;
+    auto *prompt = new QVBoxLayout(homeDiningPrompt_);
+    prompt->setContentsMargins(0, 0, 0, 0);
+    prompt->setSpacing(6);
+    auto *promptTitle = makeRowLabel(QStringLiteral("Have an SCU meal plan?"), 13, true, false);
+    promptTitle->setObjectName(QStringLiteral("homeDiningPromptTitle"));
+    auto *promptLine = makeRowLabel(QStringLiteral("Track your points"), 11, false, true);
+    promptLine->setObjectName(QStringLiteral("homeDiningPromptLine"));
+    prompt->addWidget(promptTitle);
+    prompt->addWidget(promptLine);
+    auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(10);
+    homeDiningSetUp_ = makeButton(QStringLiteral("Set up"), true);
+    homeDiningSetUp_->setObjectName(QStringLiteral("homeDiningSetUp"));
+    homeDiningSetUp_->setMinimumHeight(44);
+    auto *notNow = makeButton(QStringLiteral("Not now"));
+    notNow->setObjectName(QStringLiteral("homeDiningNotNow"));
+    notNow->setMinimumHeight(44);
+    buttons->addWidget(homeDiningSetUp_, 1);
+    buttons->addWidget(notNow, 1);
+    prompt->addLayout(buttons);
+    connect(homeDiningSetUp_, &QPushButton::clicked, this,
+            [this] { diningSheets_->openSetup(homeDiningSetUp_, false); });
+    // Hides the card for good; Settings brings it back.
+    connect(notNow, &QPushButton::clicked, this, [this] { controller_.setDiningCardHidden(true); });
+    card->addWidget(homeDiningPrompt_);
+    return homeDiningCard_;
+}
+
+void BudgetView::showHomeDining(const DiningCard &dining) {
+    homeDiningCard_->setVisible(dining.state != DiningCard::State::Hidden);
+    const bool hasQuarter = dining.state == DiningCard::State::Quarter;
+    homeDiningQuarter_->setVisible(hasQuarter);
+    homeDiningPrompt_->setVisible(dining.state == DiningCard::State::Prompt);
+    if (!hasQuarter) return;
+    setUnbrokenDate(homeDiningHeading_, dining.heading);
+    homeDiningAmount_->setText(dining.amount);
+    setLabelNegative(homeDiningAmount_, dining.negative);
+    homeDiningLine_->setText(dining.line);
+    clearRows(homeDiningStatus_);
+    QLabel *badge = Theme::statusBadge(statusFor(dining.status));
+    badge->setAttribute(Qt::WA_TransparentForMouseEvents);
+    homeDiningStatus_->addWidget(badge, 0, Qt::AlignTop);
+    homeDiningQuarter_->setAccessibleName(QStringLiteral("%1, %2, %3, %4")
+                                              .arg(dining.heading, dining.amount, dining.line, dining.statusText));
+}
+
 QWidget *BudgetView::makeUpcomingRow(const UpcomingBillRow &bill) {
     auto *row = new QWidget;
     row->setObjectName(QStringLiteral("homeUpcomingRow"));
@@ -354,8 +403,8 @@ void BudgetView::showHome(const BudgetScreen &screen) {
     setUnbrokenDate(heroHeading_, home.heroHeading);
     heroAmount_->setText(home.heroAmount);
     heroDetail_->setText(home.heroDetail);
-    setNegative(heroAmount_, home.heroNegative);
-    setNegative(heroDetail_, home.detailNegative);
+    setLabelNegative(heroAmount_, home.heroNegative);
+    setLabelNegative(heroDetail_, home.detailNegative);
     setUnbrokenDate(weekHeading_, home.weekHeading);
     weekAmount_->setText(home.weekAmount);
     weekHeading_->setVisible(!home.weekHeading.isEmpty());
@@ -363,6 +412,7 @@ void BudgetView::showHome(const BudgetScreen &screen) {
 
     // Bills are left out of Home's ring: they cost the same every month and would hide the
     // categories. The Spending page has a switch for them.
+    showHomeDining(home.dining);
     showHomeGraphs(home, controller_.spendingScreen(SpendingPeriod::Month, home.today, -1, false));
     showHomeLists(home, screen);
 }

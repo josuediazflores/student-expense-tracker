@@ -3,6 +3,8 @@
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
 #include "DecisionSheet.h"
+#include "DiningPage.h"
+#include "DiningSheets.h"
 #include "ExpenseSheet.h"
 #include "MonthSetupSheet.h"
 #include "SpendingPage.h"
@@ -30,6 +32,16 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     pages_->addWidget(budgetOverviewPage_);
     budgetEditorPage_ = makeBudgetEditor();
     pages_->addWidget(budgetEditorPage_);
+    diningPage_ = new DiningPage(
+        controller_,
+        {[this] { closeDiningPage(); },
+         [this](QWidget *source) { diningSheets_->openSetup(source, true); },
+         [this](QWidget *source) { diningSheets_->openSetup(source, false); },
+         [this](QWidget *source) { diningSheets_->openBalance(source); },
+         [this](QWidget *source) { diningSheets_->openPurchase(source); },
+         [this](QWidget *source) { diningSheets_->openAddMoney(source); },
+         [this](QWidget *source, int row) { diningSheets_->openEntry(source, row); }});
+    pages_->addWidget(diningPage_);
     layout->addWidget(pages_, 1);
 
     auto *navigation = new NavigationTabs;
@@ -98,6 +110,11 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     mainLayout->addWidget(tabs_, 1);
     expenseSheet_ = new ExpenseSheet(pages_, makeExpenseForm(), this);
     monthSetup_ = new MonthSetupSheet(controller_, pages_, this, feedback_);
+    // A saved sheet's message lands on the Dining page when that is showing, else under the header.
+    diningSheets_ = new DiningSheets(controller_, pages_, this, [this](const QString &text, bool isError) {
+        if (pages_->currentWidget() == diningPage_) diningPage_->setMessage(text, isError);
+        else setInlineMessage(feedback_, text, isError);
+    });
     decision_ = new DecisionSheet;
     decision_->onChoice = [this](DecisionChoice choice) { answerDecision(choice); };
     decisionSheet_ = new ExpenseSheet(pages_, decision_, this, QStringLiteral("Decision"));
@@ -176,7 +193,7 @@ void BudgetView::resizeEvent(QResizeEvent *event) {
 
 QList<ExpenseSheet *> BudgetView::sheets() const {
     return QList<ExpenseSheet *>{expenseSheet_, monthSetup_->sheet(), decisionSheet_} +
-           transactionsPage_->sheets();
+           diningSheets_->sheets() + transactionsPage_->sheets();
 }
 
 void BudgetView::updateResponsiveLayout(int width) {
@@ -200,6 +217,9 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
     editingRow_ = -1;
     budgetOverviewSource_.clear();
     showHome(screen);
+    diningPage_->refresh();
+    // Deleting all data leaves nothing to show on the page.
+    if (pages_->currentWidget() == diningPage_ && !diningPage_->hasQuarter()) closeDiningPage();
     refreshSpending();
     budgetsPage_->refresh();
     // Also closes the detail page unless its own save caused this refresh.
@@ -211,7 +231,7 @@ void BudgetView::showMessage(const QString &text, bool isError) {
     if (expenseSheet_->acceptsInput()) {
         setInlineMessage(expenseFeedback_, text, isError);
         expenseSheet_->positionPanel();
-    } else if (monthSetup_->showMessage(text, isError)) {
+    } else if (monthSetup_->showMessage(text, isError) || diningSheets_->showMessage(text, isError)) {
         return;
     } else if (transactionsPage_->showMessage(text, isError)) {
         return;
@@ -219,6 +239,8 @@ void BudgetView::showMessage(const QString &text, bool isError) {
         setInlineMessage(editorFeedback_, text, isError);
     } else if (pages_->currentWidget() == budgetOverviewPage_) {
         setInlineMessage(overviewFeedback_, text, isError);
+    } else if (pages_->currentWidget() == diningPage_) {
+        diningPage_->setMessage(text, isError);
     } else {
         setInlineMessage(feedback_, text, isError);
     }
@@ -234,6 +256,23 @@ void BudgetView::askDeleteConfirmation(const QString &message) {
     // Queued so the controller's requestDelete has returned before the box's event loop starts.
     QMetaObject::invokeMethod(this, [this, message] { showDeleteConfirmation(message); },
                               Qt::QueuedConnection);
+}
+
+void BudgetView::askLinkedDelete(const LinkedDeletePrompt &prompt) {
+    // Queued like the plain question, so the controller call that raised it has returned.
+    QMetaObject::invokeMethod(this, [this, prompt] { showLinkedDelete(prompt); }, Qt::QueuedConnection);
+}
+
+void BudgetView::openDiningPage() {
+    diningPage_->refresh();
+    diningPage_->setMessage({}, false);
+    pages_->showPage(diningPage_);
+    diningPage_->backButton()->setFocus();
+}
+
+void BudgetView::closeDiningPage() {
+    pages_->showPage(mainPage_);
+    homeDiningQuarter_->setFocus();
 }
 
 void BudgetView::expectDecision(QWidget *field, std::function<bool(DecisionChoice)> resolve) {
@@ -301,4 +340,16 @@ void BudgetView::showDeleteConfirmation(const QString &message) {
     const bool remove = confirmDeletion(this, QStringLiteral("Confirm delete"), message,
                                         QStringLiteral("Delete"));
     controller_.resolveDelete(remove ? DeleteChoice::Delete : DeleteChoice::Cancel);
+}
+
+void BudgetView::showLinkedDelete(const LinkedDeletePrompt &prompt) {
+    AskSheet sheet(this, QStringLiteral("Linked Dining Plus entry"), prompt.message);
+    sheet.setAnimated(sheetsAnimate(*this));
+    sheet.setDefaultChoice(sheet.addChoice(QStringLiteral("Cancel"), AskSheet::Role::Cancel));
+    auto *one = sheet.addChoice(prompt.oneLabel, AskSheet::Role::Plain);
+    auto *both = sheet.addChoice(prompt.bothLabel, AskSheet::Role::Destructive);
+    const QPushButton *answer = sheet.ask();
+    controller_.resolveDelete(answer == both  ? DeleteChoice::DeleteBoth
+                              : answer == one ? DeleteChoice::Delete
+                                              : DeleteChoice::Cancel);
 }

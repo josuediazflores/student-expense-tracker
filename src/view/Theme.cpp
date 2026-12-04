@@ -5,6 +5,7 @@
 #include "BudgetsPage.h"
 #include "ChartCarousel.h"
 #include "Charts.h"
+#include "DiningPage.h"
 #include "ExpenseSheet.h"
 #include "Theme.h"
 
@@ -28,6 +29,7 @@ void BudgetView::applyAppearance() {
     if (homeRing_) showHome(controller_.screen());
     refreshSpending();
     if (budgetsPage_) budgetsPage_->refresh();
+    if (diningPage_) diningPage_->refresh();
     auto *navigation = static_cast<NavigationTabBar *>(tabs_->tabBar());
     navigation->setCapsuleColors(card, grid);
     navigation->setTabColors(QColor(dark ? "#293a55" : "#e8f0fc"), QColor(dark ? "#95c1ff" : "#1158b3"),
@@ -240,6 +242,15 @@ void BudgetView::applyAppearance() {
         QPushButton:hover { border-color: @grid; }
         QPushButton:focus { border: 2px solid @accent; }
         QPushButton:pressed { background: @grid; }
+        QPushButton[choicePill="true"] {
+            background: transparent; color: palette(text); border: 1px solid @grid;
+            border-radius: 22px; padding: 0 8px; font-size: 11pt;
+        }
+        QPushButton[choicePill="true"]:hover { border-color: @accent; }
+        QPushButton[choicePill="true"]:checked {
+            background: @tint; color: @link; border-color: @accent; font-weight: 600;
+        }
+        QPushButton[choicePill="true"]:focus { border: 2px solid @accent; }
         QPushButton[primary="true"] {
             background: @accent; color: @onAccent; border-color: @accent; font-weight: 600;
         }

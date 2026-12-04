@@ -133,6 +133,18 @@ inline bool confirmDeletion(QWidget *parent, const QString &title, const QString
     return sheet.ask() == remove;
 }
 
+// A rounded button that stays pressed, for choosing one of a few options (a plan, a wallet, a
+// place) or switching a setting. The app stylesheet draws the pressed state.
+inline QPushButton *makeChoicePill(const QString &text, const QString &objectName) {
+    auto *pill = new QPushButton(text);
+    pill->setObjectName(objectName);
+    pill->setProperty("choicePill", true);
+    pill->setCheckable(true);
+    pill->setMinimumHeight(44);
+    pill->setAutoDefault(false);
+    return pill;
+}
+
 class CircularToolButton : public QToolButton {
 public:
     using QToolButton::QToolButton;
@@ -435,7 +447,12 @@ public:
         gear->setFixedSize(44, 44);
 
         auto *sheet = makeSettingsSheet(static_cast<NavigationTabBar *>(tabBar()), controller);
-        connect(gear, &QToolButton::clicked, sheet, &QDialog::open);
+        auto *diningCard = sheet->findChild<QPushButton *>(QStringLiteral("settingsDiningCard"));
+        connect(gear, &QToolButton::clicked, sheet, [sheet, diningCard, &controller] {
+            const QSignalBlocker syncOnly(diningCard);
+            diningCard->setChecked(!controller.diningCardHidden());
+            sheet->open();
+        });
         return gear;
     }
 
@@ -509,6 +526,17 @@ private:
         });
         animate->setMinimumHeight(32);
         preferenceRows->addWidget(animate);
+        auto *diningDivider = new QFrame;
+        diningDivider->setObjectName(QStringLiteral("settingsDivider"));
+        diningDivider->setFixedHeight(1);
+        preferenceRows->addWidget(diningDivider);
+        // Checked while the card shows; the gear sets it from the controller each time it opens.
+        auto *diningCard = makeChoicePill(QStringLiteral("Show dining card on Home"),
+                                          QStringLiteral("settingsDiningCard"));
+        connect(diningCard, &QPushButton::toggled, sheet, [&controller](bool shown) {
+            controller.setDiningCardHidden(!shown);
+        });
+        preferenceRows->addWidget(diningCard);
         layout->addWidget(preferences);
 
         auto *status = new QLabel;
@@ -573,6 +601,54 @@ inline QLabel *makeLabel(const QString &text, int size, bool bold = false, bool 
     label->setFont(font);
     label->setProperty("muted", muted);
     return label;
+}
+
+// A label's "negative" property drives its red text in the stylesheet.
+inline void setLabelNegative(QLabel *label, bool negative) {
+    label->setProperty("negative", negative);
+    label->style()->unpolish(label);
+    label->style()->polish(label);
+}
+
+// Removes and deletes every widget a layout holds, for rows that are rebuilt with each screen.
+inline void clearRows(QLayout *rows) {
+    while (auto *item = rows->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+}
+
+// Joiners and no-break spaces keep a date like "Nov 29–Dec 5" on one line; screen readers get plain text.
+inline void setUnbrokenDate(QLabel *label, const QString &text) {
+    QString joined = text;
+    joined.replace(QChar(0x2013), QStringLiteral("⁠–⁠"));
+    const int separator = joined.lastIndexOf(kHeadingSeparator);
+    if (separator >= 0) {
+        const int dateStart = separator + int(kHeadingSeparator.size());
+        QString date = joined.mid(dateStart);
+        date.replace(QChar(' '), QChar(0x00A0));
+        joined = joined.left(dateStart) + date;
+    }
+    label->setText(joined);
+    label->setAccessibleName(text);
+}
+
+// A row's lines never push the amount off a narrow screen.
+inline QLabel *makeRowLabel(const QString &text, int size, bool bold, bool muted) {
+    auto *label = makeLabel(text, size, bold, muted);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    return label;
+}
+
+// The badge status for a screen's status; the view may not include the Model.
+inline Theme::Status statusFor(BudgetStatus status) {
+    switch (status) {
+    case BudgetStatus::OnTrack: return Theme::Status::OnTrack;
+    case BudgetStatus::Watch: return Theme::Status::Watch;
+    case BudgetStatus::Over: break;
+    }
+    return Theme::Status::Over;
 }
 
 // A single keyboard and accessibility target for the whole card.
