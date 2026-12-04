@@ -1,4 +1,5 @@
 #include "BudgetModel.h"
+#include "DiningPresets.h"
 #include "ExpenseTagRules.h"
 
 #include <QRegularExpression>
@@ -25,6 +26,35 @@ QString overlapMessage() {
 Budget withTrimmedCategory(Budget budget) {
     budget.category = budget.category.trimmed();
     return budget;
+}
+
+// The rule as it is stored (match text simplified, category as ruleCategories() spells it),
+// or nothing with the reason in *error. skipIndex is the rule being replaced, if any.
+std::optional<CategoryRule> checkedRule(const CategoryRule &rule,
+                                        const QVector<CategoryRule> &existing, qsizetype skipIndex,
+                                        QString *error) {
+    auto reject = [error](const QString &message) -> std::optional<CategoryRule> {
+        if (error) *error = message;
+        return std::nullopt;
+    };
+    const QString matchText = rule.matchText.simplified();
+    if (matchText.size() < minRuleMatchLength)
+        return reject(QStringLiteral("A rule needs at least %1 characters to match.")
+                          .arg(minRuleMatchLength));
+    if (matchText.size() > maxRuleMatchLength)
+        return reject(QStringLiteral("A rule can match at most %1 characters.")
+                          .arg(maxRuleMatchLength));
+    const QString wanted = rule.category.trimmed();
+    QString category;
+    for (const QString &candidate : ruleCategories())
+        if (candidate.compare(wanted, Qt::CaseInsensitive) == 0) category = candidate;
+    if (category.isEmpty()) return reject(QStringLiteral("Choose a category for the rule."));
+    for (qsizetype i = 0; i < existing.size(); ++i) {
+        if (i != skipIndex &&
+            normalizedRuleText(existing.at(i).matchText) == normalizedRuleText(matchText))
+            return reject(QStringLiteral("A rule for %1 already exists.").arg(matchText));
+    }
+    return CategoryRule{matchText, category};
 }
 }
 
@@ -162,24 +192,35 @@ qint64 IncomePlan::billsCents() const {
     return total;
 }
 
+QDate nextDueDate(int dueDay, const QDate &today) {
+    const auto inMonth = [dueDay](const QDate &anyDayOfMonth) {
+        return QDate(anyDayOfMonth.year(), anyDayOfMonth.month(),
+                     qMin(dueDay, anyDayOfMonth.daysInMonth()));
+    };
+    const QDate thisMonth = inMonth(today);
+    return thisMonth >= today ? thisMonth : inMonth(today.addMonths(1));
+}
+
 bool BudgetModel::setIncomePlan(const IncomePlan &plan, QString *error) {
     auto reject = [error](const QString &message) {
         if (error) *error = message;
         return false;
     };
-    if (plan.monthlyIncomeCents && *plan.monthlyIncomeCents < 0)
-        return reject(QStringLiteral("Monthly income cannot be negative."));
-    IncomePlan cleaned{plan.monthlyIncomeCents, {}};
+    if (plan.monthlyMoneyCents && *plan.monthlyMoneyCents < 0)
+        return reject(QStringLiteral("Monthly money cannot be negative."));
+    IncomePlan cleaned{plan.monthlyMoneyCents, {}};
     qint64 total = 0;
     for (const FixedBill &bill : plan.bills) {
         const QString name = bill.name.trimmed();
         if (name.isEmpty()) return reject(QStringLiteral("Give each bill a name."));
         if (bill.amountCents < 0)
             return reject(QStringLiteral("%1 cannot be negative.").arg(name));
+        if (bill.dueDay && (*bill.dueDay < 1 || *bill.dueDay > 31))
+            return reject(QStringLiteral("%1's due day must be from 1 to 31.").arg(name));
         if (bill.amountCents > std::numeric_limits<qint64>::max() - total)
             return reject(QStringLiteral("Fixed bills add up to too much."));
         total += bill.amountCents;
-        cleaned.bills.append({name, bill.amountCents});
+        cleaned.bills.append({name, bill.amountCents, bill.dueDay});
     }
     incomePlan_ = cleaned;
     if (error) error->clear();
@@ -209,7 +250,13 @@ bool BudgetModel::addExpense(const QString &amountDollars, const QDate &date,
 
 bool BudgetModel::addExpense(const QString &amountDollars, const QDate &date,
                              const QString &category, const QStringList &tags, QString *error) {
-    return writeExpense(expenses_.size(), amountDollars, date, category, tags, error);
+    return addExpense(amountDollars, date, category, tags, QString(), QString(), error);
+}
+
+bool BudgetModel::addExpense(const QString &amountDollars, const QDate &date,
+                             const QString &category, const QStringList &tags,
+                             const QString &name, const QString &note, QString *error) {
+    return writeExpense(expenses_.size(), amountDollars, date, category, tags, name, note, error);
 }
 
 bool BudgetModel::replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
@@ -227,7 +274,19 @@ bool BudgetModel::replaceExpense(qsizetype index, const QString &amountDollars, 
         if (error) *error = QStringLiteral("Choose an expense to edit.");
         return false;
     }
-    return writeExpense(index, amountDollars, date, category, tags, error);
+    const Expense &current = expenses_.at(index);
+    return writeExpense(index, amountDollars, date, category, tags, current.name, current.note,
+                        error);
+}
+
+bool BudgetModel::replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
+                                 const QString &category, const QStringList &tags,
+                                 const QString &name, const QString &note, QString *error) {
+    if (index < 0 || index >= expenses_.size()) {
+        if (error) *error = QStringLiteral("Choose an expense to edit.");
+        return false;
+    }
+    return writeExpense(index, amountDollars, date, category, tags, name, note, error);
 }
 
 bool BudgetModel::addExpense(const char *amountDollars, const QDate &date, QString *error) {
@@ -241,7 +300,8 @@ bool BudgetModel::addExpense(std::nullptr_t, const QDate &, QString *error) {
 }
 
 bool BudgetModel::writeExpense(qsizetype index, const QString &amountDollars, const QDate &date,
-                               const QString &category, const QStringList &tags, QString *error) {
+                               const QString &category, const QStringList &tags,
+                               const QString &name, const QString &note, QString *error) {
     const QString text = amountDollars.trimmed();
     if (text.isEmpty()) {
         if (error) *error = QStringLiteral("Expense amount is required.");
@@ -285,7 +345,17 @@ bool BudgetModel::writeExpense(qsizetype index, const QString &amountDollars, co
         if (!normalizedTags.contains(normalized, Qt::CaseInsensitive))
             normalizedTags.append(normalized);
     }
-    Expense expense{*cents, date, category.trimmed(), normalizedTags};
+    const QString trimmedName = name.trimmed();
+    if (trimmedName.size() > maxExpenseNameLength) {
+        if (error) *error = QStringLiteral("A name cannot be longer than 60 characters.");
+        return false;
+    }
+    const QString trimmedNote = note.trimmed();
+    if (trimmedNote.size() > maxExpenseNoteLength) {
+        if (error) *error = QStringLiteral("A note cannot be longer than 500 characters.");
+        return false;
+    }
+    Expense expense{*cents, date, category.trimmed(), normalizedTags, trimmedName, trimmedNote};
     if (append) expenses_.append(expense);
     else expenses_[index] = expense;
     spendingCents_ = updatedSpending;
@@ -306,4 +376,258 @@ bool BudgetModel::removeExpense(qsizetype index, QString *error) {
 
 DecimalCents BudgetModel::remainingBudgetCents() const {
     return DecimalCents(totalCents()) - spendingCents_;
+}
+
+bool BudgetModel::addRule(const CategoryRule &rule, QString *error) {
+    const auto checked = checkedRule(rule, rules_, -1, error);
+    if (!checked) return false;
+    rules_.append(*checked);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::updateRule(qsizetype index, const CategoryRule &rule, QString *error) {
+    if (index < 0 || index >= rules_.size()) {
+        if (error) *error = QStringLiteral("Choose a rule.");
+        return false;
+    }
+    const auto checked = checkedRule(rule, rules_, index, error);
+    if (!checked) return false;
+    rules_[index] = *checked;
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::moveRule(qsizetype from, qsizetype to, QString *error) {
+    if (from < 0 || from >= rules_.size() || to < 0 || to >= rules_.size()) {
+        if (error) *error = QStringLiteral("Choose a rule.");
+        return false;
+    }
+    rules_.move(from, to);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::removeRule(qsizetype index, QString *error) {
+    if (index < 0 || index >= rules_.size()) {
+        if (error) *error = QStringLiteral("Choose a rule.");
+        return false;
+    }
+    rules_.remove(index);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::setBuiltInRuleEnabled(const QString &matchText, bool enabled, QString *error) {
+    QString spelled;
+    for (const CategoryRule &rule : builtInCategoryRules())
+        if (normalizedRuleText(rule.matchText) == normalizedRuleText(matchText))
+            spelled = rule.matchText;
+    if (spelled.isEmpty()) {
+        if (error) *error = QStringLiteral("Choose a rule.");
+        return false;
+    }
+    disabledBuiltInRules_.removeAll(spelled);
+    if (!enabled) disabledBuiltInRules_.append(spelled);
+    if (error) error->clear();
+    return true;
+}
+
+namespace {
+// The quarter as it is stored (name trimmed), or nothing with the reason in *error.
+// skipIndex is the quarter being replaced, if any.
+std::optional<DiningQuarter> checkedQuarter(const DiningQuarter &q,
+                                            const QVector<DiningQuarter> &existing,
+                                            qsizetype skipIndex, QString *error) {
+    auto reject = [error](const QString &message) -> std::optional<DiningQuarter> {
+        if (error) *error = message;
+        return std::nullopt;
+    };
+    DiningQuarter quarter = q;
+    quarter.name = q.name.trimmed();
+    if (quarter.name.isEmpty()) return reject(QStringLiteral("Name the quarter."));
+    if (quarter.name.size() > maxDiningQuarterNameLength)
+        return reject(QStringLiteral("A quarter name can be at most %1 characters.")
+                          .arg(maxDiningQuarterNameLength));
+    bool knownPlan = quarter.plan == QStringLiteral("Custom");
+    for (const DiningPlanPreset &preset : diningPlanPresets())
+        knownPlan = knownPlan || preset.plan == quarter.plan;
+    if (!knownPlan) return reject(QStringLiteral("Choose a meal plan."));
+    if (!quarter.start.isValid() || !quarter.end.isValid())
+        return reject(QStringLiteral("Choose the quarter's first and last day."));
+    if (quarter.end < quarter.start)
+        return reject(QStringLiteral("The quarter's last day must be on or after its first day."));
+    if (quarter.startingCents < 0 || quarter.carriedCents < 0 || quarter.setAsideCents < 0)
+        return reject(QStringLiteral("Points cannot be negative."));
+    if (quarter.carriedCents > kDiningCarryCapCents)
+        return reject(QStringLiteral("At most %1 points carry over.")
+                          .arg(kDiningCarryCapCents / 100));
+    if (quarter.setAsideCents > quarter.startingCents + quarter.carriedCents)
+        return reject(QStringLiteral("You can't keep back more points than the quarter has."));
+    for (qsizetype i = 0; i < existing.size(); ++i) {
+        const DiningQuarter &other = existing.at(i);
+        if (i != skipIndex && quarter.start <= other.end && other.start <= quarter.end)
+            return reject(QStringLiteral("Those dates overlap %1.").arg(other.name));
+    }
+    return quarter;
+}
+
+// The entry as it is stored (place trimmed), or nothing with the reason in *error.
+std::optional<DiningEntry> checkedEntry(const DiningEntry &e, QString *error) {
+    auto reject = [error](const QString &message) -> std::optional<DiningEntry> {
+        if (error) *error = message;
+        return std::nullopt;
+    };
+    DiningEntry entry = e;
+    entry.place = e.place.trimmed();
+    if (!entry.date.isValid()) return reject(QStringLiteral("Choose a date."));
+    if (entry.cents < 0) return reject(QStringLiteral("The amount cannot be negative."));
+    // A balance of 0 is real; a purchase or top-up of 0 changes nothing.
+    if (entry.cents == 0 && entry.kind != DiningEntryKind::BalanceUpdate)
+        return reject(QStringLiteral("Enter an amount above 0."));
+    if (entry.kind == DiningEntryKind::DiningPlusTopUp && entry.wallet != DiningWallet::DiningPlus)
+        return reject(QStringLiteral("Money can only be added to Dining Plus."));
+    if (entry.place.size() > maxDiningPlaceLength)
+        return reject(QStringLiteral("A place can be at most %1 characters.")
+                          .arg(maxDiningPlaceLength));
+    return entry;
+}
+}  // namespace
+
+bool BudgetModel::addDiningQuarter(const DiningQuarter &q, QString *error) {
+    const auto checked = checkedQuarter(q, diningQuarters_, -1, error);
+    if (!checked) return false;
+    diningQuarters_.append(*checked);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::updateDiningQuarter(qsizetype index, const DiningQuarter &q, QString *error) {
+    if (index < 0 || index >= diningQuarters_.size()) {
+        if (error) *error = QStringLiteral("Choose a quarter.");
+        return false;
+    }
+    const auto checked = checkedQuarter(q, diningQuarters_, index, error);
+    if (!checked) return false;
+    diningQuarters_[index] = *checked;
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::addDiningEntry(const DiningEntry &e, QString *error) {
+    const auto checked = checkedEntry(e, error);
+    if (!checked) return false;
+    diningEntries_.append(*checked);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::replaceDiningEntry(qsizetype index, const DiningEntry &e, QString *error) {
+    if (index < 0 || index >= diningEntries_.size()) {
+        if (error) *error = QStringLiteral("Choose a dining entry.");
+        return false;
+    }
+    const auto checked = checkedEntry(e, error);
+    if (!checked) return false;
+    diningEntries_[index] = *checked;
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::removeDiningEntry(qsizetype index, QString *error) {
+    if (index < 0 || index >= diningEntries_.size()) {
+        if (error) *error = QStringLiteral("Choose a dining entry.");
+        return false;
+    }
+    diningEntries_.remove(index);
+    if (error) error->clear();
+    return true;
+}
+
+namespace {
+// The subscription as it is stored (name and category trimmed), or nothing with the reason in
+// *error. skipIndex is the subscription being replaced, if any.
+std::optional<Subscription> checkedSubscription(const Subscription &s,
+                                                const QVector<Subscription> &existing,
+                                                qsizetype skipIndex, QString *error) {
+    auto reject = [error](const QString &message) -> std::optional<Subscription> {
+        if (error) *error = message;
+        return std::nullopt;
+    };
+    Subscription subscription = s;
+    subscription.name = s.name.trimmed();
+    subscription.category = s.category.trimmed();
+    if (subscription.name.isEmpty()) return reject(QStringLiteral("Give the subscription a name."));
+    if (subscription.name.size() > maxSubscriptionNameLength)
+        return reject(QStringLiteral("A name cannot be longer than %1 characters.")
+                          .arg(maxSubscriptionNameLength));
+    if (subscription.amountCents <= 0)
+        return reject(QStringLiteral("Enter an amount more than $0.00."));
+    if (subscription.billingDay < 1 || subscription.billingDay > 31)
+        return reject(QStringLiteral("Pick a day from 1 to 31."));
+    // Every stored amount is positive and they already fit together, so this sum cannot overflow.
+    qint64 otherCents = 0;
+    for (qsizetype i = 0; i < existing.size(); ++i) {
+        if (i == skipIndex) continue;
+        const Subscription &other = existing.at(i);
+        if (other.name.compare(subscription.name, Qt::CaseInsensitive) == 0)
+            return reject(QStringLiteral("You already have a subscription called %1.")
+                              .arg(subscription.name));
+        otherCents += other.amountCents;
+    }
+    if (!subscription.lastChargedMonth.isValid() || subscription.lastChargedMonth.day() != 1)
+        return reject(QStringLiteral("A subscription's last charged month is not valid."));
+    if (subscription.amountCents > std::numeric_limits<qint64>::max() - otherCents)
+        return reject(QStringLiteral("Subscriptions add up to too much."));
+    return subscription;
+}
+}  // namespace
+
+bool BudgetModel::addSubscription(const Subscription &s, QString *error) {
+    const auto checked = checkedSubscription(s, subscriptions_, -1, error);
+    if (!checked) return false;
+    subscriptions_.append(*checked);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::replaceSubscription(qsizetype index, const Subscription &s, QString *error) {
+    if (index < 0 || index >= subscriptions_.size()) {
+        if (error) *error = QStringLiteral("Choose a subscription.");
+        return false;
+    }
+    const auto checked = checkedSubscription(s, subscriptions_, index, error);
+    if (!checked) return false;
+    subscriptions_[index] = *checked;
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::removeSubscription(qsizetype index, QString *error) {
+    if (index < 0 || index >= subscriptions_.size()) {
+        if (error) *error = QStringLiteral("Choose a subscription.");
+        return false;
+    }
+    subscriptions_.remove(index);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::chargeSubscription(qsizetype index, QString *error) {
+    if (index < 0 || index >= subscriptions_.size()) {
+        if (error) *error = QStringLiteral("Choose a subscription.");
+        return false;
+    }
+    Subscription &s = subscriptions_[index];
+    if (!writeExpense(expenses_.size(), DecimalCents(s.amountCents).toDollarsString(),
+                      nextSubscriptionCharge(s), s.category, {}, s.name, QString(), error))
+        return false;
+    s.lastChargedMonth = s.lastChargedMonth.addMonths(1);
+    return true;
+}
+
+qint64 BudgetModel::subscriptionsMonthlyCents() const {
+    qint64 total = 0;
+    for (const Subscription &s : subscriptions_) total += s.amountCents;
+    return total;
 }

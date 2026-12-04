@@ -15,6 +15,8 @@ find_package(Qt6 COMPONENTS Core Widgets Sql REQUIRED)
 # Each MVC layer is its own target, so a Model or Controller that touches a
 # Widgets symbol fails to link instead of quietly depending on the GUI.
 add_library(budget_model STATIC src/BudgetModel.cpp src/DecimalCents.cpp)
+target_sources(budget_model PRIVATE src/CategoryRules.cpp)
+target_sources(budget_model PRIVATE src/DiningPoints.cpp src/DiningPresets.cpp)
 target_include_directories(budget_model PUBLIC src)
 target_link_libraries(budget_model PUBLIC Qt6::Core)
 
@@ -22,12 +24,31 @@ target_link_libraries(budget_model PUBLIC Qt6::Core)
 add_library(budget_store STATIC src/BudgetStore.cpp)
 target_link_libraries(budget_store PUBLIC budget_model Qt6::Core Qt6::Sql)
 
-add_library(budget_controller STATIC src/BudgetController.cpp)
+add_library(budget_controller STATIC src/BudgetController.cpp src/SpendingReport.cpp)
 target_link_libraries(budget_controller PUBLIC budget_model budget_store Qt6::Core)
+target_sources(budget_controller PRIVATE src/BudgetSummary.cpp)
+target_sources(budget_controller PRIVATE src/BudgetDecisions.cpp)
 
 # The GUI application.
-add_executable(app src/main.cpp src/BudgetView.cpp src/ui.qrc)
-target_link_libraries(app PRIVATE budget_controller Qt6::Widgets)
+# Painted chart widgets, shared by the pages and tested on their own.
+add_library(budget_charts STATIC src/view/Charts.cpp src/view/ChartCarousel.cpp)
+target_include_directories(budget_charts PUBLIC src/view)
+target_link_libraries(budget_charts PUBLIC Qt6::Widgets)
+target_sources(budget_charts PRIVATE src/view/SpendingWidgets.cpp)
+target_sources(budget_charts PRIVATE src/view/DecisionSheet.cpp src/view/ImportSheet.cpp)
+# The in-app question sheet and the rounded pop-up windows and calendar.
+target_sources(budget_charts PRIVATE src/view/AskSheet.cpp src/view/RoundedPopups.cpp)
+# The decision sheet shows BudgetDisplay.h's prompt, which lives in src.
+target_include_directories(budget_charts PUBLIC src)
+
+add_executable(app src/main.cpp src/BudgetView.cpp src/view/Theme.cpp src/view/HomePage.cpp
+    src/view/BudgetsPage.cpp src/view/TransactionsPage.cpp src/view/ExpenseSheet.cpp
+    src/view/SpendingPage.cpp src/ui.qrc)
+target_sources(app PRIVATE src/view/TransactionDetailPage.cpp src/view/RulesPage.cpp)
+target_sources(app PRIVATE src/view/MonthSetupSheet.cpp)
+target_sources(app PRIVATE src/view/DiningPage.cpp src/view/DiningSheets.cpp)
+target_sources(app PRIVATE src/view/SubscriptionSheet.cpp)
+target_link_libraries(app PRIVATE budget_controller budget_charts Qt6::Widgets)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     enable_language(OBJCXX)
@@ -36,15 +57,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_link_libraries(app PRIVATE "${APPKIT_FRAMEWORK}")
 
     set(app_name "SCU Student Budget")
-    set(app_icon src/assets/app-icon.icns)
-    set_source_files_properties("${app_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    target_sources(app PRIVATE "${app_icon}")
     set_target_properties(app PROPERTIES
         MACOSX_BUNDLE TRUE
         OUTPUT_NAME "${app_name}"
         MACOSX_BUNDLE_BUNDLE_NAME "${app_name}"
         MACOSX_BUNDLE_GUI_IDENTIFIER edu.scu.studentbudget.local
-        MACOSX_BUNDLE_ICON_FILE app-icon.icns
     )
 
     # Keep the original command-line entry point alongside the Mac app.
@@ -64,7 +81,25 @@ if(BUILD_TESTING)
     target_link_libraries(test_build PRIVATE budget_controller Qt6::Core Qt6::Sql)
     target_include_directories(test_build PRIVATE tests)
     add_test(NAME test_build COMMAND test_build)
+    # Widget tests live in tests/view so the Core-only test_build above never links Widgets.
+    file(GLOB VIEW_TEST_SOURCES CONFIGURE_DEPENDS tests/view/*.cpp)
+    add_executable(view_tests ${VIEW_TEST_SOURCES})
+    target_link_libraries(view_tests PRIVATE budget_charts Qt6::Widgets)
+    target_include_directories(view_tests PRIVATE tests)
+    add_test(NAME view_tests COMMAND view_tests)
+    # No window server is needed: the tests render offscreen.
+    set_tests_properties(view_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME layering
              COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
                      -P ${CMAKE_SOURCE_DIR}/tests/CheckLayering.cmake)
 endif()
+
+if(BUILD_TESTING)
+    # The palette test compares the view's category list with the model's.
+    target_link_libraries(view_tests PRIVATE budget_model)
+endif()
+target_sources(budget_charts PRIVATE src/view/HomeCharts.cpp)
+target_sources(budget_controller PRIVATE src/HomeScreen.cpp)
+target_sources(budget_model PRIVATE src/Subscriptions.cpp src/CsvImport.cpp)
+target_sources(budget_controller PRIVATE src/BudgetAlerts.cpp)
+target_sources(app PRIVATE src/view/AlertBanner.cpp)

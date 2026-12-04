@@ -1,6 +1,9 @@
 #pragma once
 
+#include "CategoryRules.h"
 #include "DecimalCents.h"
+#include "DiningPoints.h"
+#include "Subscriptions.h"
 
 #include <QDate>
 #include <QString>
@@ -24,12 +27,18 @@ struct Budget {
 struct FixedBill {
     QString name;  // trimmed, never empty
     qint64 amountCents;
+    std::optional<int> dueDay;  // day of the month, 1 to 31; empty when the student gave none
 };
 
-// What the student told the first-run setup, per month. Both parts are optional: a student
-// on an irregular allowance has no monthly income, and some students have no fixed bills.
+// The next date a bill with this due day falls due, counting today: the due day in today's
+// month, or in the next month once it has passed. A day past a month's end means its last day.
+QDate nextDueDate(int dueDay, const QDate &today);
+
+// What the student told the first-run setup, per month. Both parts are optional: some
+// students give no amount, and some have no fixed bills.
 struct IncomePlan {
-    std::optional<qint64> monthlyIncomeCents;
+    // Income, allowance, or the most the student wants to spend each month; empty when not given.
+    std::optional<qint64> monthlyMoneyCents;
     QVector<FixedBill> bills;
 
     qint64 billsCents() const;
@@ -40,7 +49,12 @@ struct Expense {
     QDate date;
     QString category;  // trimmed; empty means uncategorized (saved before categories existed)
     QStringList tags;  // trimmed, non-empty, and unique without regard to case
+    QString name;  // trimmed, at most maxExpenseNameLength; empty for unnamed expenses
+    QString note;  // trimmed, at most maxExpenseNoteLength
 };
+
+constexpr qsizetype maxExpenseNameLength = 60;
+constexpr qsizetype maxExpenseNoteLength = 500;
 
 class BudgetModel {
 public:
@@ -62,12 +76,12 @@ public:
     static std::optional<qint64> parseBudgetAmount(const QString &amountDollars,
                                                    QString *error = nullptr);
     // The same parsing for any whole-cent amount; `label` names it in error messages, such
-    // as "Monthly income".
+    // as "Monthly money".
     static std::optional<qint64> parseWholeCents(const QString &amountDollars,
                                                  const QString &label, QString *error = nullptr);
 
-    // Empty until the first-run setup is answered. A skipped setup is a plan with no income
-    // and no bills, so the app knows not to ask again.
+    // Empty until the first-run setup is answered. A skipped setup is a plan with no monthly
+    // money and no bills, so the app knows not to ask again.
     const std::optional<IncomePlan> &incomePlan() const { return incomePlan_; }
     // Rejects a negative amount, a bill without a name, and bills that add up past qint64.
     bool setIncomePlan(const IncomePlan &plan, QString *error = nullptr);
@@ -85,6 +99,9 @@ public:
                     QString *error = nullptr);
     bool addExpense(const QString &amountDollars, const QDate &date, const QString &category,
                     const QStringList &tags, QString *error = nullptr);
+    bool addExpense(const QString &amountDollars, const QDate &date, const QString &category,
+                    const QStringList &tags, const QString &name, const QString &note,
+                    QString *error = nullptr);
 
 private:
     template <typename Amount>
@@ -113,23 +130,86 @@ public:
 
     bool replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
                         const QString &category, QString *error = nullptr);
+    // The overloads without a name and note keep the expense's current ones.
     bool replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
                         const QString &category, const QStringList &tags,
                         QString *error = nullptr);
+    bool replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
+                        const QString &category, const QStringList &tags, const QString &name,
+                        const QString &note, QString *error = nullptr);
     const QVector<Expense> &expenses() const { return expenses_; }  // entry order
     // Removes one expense and its exact amount from total spending; the rest keep their order.
     bool removeExpense(qsizetype index, QString *error = nullptr);
     const DecimalCents &totalSpendingCents() const { return spendingCents_; }
     DecimalCents remainingBudgetCents() const;
 
+    // The student's category rules, in the order they are checked. Each needs a match text
+    // of at least minRuleMatchLength characters, unique ignoring case and extra spaces, and a
+    // category from ruleCategories(). Stored match text is trimmed with inner spaces
+    // collapsed; the category is stored as ruleCategories() spells it.
+    const QVector<CategoryRule> &rules() const { return rules_; }
+    bool addRule(const CategoryRule &rule, QString *error = nullptr);
+    bool updateRule(qsizetype index, const CategoryRule &rule, QString *error = nullptr);
+    // Moves the rule at `from` so it ends up at `to`; the others keep their order.
+    bool moveRule(qsizetype from, qsizetype to, QString *error = nullptr);
+    bool removeRule(qsizetype index, QString *error = nullptr);
+    // Built-in rules the student turned off, by their match text as builtInCategoryRules()
+    // spells it. Built-in rules can be turned off but never deleted.
+    const QStringList &disabledBuiltInRules() const { return disabledBuiltInRules_; }
+    // Rejects a match text that names no built-in rule.
+    bool setBuiltInRuleEnabled(const QString &matchText, bool enabled, QString *error = nullptr);
+    // Whether the Rules page shows each of its two sections folded. A display preference only.
+    bool yourRulesCollapsed() const { return yourRulesCollapsed_; }
+    void setYourRulesCollapsed(bool collapsed) { yourRulesCollapsed_ = collapsed; }
+    bool builtInRulesCollapsed() const { return builtInRulesCollapsed_; }
+    void setBuiltInRulesCollapsed(bool collapsed) { builtInRulesCollapsed_ = collapsed; }
+
+    // Dining quarters in the order they were added. A quarter's dates may not share a day
+    // with another's; its name is stored trimmed.
+    const QVector<DiningQuarter> &diningQuarters() const { return diningQuarters_; }
+    bool addDiningQuarter(const DiningQuarter &q, QString *error = nullptr);
+    bool updateDiningQuarter(qsizetype index, const DiningQuarter &q, QString *error = nullptr);
+    // Dining entries in entry order, places stored trimmed. Not checked against quarter dates,
+    // so a later quarter edit can never make a saved file fail to load.
+    const QVector<DiningEntry> &diningEntries() const { return diningEntries_; }
+    bool addDiningEntry(const DiningEntry &e, QString *error = nullptr);
+    bool replaceDiningEntry(qsizetype index, const DiningEntry &e, QString *error = nullptr);
+    bool removeDiningEntry(qsizetype index, QString *error = nullptr);
+    bool diningCardHidden() const { return diningCardHidden_; }
+    void setDiningCardHidden(bool hidden) { diningCardHidden_ = hidden; }
+
+    // Monthly subscriptions in the order added, name and category stored trimmed.
+    const QVector<Subscription> &subscriptions() const { return subscriptions_; }
+    // Rejects an empty name, one over 60 characters, an amount of $0.00 or less, a day outside
+    // 1..31, a name another subscription has (ignoring case), a last charged month that is not
+    // a valid first day, and amounts adding up past qint64.
+    bool addSubscription(const Subscription &s, QString *error = nullptr);
+    // The same rules; its own name doesn't clash.
+    bool replaceSubscription(qsizetype index, const Subscription &s, QString *error = nullptr);
+    // Expenses, including its past charges, stay as they are.
+    bool removeSubscription(qsizetype index, QString *error = nullptr);
+    // Appends the next charge as an expense (name, amount, category, no tags, no note) dated
+    // nextSubscriptionCharge(s), and moves lastChargedMonth one month on. The only way the month moves.
+    bool chargeSubscription(qsizetype index, QString *error = nullptr);
+    qint64 subscriptionsMonthlyCents() const;
+
 private:
     // The rules every budget must pass; otherBudgetsCents is the total it is added to.
     static bool checkBudget(const Budget &budget, qint64 otherBudgetsCents, QString *error);
     // index == expenses_.size() appends. Replacements keep their original entry order.
     bool writeExpense(qsizetype index, const QString &amountDollars, const QDate &date,
-                      const QString &category, const QStringList &tags, QString *error);
+                      const QString &category, const QStringList &tags, const QString &name,
+                      const QString &note, QString *error);
     QVector<Budget> budgets_;
     QVector<Expense> expenses_;
     std::optional<IncomePlan> incomePlan_;
     DecimalCents spendingCents_;
+    QVector<CategoryRule> rules_;
+    QStringList disabledBuiltInRules_;
+    bool yourRulesCollapsed_ = false;
+    bool builtInRulesCollapsed_ = false;
+    QVector<DiningQuarter> diningQuarters_;
+    QVector<DiningEntry> diningEntries_;
+    bool diningCardHidden_ = false;
+    QVector<Subscription> subscriptions_;
 };

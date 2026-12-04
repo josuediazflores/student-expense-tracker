@@ -1,9 +1,10 @@
 #pragma once
 
+#include "AskSheet.h"
 #include "BudgetDisplay.h"
+#include "Motion.h"
 
 #include <QLabel>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QVector>
@@ -23,12 +24,10 @@ public:
         more_->setFont(type);
         more_->hide();
         connect(more_, &QPushButton::clicked, this, [this] {
-            QMessageBox box(this);
-            box.setWindowTitle(tr("Expense tags"));
-            box.setTextFormat(Qt::PlainText);
-            box.setText(tags_.join(QLatin1Char('\n')));
-            box.setStandardButtons(QMessageBox::Close);
-            box.exec();
+            AskSheet sheet(this, tr("Expense tags"), tags_.join(QLatin1Char('\n')));
+            sheet.setAnimated(sheetsAnimate(*this));
+            sheet.setDefaultChoice(sheet.addChoice(tr("Done"), AskSheet::Role::Primary));
+            sheet.ask();
         });
     }
 

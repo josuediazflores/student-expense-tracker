@@ -21,7 +21,8 @@ TEST_CASE("each budget row shows its category's spending and what is left") {
     REQUIRE(controller.addExpense("30.255", kJan1, " groceries "));
     REQUIRE(controller.addExpense("5", kJan31, "Groceries"));
     REQUIRE(controller.addExpense("99", kJan31.addDays(1), "Groceries"));  // after the period
-    REQUIRE(controller.addExpense("24.50", kJan1, "Transport"));
+    CHECK_FALSE(controller.addExpense("24.50", kJan1, "Transport"));  // takes it over: asks
+    REQUIRE(controller.resolveDecision(DecisionChoice::Left));
     REQUIRE(controller.addExpense("7", kJan1));  // uncategorized
 
     const BudgetScreen screen = controller.screen();
@@ -67,7 +68,8 @@ TEST_CASE("a budget's details show spending against the total and the balance") 
     CHECK(details->balance == "$8.85 left");
     CHECK_FALSE(details->overBudget);
 
-    REQUIRE(controller.addExpense("12", kJan31, "Dining out"));
+    CHECK_FALSE(controller.addExpense("12", kJan31, "Dining out"));  // takes it over: asks
+    REQUIRE(controller.resolveDecision(DecisionChoice::Left));
     details = controller.budgetDetails(0);
     REQUIRE(details.has_value());
     CHECK(details->balance == "$3.15 over");

@@ -1,7 +1,9 @@
+#include "AlertBanner.h"
 #include "BudgetController.h"
 #include "BudgetModel.h"
 #include "BudgetStore.h"
 #include "BudgetView.h"
+#include "RoundedPopups.h"
 
 #include <QApplication>
 #include <QDir>
@@ -12,6 +14,8 @@
 // them, and the view is destroyed before the controller that points to it.
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
+    // Before any window exists, so every pop-up list, calendar and menu opens rounded.
+    RoundedPopups::install(app);
     // The application name picks the per-user data folder below.
     QCoreApplication::setApplicationName(QStringLiteral("SCU Student Budget"));
     const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
@@ -24,6 +28,8 @@ int main(int argc, char *argv[]) {
     BudgetView view(controller);
     controller.setStore(&store);
     controller.setDisplay(&view);
+    // Before the load, so an alert that is already due is announced as the first screen shows.
+    view.setAlertNotifier(systemAlertNotifier(&view));
     // A failed load is shown to the student, and the store then refuses to overwrite the file.
     controller.loadSaved();
     view.show();
