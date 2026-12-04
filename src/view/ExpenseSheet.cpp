@@ -7,6 +7,8 @@
 #include "Theme.h"
 #include "TransactionsPage.h"
 
+#include <QButtonGroup>
+
 QWidget *BudgetView::makeExpenseForm() {
     auto *expenseBox = new QWidget;
     expenseBox->setObjectName(QStringLiteral("expenseSheetForm"));
@@ -54,11 +56,35 @@ QWidget *BudgetView::makeExpenseForm() {
     expenseLayout->addWidget(amountCard);
 
     expenseCategory_ = makeExpenseCategoryPicker();
+    expenseCategory_->setObjectName(QStringLiteral("quickExpenseCategory"));
     expenseDate_ = makeDateEdit(QDate::currentDate());
     auto *fields = makeForm();
     addField(fields, QStringLiteral("Category"), expenseCategory_);
     addField(fields, QStringLiteral("Date"), expenseDate_);
     expenseLayout->addLayout(fields);
+    // Points · Dining Plus: where a Dining points expense is paid from.
+    expenseWallet_ = new QWidget;
+    expenseWallet_->setObjectName(QStringLiteral("diningWallet"));
+    auto *walletRow = new QHBoxLayout(expenseWallet_);
+    walletRow->setContentsMargins(3, 3, 3, 3);
+    walletRow->setSpacing(2);
+    auto *walletGroup = new QButtonGroup(expenseWallet_);
+    const auto addWallet = [&](const QString &text, const QString &name) {
+        auto *button = new QPushButton(text);
+        button->setObjectName(name);
+        button->setProperty("periodSegment", true);
+        button->setCheckable(true);
+        button->setAccessibleName(QStringLiteral("Pay with %1").arg(text.toLower()));
+        walletGroup->addButton(button);
+        walletRow->addWidget(button, 1);
+        return button;
+    };
+    expenseWalletPoints_ = addWallet(QStringLiteral("Points"), QStringLiteral("diningWalletPoints"));
+    expenseWalletPlus_ = addWallet(QStringLiteral("Dining Plus"), QStringLiteral("diningWalletPlus"));
+    expenseWalletPoints_->setChecked(true);
+    expenseWallet_->hide();
+    expenseLayout->addWidget(expenseWallet_);
+    connect(expenseCategory_, &QComboBox::currentIndexChanged, this, &BudgetView::updateExpenseWallet);
     expenseRepeats_ = makeChoicePill(QStringLiteral("Repeats every month"),
                                      QStringLiteral("expenseRepeatsMonthly"));
     expenseLayout->addWidget(expenseRepeats_);
@@ -129,15 +155,29 @@ QWidget *BudgetView::makeExpenseForm() {
     return expenseBox;
 }
 
-void BudgetView::openExpenseSheet(QWidget *source) {
+void BudgetView::openExpenseSheet(QWidget *source, const QString &category) {
     setInlineMessage(expenseFeedback_, {}, false);
     expenseRepeats_->setChecked(false);
-    const int uncategorized = expenseCategory_->findData(QString(), Qt::UserRole);
-    if (uncategorized >= 0) expenseCategory_->setCurrentIndex(uncategorized);
+    // An empty category is the Uncategorized entry.
+    const int start = expenseCategory_->findData(category, Qt::UserRole);
+    if (start >= 0) expenseCategory_->setCurrentIndex(start);
     expenseAutofill_.reset(expenseCategory_->currentData().toString());
+    // A category the caller chose is kept, like one picked by hand.
+    if (!category.isEmpty()) expenseAutofill_.pick(category);
+    expenseWalletPoints_->setChecked(true);
+    updateExpenseWallet();
     // A name left from a cancelled sheet still gets its rule's category.
     if (!expenseName_->text().isEmpty()) suggestExpenseCategory();
     expenseSheet_->open(source, expenseAmount_);
+}
+
+void BudgetView::updateExpenseWallet() {
+    const bool dining = expenseCategory_->currentData().toString() == kDiningPointsCategory;
+    expenseWallet_->setVisible(dining && controller_.hasDiningPlus());
+    // Dining points expenses can't repeat, so the choice goes away and stays off.
+    if (dining) expenseRepeats_->setChecked(false);
+    expenseRepeats_->setVisible(!dining);
+    expenseSheet_->positionPanel();
 }
 
 void BudgetView::updateExpenseRepeats() {
@@ -171,7 +211,8 @@ void BudgetView::saveExpense() {
                                           pendingExpenseTags_, expenseName_->text(),
                                           QDate::currentDate())
         : controller_.addExpense(expenseAmount_->text(), expenseDate_->date(), category,
-                                 pendingExpenseTags_, expenseName_->text());
+                                 pendingExpenseTags_, expenseName_->text(),
+                                 expenseWalletPlus_->isChecked());
     if (saved)
         closeSavedExpense();
     else

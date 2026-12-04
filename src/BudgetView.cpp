@@ -10,6 +10,7 @@
 #include "MonthSetupSheet.h"
 #include "SpendingPage.h"
 #include "SubscriptionSheet.h"
+#include "TransactionDetailPage.h"
 #include "TransactionsPage.h"
 #include "Theme.h"
 
@@ -43,9 +44,10 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
          [this](QWidget *source) { diningSheets_->openSetup(source, true); },
          [this](QWidget *source) { diningSheets_->openSetup(source, false); },
          [this](QWidget *source) { diningSheets_->openBalance(source); },
-         [this](QWidget *source) { diningSheets_->openPurchase(source); },
+         [this](QWidget *source) { openExpenseSheet(source, kDiningPointsCategory); },
          [this](QWidget *source) { diningSheets_->openAddMoney(source); },
-         [this](QWidget *source, int row) { diningSheets_->openEntry(source, row); }});
+         [this](QWidget *source, int row) { diningSheets_->openEntry(source, row); },
+         [this](int expenseRow) { openExpenseDetail(expenseRow); }});
     pages_->addWidget(diningPage_);
     layout->addWidget(pages_, 1);
 
@@ -285,6 +287,19 @@ void BudgetView::showMessage(const QString &text, bool isError) {
     } else {
         setInlineMessage(feedback_, text, isError);
     }
+}
+
+void BudgetView::openExpenseDetail(int row) {
+    const QVector<ExpenseRow> &expenses = controller_.screen().expenses;
+    if (row < 0 || row >= expenses.size()) return;
+    const ExpenseRow &expense = expenses.at(row);
+    const QString category = expense.category;
+    // The page has no Q_OBJECT, so it is found by name.
+    static_cast<TransactionDetailPage *>(
+        pages_->findChild<QWidget *>(QStringLiteral("transactionDetailPage")))->open(
+        {row, expense.name.isEmpty() ? category : expense.name, expense.name, category, expense.date,
+         expense.amount, expense.tags, {}, expense.dateValue},
+        diningPage_);
 }
 
 void BudgetView::openTransactions(const TransactionFilter &filter) {

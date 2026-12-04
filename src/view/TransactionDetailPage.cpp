@@ -19,7 +19,7 @@ TransactionDetailPage::TransactionDetailPage(BudgetController &controller, Budge
                                              RulesPage *rules,
                                              std::function<QWidget *(int shownRow)> listFocus)
     : controller_(controller), view_(sheetHost), pages_(pages),
-      mainPage_(mainPage), rules_(rules),
+      mainPage_(mainPage), returnPage_(mainPage), rules_(rules),
       listFocus_(std::move(listFocus)) {
     setObjectName(QStringLiteral("transactionDetailPage"));
     auto *layout = makePageLayout(this);
@@ -252,8 +252,11 @@ TransactionDetailPage::TransactionDetailPage(BudgetController &controller, Budge
     offerSheet_->setObjectName(QStringLiteral("ruleOfferSheet"));
 }
 
-void TransactionDetailPage::open(const TransactionRow &row) {
+void TransactionDetailPage::open(const TransactionRow &row, QWidget *returnTo) {
     if (!load(row, true)) return;
+    returnPage_ = returnTo ? returnTo : mainPage_;
+    back_->setText(returnTo ? QStringLiteral("← Dining") : QStringLiteral("← Transactions"));
+    back_->setAccessibleName(returnTo ? QStringLiteral("Back to Dining") : QStringLiteral("Back to Transactions"));
     setInlineMessage(feedback_, {}, false);
     renameRow_->hide();
     title_->show();
@@ -272,7 +275,7 @@ void TransactionDetailPage::goBack() {
         sheet->dismiss();
     }
     row_ = -1;
-    pages_->showPage(mainPage_);
+    pages_->showPage(returnPage_);
     target->setFocus();
 }
 

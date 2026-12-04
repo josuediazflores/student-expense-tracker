@@ -1,7 +1,7 @@
 #pragma once
 
-// The Dining page's bottom sheets: Set up quarter, Update balance, Log purchase (which also
-// edits an entry) and Add money. Each passes the text exactly as typed; the controller parses and
+// The Dining page's bottom sheets: Set up quarter, Update balance, Edit entry (a balance update or
+// a top-up) and Add money. Purchases are expenses, logged from the + sheet. Each passes the text exactly as typed; the controller parses and
 // checks it. They dock like the expense sheet and use only the app's rounded controls.
 
 #include "Theme.h"
@@ -22,8 +22,7 @@ public:
     // editCurrent fills the form from the current quarter; otherwise from today's preset.
     void openSetup(QWidget *source, bool editCurrent);
     void openBalance(QWidget *source);
-    void openPurchase(QWidget *source);
-    // Edits the entry shown at row of the Recent card: a purchase, balance update or top-up.
+    // Edits the entry shown at row of the Recent card: a balance update or top-up.
     void openEntry(QWidget *source, int row);
     void openAddMoney(QWidget *source);
     // Shows a controller message in the open sheet; false when none is open.
@@ -45,13 +44,11 @@ private:
 
     QWidget *makeSetupForm();
     QWidget *makeBalanceForm();
-    QWidget *makePurchaseForm();
+    QWidget *makeEntryForm();
     QWidget *makeAddMoneyForm();
     WalletPills makeWalletPills(const QString &prefix);
     void showPlans(const DiningSetupForm &form);
-    void showPurchase(QWidget *source, int row);
     void showLoggedBalance();
-    void syncPlaceChips();
     // Runs a controller call from a sheet: a save that worked closes the sheet and moves its
     // message to the page; otherwise the focus returns to field. With mayAsk, a decision the
     // call raises is answered the same way.
@@ -84,18 +81,16 @@ private:
     QString residentBalance_;
     QString diningPlusBalance_;
 
-    Sheet purchase_;
-    QLabel *purchaseTitle_;
-    QLabel *purchaseAmountLabel_;
-    QLineEdit *purchaseAmount_;
-    QDateEdit *purchaseDate_;
-    QWidget *placeBox_;
-    QList<QPushButton *> placeChips_;
-    QLineEdit *purchasePlace_;
-    WalletPills purchaseWallet_;
-    QPushButton *purchaseDelete_;
-    int entryRow_ = -1;  // the Recent row being edited, or -1 for a new purchase
-    DiningEntryType entryType_ = DiningEntryType::Purchase;
+    Sheet entry_;
+    QLabel *entryTitle_;
+    QLabel *entryAmountLabel_;
+    QLineEdit *entryAmount_;
+    QDateEdit *entryDate_;
+    WalletPills entryWallet_;
+    QPushButton *entryDelete_;
+    int entryRow_ = -1;  // the Recent row being edited
+    DiningEntryType entryType_ = DiningEntryType::BalanceUpdate;
+    QString entryPlace_;  // kept as saved: the form has no place field
 
     Sheet addMoney_;
     QLineEdit *addMoneyAmount_;

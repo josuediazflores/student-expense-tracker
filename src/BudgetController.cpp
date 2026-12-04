@@ -1492,10 +1492,15 @@ bool BudgetController::addRule(const QString &matchText, const QString &category
         if (!ruleMatches(expense.name, rule.matchText) ||
             expense.category.compare(rule.category, Qt::CaseInsensitive) == 0)
             continue;
+        const bool addMoneyExpense = topUpLinks(model_).contains(i);
         if (!model_.replaceExpense(i, expense.amountCents.toDollarsString(), expense.date,
                                    rule.category, expense.tags, expense.name, expense.note,
                                    &error))
             return commitAndShow(false, error, {});
+        // As in updateExpense: Dining points means points, any other category means card, and
+        // the Add money expense stays card. An amount with a fraction of a cent can't be points,
+        // so the model refuses and that expense stays on the card.
+        if (!addMoneyExpense) model_.setExpensePayment(i, paymentFor(rule.category, false));
         ++moved;
     }
     return commitAndShow(true, {},

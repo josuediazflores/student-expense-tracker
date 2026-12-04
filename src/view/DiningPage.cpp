@@ -186,6 +186,7 @@ void DiningPage::refresh() {
     headsUpCard_->setVisible(!screen.headsUp.isEmpty());
 
     plusBalance_->setText(screen.diningPlus);
+    setLabelNegative(plusBalance_, screen.diningPlusNegative);
     clearRows(recentRows_);
     for (const DiningEntryRow &entry : screen.recent) recentRows_->addWidget(makeRecentRow(entry));
     recentEmpty_->setVisible(screen.recent.isEmpty());
@@ -225,7 +226,8 @@ QWidget *DiningPage::makeRecentRow(const DiningEntryRow &entry) {
     button->setProperty("pageBack", true);
     button->setCursor(Qt::PointingHandCursor);
     button->setAccessibleName(QStringLiteral("%1, %2, %3").arg(entry.title, entry.detail, entry.amount));
-    button->setAccessibleDescription(QStringLiteral("Edit this entry."));
+    button->setAccessibleDescription(entry.expenseRow >= 0 ? QStringLiteral("Open this purchase.")
+                                                           : QStringLiteral("Edit this entry."));
     auto *line = new QHBoxLayout(button);
     line->setContentsMargins(2, 8, 2, 8);
     line->setSpacing(10);
@@ -242,8 +244,10 @@ QWidget *DiningPage::makeRecentRow(const DiningEntryRow &entry) {
     container->setMinimumHeight(qMax(44, line->minimumSize().height()));
     for (auto *child : button->findChildren<QWidget *>())
         child->setAttribute(Qt::WA_TransparentForMouseEvents);
-    connect(button, &QPushButton::clicked, this,
-            [this, button, row = entry.row] { actions_.openEntry(button, row); });
+    connect(button, &QPushButton::clicked, this, [this, button, entry] {
+        if (entry.expenseRow >= 0) actions_.openExpense(entry.expenseRow);
+        else actions_.openEntry(button, entry.row);
+    });
     return container;
 }
 
