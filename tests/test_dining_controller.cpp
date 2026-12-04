@@ -323,10 +323,11 @@ TEST_CASE("a Custom quarter named Fall uses the Spring rule") {
           "All points left after Dec 11 are lost. At this pace that's 149 points, about $149.");
 }
 
-TEST_CASE("a Grad Winter quarter uses the Spring wording, every point lost") {
+TEST_CASE("a Grad Winter quarter rolls up to 100 points into Spring") {
     // Grad 336.00 in Winter (Jan 4 to Mar 19, 75 days), 183.00 used on Jan 10. Mar 5 is day 61, 15 left
     // (inside the 20-day window). Balance 33600 - 18300 = 15300. Projection 15300 - 18300 * 15 / 61
-    // = 15300 - 4500 = 10800 -> 108 points. Grad never carries over, so all 108 are lost.
+    // = 15300 - 4500 = 10800 -> 108 points. Grad carries Winter into Spring, so 10800 - 10000 = 800
+    // cents is lost: 8 points.
     Wired w;
     addQuarter(w.model, winter(0, 0, "Grad", 33600));
     addPurchase(w.model, d(2027, 1, 10), 18300);
@@ -335,7 +336,38 @@ TEST_CASE("a Grad Winter quarter uses the Spring wording, every point lost") {
     CHECK(s.title == "Winter 2027" + kDot + "Grad");
     CHECK(s.pointsLeft == "153.00");
     CHECK(s.projection == "At this pace you'll end with 108 points");
-    CHECK(s.headsUp == "All points left after Mar 19 are lost. At this pace that's 108 points, about $108.");
+    CHECK(s.headsUp == "About 8 points won't carry over. Up to 100 roll into Spring; the rest are lost.");
+}
+
+TEST_CASE("the Law Fall semester heads-up says up to 100 roll into Spring") {
+    // Law 504.00 = 50400 in the Fall semester (Aug 17 to Dec 18 2026, 124 days). Dec 1 is day 107 with
+    // 18 days left (inside the last 21). 107.00 used on Oct 1 is 100 a day: balance 50400 - 10700 = 39700.
+    // Projection 39700 - 10700 * 18 / 107 = 39700 - 1800 = 37900 -> 379 points. Law Fall carries into
+    // Spring, so 37900 - 10000 = 27900 cents is lost: 279 points.
+    Wired w;
+    addQuarter(w.model, makeQuarter("Fall 2026 semester", d(2026, 8, 17), d(2026, 12, 18), 50400, "Law"));
+    addPurchase(w.model, d(2026, 10, 1), 10700);
+    const DiningScreen s = screenOf(w.model, d(2026, 12, 1));
+
+    CHECK(s.title == "Fall 2026 semester" + kDot + "Law");
+    CHECK(s.pointsLeft == "397.00");
+    CHECK(s.projection == "At this pace you'll end with 379 points");
+    CHECK(s.headsUp == "About 279 points won't carry over. Up to 100 roll into Spring; the rest are lost.");
+}
+
+TEST_CASE("the Law Spring semester heads-up says every point is lost") {
+    // Law 504.00 = 50400 in the Spring semester (Jan 11 to May 19 2027, 129 days). May 5 is day 115 with
+    // 15 days left (inside the last 21). 115.00 used on Feb 1 is 100 a day: balance 50400 - 11500 = 38900.
+    // Projection 38900 - 11500 * 15 / 115 = 38900 - 1500 = 37400 -> 374 points, all of it lost.
+    Wired w;
+    addQuarter(w.model, makeQuarter("Spring 2027 semester", d(2027, 1, 11), d(2027, 5, 19), 50400, "Law"));
+    addPurchase(w.model, d(2027, 2, 1), 11500);
+    const DiningScreen s = screenOf(w.model, d(2027, 5, 5));
+
+    CHECK(s.title == "Spring 2027 semester" + kDot + "Law");
+    CHECK(s.pointsLeft == "389.00");
+    CHECK(s.projection == "At this pace you'll end with 374 points");
+    CHECK(s.headsUp == "All points left after May 19 are lost. At this pace that's 374 points, about $374.");
 }
 
 TEST_CASE("a projection below zero shows the run out around form, even when it lands on the last day") {
@@ -734,6 +766,24 @@ TEST_CASE("the setup form carries up to 100 points from a Fall or Winter quarter
     addQuarter(small.model, fall("Apartment", 33600));
     addPurchase(small.model, d(2026, 10, 1), 28600);
     CHECK(small.controller.diningSetupForm(d(2026, 12, 20)).carried == "50.00");
+}
+
+TEST_CASE("the setup form carries a Grad or Law Fall term's points into the next term") {
+    // Grad Fall ended Dec 11 with 336.00 - 100.00 = 236.00 left; Winter starts Jan 4, 24 days later:
+    // carry min(100, 236) = 100.00.
+    Wired grad;
+    addQuarter(grad.model, fall("Grad", 33600));
+    addPurchase(grad.model, d(2026, 10, 1), 10000);
+    const DiningSetupForm g = grad.controller.diningSetupForm(d(2026, 12, 20), false);
+    CHECK(g.name == "Winter 2027");
+    CHECK(g.carried == "100.00");
+
+    // Law Fall semester ended Dec 18 with 504.00 - 461.50 = 42.50 left; Winter starts Jan 4, 17 days
+    // later: carry min(100, 42.50) = 42.50.
+    Wired law;
+    addQuarter(law.model, makeQuarter("Fall 2026 semester", d(2026, 8, 17), d(2026, 12, 18), 50400, "Law"));
+    addPurchase(law.model, d(2026, 10, 1), 46150);
+    CHECK(law.controller.diningSetupForm(d(2026, 12, 25), false).carried == "42.50");
 }
 
 TEST_CASE("the setup form carries nothing for a Custom or Spring quarter, or one more than 30 days old") {

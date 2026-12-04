@@ -427,12 +427,169 @@ TEST_CASE("only a Fall or Winter quarter that is not Custom carries points over"
     CHECK_FALSE(diningQuarterCarriesOver(quarter(1, 0, 0, "Summer")));
 }
 
-TEST_CASE("Grad and Law quarters never carry points over, however they are named") {
-    CHECK_FALSE(diningQuarterCarriesOver(quarter(1, 0, 0, "Winter 2027", "Grad")));
-    CHECK_FALSE(diningQuarterCarriesOver(quarter(1, 0, 0, "Fall 2026", "Grad")));
-    CHECK_FALSE(diningQuarterCarriesOver(quarter(1, 0, 0, "Fall 2026 semester", "Law")));
-    // An Apartment Fall quarter still carries over.
-    CHECK(diningQuarterCarriesOver(quarter(1, 0, 0, "Fall 2026", "Apartment")));
+TEST_CASE("Grad carries over like the undergrad plans and Law carries only from a Fall semester") {
+    // The term the points roll into, or an empty string when every point left is lost.
+    const auto into = [](const QString &name, const QString &plan) {
+        return diningCarryOverInto(quarter(1, 0, 0, name, plan)).value_or(QString());
+    };
+    const auto carries = [](const QString &name, const QString &plan) {
+        return diningQuarterCarriesOver(quarter(1, 0, 0, name, plan));
+    };
+    // Grad follows the undergrad quarters: Fall into Winter, Winter into Spring, Spring loses all.
+    CHECK(diningCarryOverInto(quarter(1, 0, 0, "Fall 2026", "Grad")).has_value());
+    CHECK(into("Fall 2026", "Grad") == "Winter");
+    CHECK(carries("Fall 2026", "Grad"));
+    CHECK(into("Winter 2027", "Grad") == "Spring");
+    CHECK(carries("Winter 2027", "Grad"));
+    CHECK_FALSE(diningCarryOverInto(quarter(1, 0, 0, "Spring 2027", "Grad")).has_value());
+    CHECK_FALSE(carries("Spring 2027", "Grad"));
+    // Law carries only from its Fall semester, into the Spring semester; the name matches in any case.
+    CHECK(into("Fall 2026 semester", "Law") == "Spring");
+    CHECK(carries("Fall 2026 semester", "Law"));
+    CHECK(into("fall 2026 semester", "Law") == "Spring");
+    CHECK(carries("fall 2026 semester", "Law"));
+    CHECK_FALSE(diningCarryOverInto(quarter(1, 0, 0, "Spring 2027 semester", "Law")).has_value());
+    CHECK_FALSE(carries("Spring 2027 semester", "Law"));
+    CHECK_FALSE(diningCarryOverInto(quarter(1, 0, 0, "Winter 2027", "Law")).has_value());
+    CHECK_FALSE(carries("Winter 2027", "Law"));
+    // Custom loses every point, whatever it is named.
+    CHECK_FALSE(diningCarryOverInto(quarter(1, 0, 0, "Fall 2026 semester", "Custom")).has_value());
+    CHECK_FALSE(carries("Fall 2026 semester", "Custom"));
+    CHECK_FALSE(diningCarryOverInto(quarter(1, 0, 0, "Fall 2026", "Custom")).has_value());
+    CHECK_FALSE(carries("Fall 2026", "Custom"));
+    // The undergrad plans are as they were.
+    CHECK(into("Fall 2026", "Apartment") == "Winter");
+    CHECK(carries("Fall 2026", "Apartment"));
+    CHECK(into("Winter 2027", "Preferred") == "Spring");
+    CHECK(carries("Winter 2027", "Preferred"));
+}
+
+namespace {
+// A term of any plan between two dates (the helpers above only build Jan 4 to Jan 13 and Fall).
+DiningQuarter termOf(const QString &name, const QString &plan, const QDate &start, const QDate &end,
+                     qint64 starting) {
+    DiningQuarter q = quarter(starting, 0, 0, name, plan);
+    q.start = start;
+    q.end = end;
+    return q;
+}
+// Grad Fall 2026: Sep 21 to Dec 11 (82 days), 336.00 points.
+DiningQuarter gradFall() { return fall(33600, "Grad"); }
+// Grad Spring 2027: Mar 30 to Jun 10 (73 days), 336.00 points.
+DiningQuarter gradSpring() {
+    return termOf("Spring 2027", "Grad", QDate(2027, 3, 30), QDate(2027, 6, 10), 33600);
+}
+// Law Fall semester: Aug 17 to Dec 18 2026 (124 days, 123 from start to end), 504.00 points.
+DiningQuarter lawFall() {
+    return termOf("Fall 2026 semester", "Law", QDate(2026, 8, 17), QDate(2026, 12, 18), 50400);
+}
+// Law Spring semester: Jan 11 to May 19 2027 (129 days, 128 from start to end), 504.00 points.
+DiningQuarter lawSpring() {
+    return termOf("Spring 2027 semester", "Law", QDate(2027, 1, 11), QDate(2027, 5, 19), 50400);
+}
+}  // namespace
+
+TEST_CASE("a Grad Fall quarter carries up to 100 points into Winter") {
+    // Winter starts Jan 4 2027, 24 days after Dec 11. Final balance = 33600 - the Dec 1 purchase.
+    const QDate newStart(2027, 1, 4);
+    const auto carry = [&](qint64 purchase) {
+        return diningCarryOverCents(gradFall(), {buy(QDate(2026, 12, 1), purchase)}, newStart);
+    };
+    REQUIRE(carry(13600).has_value());
+    CHECK(*carry(13600) == 10000);  // 33600 - 13600 = 20000 left, capped at 100.00
+    CHECK(*carry(23600) == 10000);  // exactly 100.00 left
+    REQUIRE(carry(23601).has_value());
+    CHECK(*carry(23601) == 9999);   // 99.99 left carries as it is
+    CHECK(*carry(30000) == 3600);   // 36.00 left carries as it is
+    REQUIRE(carry(40000).has_value());
+    CHECK(*carry(40000) == 0);      // 33600 - 40000 = -6400 carries 0, not nothing
+
+    // Today Dec 3 is day 74 with 9 days left. 10000 bought on Oct 1: balance 23600; projection
+    // (23600 * 74 - 10000 * 9) / 74 = 1656400 / 74 = 22383.78 -> 22384; lost 22384 - 10000 = 12384.
+    const DiningPace live = diningPace(gradFall(), {buy(QDate(2026, 10, 1), 10000)}, QDate(2026, 12, 3));
+    CHECK(live.carriesOver);
+    REQUIRE(live.projectedEndCents.has_value());
+    CHECK(*live.projectedEndCents == 22384);
+    CHECK(live.pointsLostCents == 12384);
+
+    // After the end the final balance is used: 33600 - 10000 = 23600 on Dec 14, so 13600 is lost;
+    // a final balance under the 100 loses nothing (33600 - 24000 = 9600).
+    const DiningPace ended = diningPace(gradFall(), {buy(QDate(2026, 10, 1), 10000)}, QDate(2026, 12, 14));
+    CHECK(ended.carriesOver);
+    CHECK(ended.pointsLostCents == 13600);
+    CHECK(diningPace(gradFall(), {buy(QDate(2026, 10, 1), 24000)}, QDate(2026, 12, 14)).pointsLostCents == 0);
+}
+
+TEST_CASE("a Grad Spring quarter loses every point left") {
+    const QDate later = gradSpring().end.addDays(10);  // Jun 20
+    CHECK_FALSE(diningCarryOverCents(gradSpring(), {}, later).has_value());
+    CHECK_FALSE(diningCarryOverCents(gradSpring(), {buy(QDate(2027, 4, 15), 18600)}, later).has_value());
+
+    // May 30 is day 62 with 12 days left. 18600 bought on Apr 15: balance 15000; projection
+    // (15000 * 62 - 18600 * 12) / 62 = 706800 / 62 = 11400, and all of it is lost.
+    const DiningPace live = diningPace(gradSpring(), {buy(QDate(2027, 4, 15), 18600)}, QDate(2027, 5, 30));
+    CHECK_FALSE(live.carriesOver);
+    REQUIRE(live.projectedEndCents.has_value());
+    CHECK(*live.projectedEndCents == 11400);
+    CHECK(live.pointsLostCents == 11400);
+
+    // After the end: 33600 - 10000 = 23600 on Jun 15, all of it lost.
+    const DiningPace ended = diningPace(gradSpring(), {buy(QDate(2027, 4, 15), 10000)}, QDate(2027, 6, 15));
+    CHECK_FALSE(ended.carriesOver);
+    CHECK(ended.pointsLostCents == 23600);
+}
+
+TEST_CASE("a Law Fall semester carries up to 100 points into the Spring semester") {
+    // The Spring semester starts Jan 11 2027, 24 days after Dec 18. Final balance = 50400 - the Dec 1 purchase.
+    const QDate newStart(2027, 1, 11);
+    const auto carry = [&](qint64 purchase, const QDate &start) {
+        return diningCarryOverCents(lawFall(), {buy(QDate(2026, 12, 1), purchase)}, start);
+    };
+    REQUIRE(carry(30400, newStart).has_value());
+    CHECK(*carry(30400, newStart) == 10000);  // 50400 - 30400 = 20000 left, capped at 100.00
+    CHECK(*carry(40400, newStart) == 10000);  // exactly 100.00 left
+    REQUIRE(carry(40401, newStart).has_value());
+    CHECK(*carry(40401, newStart) == 9999);   // 99.99 left carries as it is
+    CHECK(*carry(46150, newStart) == 4250);   // 42.50 left carries as it is
+    REQUIRE(carry(60000, newStart).has_value());
+    CHECK(*carry(60000, newStart) == 0);      // 50400 - 60000 = -9600 carries 0, not nothing
+
+    // The 30-day window counts from Dec 18: Jan 17 is 30 days, Jan 18 is 31.
+    CHECK(carry(30400, QDate(2027, 1, 17)).has_value());
+    CHECK(*carry(30400, QDate(2027, 1, 17)) == 10000);
+    CHECK_FALSE(carry(30400, QDate(2027, 1, 18)).has_value());
+    CHECK_FALSE(carry(30400, QDate(2026, 12, 18)).has_value());  // the day it ends
+
+    // Dec 1 is day 107 with 18 days left. 10700 bought on Oct 1 is 100 a day: balance 39700;
+    // projection (39700 * 107 - 10700 * 18) / 107 = 39700 - 1800 = 37900; lost 37900 - 10000 = 27900.
+    const DiningPace live = diningPace(lawFall(), {buy(QDate(2026, 10, 1), 10700)}, QDate(2026, 12, 1));
+    CHECK(live.carriesOver);
+    REQUIRE(live.projectedEndCents.has_value());
+    CHECK(*live.projectedEndCents == 37900);
+    CHECK(live.pointsLostCents == 27900);
+
+    // After the end: 50400 - 30400 = 20000 on Dec 20, so 10000 is lost.
+    const DiningPace ended = diningPace(lawFall(), {buy(QDate(2026, 10, 1), 30400)}, QDate(2026, 12, 20));
+    CHECK(ended.carriesOver);
+    CHECK(ended.pointsLostCents == 10000);
+}
+
+TEST_CASE("a Law Spring semester loses every point left") {
+    CHECK_FALSE(diningCarryOverCents(lawSpring(), {}, QDate(2027, 6, 1)).has_value());  // 13 days after May 19
+    CHECK_FALSE(diningCarryOverCents(lawSpring(), {buy(QDate(2027, 2, 1), 10000)}, QDate(2027, 5, 25)).has_value());
+
+    // Apr 20 is day 100 with 30 days left. 10000 bought on Feb 1 is 100 a day: balance 40400;
+    // projection (40400 * 100 - 10000 * 30) / 100 = 40400 - 3000 = 37400, and all of it is lost.
+    const DiningPace live = diningPace(lawSpring(), {buy(QDate(2027, 2, 1), 10000)}, QDate(2027, 4, 20));
+    CHECK_FALSE(live.carriesOver);
+    REQUIRE(live.projectedEndCents.has_value());
+    CHECK(*live.projectedEndCents == 37400);
+    CHECK(live.pointsLostCents == 37400);
+
+    // After the end: 50400 - 10000 = 40400 on May 25, all of it lost.
+    const DiningPace ended = diningPace(lawSpring(), {buy(QDate(2027, 2, 1), 10000)}, QDate(2027, 5, 25));
+    CHECK_FALSE(ended.carriesOver);
+    CHECK(ended.pointsLostCents == 40400);
 }
 
 // ---- Carry-over into the next quarter ----------------------------------------------------
