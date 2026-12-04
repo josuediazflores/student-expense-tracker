@@ -11,10 +11,13 @@
 #include <QImage>
 #include <QList>
 #include <QPixmap>
+#include <QProxyStyle>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QString>
 #include <QStringList>
+#include <QStyleFactory>
+#include <QStyleOption>
 #include <QWidget>
 
 #include <memory>
@@ -79,6 +82,21 @@ void checkChoices(AskSheet &sheet, int expectedChoices) {
         }
     }
 }
+
+// Emulates the macOS style, which gives a QPushButton layout-item margins (4 px above, 8 px below).
+// Fusion, the offscreen style, reports none, so the margins never showed up in these tests.
+class MacButtonMarginsStyle : public QProxyStyle {
+public:
+    explicit MacButtonMarginsStyle(const QString &baseKey) : QProxyStyle(baseKey) {}
+    QRect subElementRect(SubElement element, const QStyleOption *option, const QWidget *widget) const override {
+        if (element == SE_PushButtonLayoutItem) {
+            ++layoutItemCalls;
+            return option->rect.adjusted(0, 4, 0, -8);
+        }
+        return QProxyStyle::subElementRect(element, option, widget);
+    }
+    mutable int layoutItemCalls = 0;
+};
 }  // namespace
 
 TEST_CASE("choices never overlap at any window size, theme, choice count or message length") {
@@ -127,4 +145,67 @@ TEST_CASE("choices never overlap in the real import sheet, light and dark") {
         CHECK(visibleChoices(*sheet).size() >= 2);
         checkChoices(*sheet, int(visibleChoices(*sheet).size()));
     }
+}
+
+TEST_CASE("choices keep their gap when the style gives buttons layout-item margins, as macOS does") {
+    const QString previousStyle = QApplication::style()->name();
+    auto *macLike = new MacButtonMarginsStyle(previousStyle);  // the application takes ownership
+    QApplication::setStyle(macLike);
+
+    int failures = 0;
+    int firstFailingWidth = -1;
+    int firstFailingHeight = -1;
+    QString firstFailure;
+    int sheetsChecked = 0;
+    for (const int height : {633, 815}) {
+        QWidget parent;
+        QFont font = parent.font();
+        font.setPointSize(12);
+        parent.setFont(font);
+        for (int width = 360; width <= 560; ++width) {
+            parent.resize(width, height);
+            parent.show();
+            std::unique_ptr<AskSheet> sheet = makeImportChoiceSheet(&parent, false, false);
+            sheet->show();
+            settle();
+            ++sheetsChecked;
+            QWidget *card = sheet->findChild<QWidget *>(QStringLiteral("askSheetCard"));
+            const QList<QPushButton *> choices = visibleChoices(*sheet);
+            QString problem;
+            if (!card || choices.size() != 3) {
+                problem = QStringLiteral("expected 3 choices");
+            } else {
+                for (qsizetype i = 0; i < choices.size() && problem.isEmpty(); ++i) {
+                    const QRect a = rectIn(card, choices.at(i));
+                    if (a.height() < kMinChoiceHeight)
+                        problem = QStringLiteral("choice %1 is %2 px tall").arg(i).arg(a.height());
+                    for (qsizetype j = i + 1; j < choices.size() && problem.isEmpty(); ++j) {
+                        const QRect b = rectIn(card, choices.at(j));
+                        const int gap = b.top() - a.bottom() - 1;
+                        if (a.intersects(b))
+                            problem = QStringLiteral("choices %1 and %2 overlap (gap %3)").arg(i).arg(j).arg(gap);
+                        else if (gap < kMinChoiceGap && j == i + 1)
+                            problem = QStringLiteral("choices %1 and %2 are %3 px apart").arg(i).arg(j).arg(gap);
+                    }
+                }
+            }
+            if (!problem.isEmpty() && ++failures == 1) {
+                firstFailingWidth = width;
+                firstFailingHeight = height;
+                firstFailure = problem;
+            }
+        }
+    }
+
+    const int styleCalls = macLike->layoutItemCalls;
+    QApplication::setStyle(QStyleFactory::create(previousStyle));  // deletes the proxy
+
+    // The emulation must have been consulted, or this test would pass without testing anything.
+    REQUIRE_MESSAGE(styleCalls > 0, "the emulated macOS button margins were never asked for");
+    CHECK(sheetsChecked == 2 * 201);
+    CAPTURE(firstFailingWidth);
+    CAPTURE(firstFailingHeight);
+    CAPTURE(firstFailure.toStdString());
+    CAPTURE(failures);
+    REQUIRE_MESSAGE(failures == 0, "the import sheet's choices collide when buttons have layout-item margins");
 }
