@@ -269,7 +269,12 @@ void RulesPage::showSection(Section &section, const QString &title, int shown, i
                                                section.open ? QStringLiteral("expanded")
                                                             : QStringLiteral("collapsed")));
     section.list->setVisible(section.open);
-    section.noMatch->setText(QStringLiteral("No rules match \"%1\".").arg(search));
+    // A word-wrapped label's minimum width is its longest unbreakable word, so a long pasted
+    // search would widen the whole page past a phone screen; cap what is echoed back.
+    constexpr int kMaxEchoedSearchWidth = 200;
+    const QString echoed = section.noMatch->fontMetrics().elidedText(search, Qt::ElideMiddle,
+                                                                     kMaxEchoedSearchWidth);
+    section.noMatch->setText(QStringLiteral("No rules match \"%1\".").arg(echoed));
     section.noMatch->setVisible(section.open && searching && shown == 0 && total > 0);
 }
 
@@ -628,8 +633,12 @@ void RulesPage::saveRule() {
         return;
     }
     // The save rebuilt the list, so an edited rule's old Edit button is gone.
-    if (editingRow_ >= 0)
-        ruleSheet_->setReturnFocus(focusKeyWidget(QStringLiteral("edit:") + QString::number(editingRow_)));
+    if (editingRow_ >= 0) {
+        QWidget *edit = focusKeyWidget(QStringLiteral("edit:") + QString::number(editingRow_));
+        // The search may now hide the edited rule; keep the focus on the page, as refresh() does.
+        if (!edit && !search_->text().simplified().isEmpty()) edit = search_;
+        ruleSheet_->setReturnFocus(edit);
+    }
     ruleSheet_->dismiss();
     if (returnFeedback_) moveMessage(ruleMessage_, returnFeedback_);
 }
