@@ -7,16 +7,25 @@
 #include <QIntValidator>
 
 namespace {
-// A large "$ 0.00" field on a gray card, like the expense sheet's amount.
-QWidget *makeAmountCard(const QString &cardName, const QString &title, QLineEdit *field) {
+// Where the end date starts when no SCU quarter holds today: about a quarter's length.
+constexpr int kDefaultCustomDays = 80;
+
+// The helper under the quarter money; the Budgets card's prompt says the same.
+const QString kQuarterHelp = QStringLiteral(
+    "Your financial aid refund, your allowance, or the most you want to spend this quarter. "
+    "Bills come out of it, and the rest is spread over the quarter's weeks.");
+
+// A large "$ 0.00" field on a gray card, like the expense sheet's amount. label gets the title.
+QWidget *makeAmountCard(const QString &cardName, const QString &title, QLineEdit *field,
+                        QLabel **label) {
     auto *card = new QWidget;
     card->setObjectName(cardName);
     auto *layout = new QVBoxLayout(card);
     layout->setContentsMargins(14, 10, 14, 10);
     layout->setSpacing(3);
-    auto *label = makeLabel(title, 11, false, true);
-    label->setBuddy(field);
-    layout->addWidget(label);
+    *label = makeLabel(title, 11, false, true);
+    (*label)->setBuddy(field);
+    layout->addWidget(*label);
     auto *row = new QHBoxLayout;
     row->setSpacing(4);
     row->addWidget(makeLabel(QStringLiteral("$"), 24, true, true));
@@ -36,6 +45,19 @@ QLabel *makeHint(const QString &text = {}) {
     auto *hint = makeLabel(text, 11, false, true);
     hint->setWordWrap(true);
     return hint;
+}
+
+// A muted label over a 44 px rounded date field.
+QDateEdit *addDateField(QVBoxLayout *layout, const QString &name, const QString &text) {
+    auto *edit = makeDateEdit(QDate::currentDate());
+    edit->setObjectName(name);
+    edit->setMinimumHeight(44);
+    edit->setAccessibleName(text);
+    auto *label = makeLabel(text, 11, false, true);
+    label->setBuddy(edit);
+    layout->addWidget(label);
+    layout->addWidget(edit);
+    return edit;
 }
 }  // namespace
 
@@ -178,18 +200,35 @@ MonthSetupSheet::MonthSetupSheet(BudgetController &controller, QWidget *backgrou
                                          QStringLiteral("Set up your month"));
     setObjectName(QStringLiteral("monthSetupSheet"));
     QVBoxLayout *layout = form.layout;
+    title_ = form.title;
     cancel_ = form.cancel;
     connect(cancel_, &QPushButton::clicked, this, [this] { sheet_->dismiss(); });
 
     money_ = new QLineEdit;
     money_->setObjectName(QStringLiteral("monthlyMoney"));
     layout->addWidget(makeAmountCard(QStringLiteral("monthlyMoneyCard"),
-                                     QStringLiteral("Monthly money"), money_));
-    auto *help = makeHint(QStringLiteral("This can be your income, your allowance, or the most you "
-                                         "want to spend this month."));
-    help->setObjectName(QStringLiteral("monthlyMoneyHelp"));
-    layout->addWidget(help);
+                                     QStringLiteral("Monthly money"), money_, &moneyLabel_));
+    help_ = makeHint();
+    help_->setObjectName(QStringLiteral("monthlyMoneyHelp"));
+    layout->addWidget(help_);
     connect(money_, &QLineEdit::textChanged, this, &MonthSetupSheet::updatePreview);
+
+    // Quarter mode: the quarter that holds today, or the dates to budget between.
+    quarterTitle_ = makeLabel(QString(), 13, true);
+    quarterTitle_->setObjectName(QStringLiteral("quarterSetupTitle"));
+    quarterTitle_->setTextFormat(Qt::PlainText);
+    quarterTitle_->setWordWrap(true);
+    layout->addWidget(quarterTitle_);
+    dates_ = new QWidget;
+    dates_->setObjectName(QStringLiteral("quarterSetupDates"));
+    auto *datesLayout = new QVBoxLayout(dates_);
+    datesLayout->setContentsMargins(0, 0, 0, 0);
+    datesLayout->setSpacing(4);
+    start_ = addDateField(datesLayout, QStringLiteral("quarterStart"), QStringLiteral("Starts"));
+    end_ = addDateField(datesLayout, QStringLiteral("quarterEnd"), QStringLiteral("Ends"));
+    connect(start_, &QDateEdit::dateChanged, this, &MonthSetupSheet::updatePreview);
+    connect(end_, &QDateEdit::dateChanged, this, &MonthSetupSheet::updatePreview);
+    layout->addWidget(dates_);
 
     bills_ = new BillRows;
     bills_->setChangeHandler([this] {
@@ -239,7 +278,24 @@ void MonthSetupSheet::open(QWidget *source, bool firstRun, QWidget *afterSave, c
     afterSave_ = afterSave;
     month_ = month.isValid() ? month : QDate::currentDate();
     const MonthPlanForm form = controller_.monthPlanForm();
-    money_->setText(form.monthlyMoney);
+    quarter_ = form.quarter;
+    needsDates_ = form.quarter && form.needsDates;
+    const QString title = quarter_ ? QStringLiteral("Set up your quarter") : QStringLiteral("Set up your month");
+    const QString moneyName = quarter_ ? QStringLiteral("Quarter money") : QStringLiteral("Monthly money");
+    title_->setText(title);
+    sheet_->setAccessibleName(title);
+    moneyLabel_->setText(moneyName);
+    money_->setAccessibleName(QStringLiteral("%1 ($)").arg(moneyName));
+    help_->setText(quarter_ ? kQuarterHelp
+                            : QStringLiteral("This can be your income, your allowance, or the most you "
+                                             "want to spend this month."));
+    quarterTitle_->setText(form.quarterTitle);
+    quarterTitle_->setVisible(quarter_ && !form.quarterTitle.isEmpty());
+    dates_->setVisible(needsDates_);
+    const QDate today = QDate::currentDate();
+    start_->setDate(form.customStart.isValid() ? form.customStart : today);
+    end_->setDate(form.customEnd.isValid() ? form.customEnd : today.addDays(kDefaultCustomDays));
+    money_->setText(quarter_ ? form.quarterMoney : form.monthlyMoney);
     // Suggested names cost nothing: a bill left without an amount is not saved.
     bills_->setBills(firstRun && form.bills.isEmpty()
                          ? QVector<BillEntry>{{QStringLiteral("Rent"), QString()},
@@ -263,15 +319,23 @@ bool MonthSetupSheet::showMessage(const QString &text, bool isError) {
 
 void MonthSetupSheet::updatePreview() {
     // Empty while the amount is empty or does not parse, which hides both lines.
-    const LeftToBudgetPreview preview = controller_.previewLeftToBudget(
-        money_->text(), bills_->bills(), month_.year(), month_.month());
-    leftToBudget_->setText(preview.line);
-    leftToBudget_->setProperty("negative", preview.negative);
-    leftToBudget_->style()->unpolish(leftToBudget_);
-    leftToBudget_->style()->polish(leftToBudget_);
-    leftToBudgetDetail_->setText(preview.detail);
-    leftToBudget_->setVisible(!preview.line.isEmpty());
-    leftToBudgetDetail_->setVisible(!preview.detail.isEmpty());
+    // Both previews have the same three parts.
+    const auto show = [this](const auto &preview) {
+        leftToBudget_->setText(preview.line);
+        leftToBudget_->setProperty("negative", preview.negative);
+        leftToBudget_->style()->unpolish(leftToBudget_);
+        leftToBudget_->style()->polish(leftToBudget_);
+        leftToBudgetDetail_->setText(preview.detail);
+        leftToBudget_->setVisible(!preview.line.isEmpty());
+        leftToBudgetDetail_->setVisible(!preview.detail.isEmpty());
+    };
+    if (quarter_)
+        show(controller_.previewQuarter(money_->text(), bills_->bills(),
+                                        needsDates_ ? start_->date() : QDate(),
+                                        needsDates_ ? end_->date() : QDate(), QDate::currentDate()));
+    else
+        show(controller_.previewLeftToBudget(money_->text(), bills_->bills(), month_.year(),
+                                             month_.month()));
     // The panel fits its form, so it grows or shrinks with the lines.
     sheet_->positionPanel();
 }
@@ -279,6 +343,7 @@ void MonthSetupSheet::updatePreview() {
 void MonthSetupSheet::updateTabOrder() {
     // Tab follows what shows on screen, which changes when a bill is added.
     QList<QWidget *> chain{cancel_, money_};
+    if (needsDates_) chain << start_ << end_;
     chain << bills_->focusChain() << save_ << skip_;
     for (qsizetype i = 1; i < chain.size(); ++i) QWidget::setTabOrder(chain.at(i - 1), chain.at(i));
 }
@@ -291,7 +356,11 @@ void MonthSetupSheet::save() {
         if (saved) closeAfterSave();
         return saved;
     });
-    if (controller_.saveMonthPlan({money_->text(), bills_->bills()})) {
+    MonthPlanEntry entry{money_->text(), bills_->bills(), std::nullopt};
+    if (quarter_)
+        entry.quarter = QuarterPlanEntry{money_->text(), needsDates_ ? start_->date() : QDate(),
+                                         needsDates_ ? end_->date() : QDate()};
+    if (controller_.saveMonthPlan(entry)) {
         closeAfterSave();
     } else {
         // Back to the money field, with the error showing below the form.

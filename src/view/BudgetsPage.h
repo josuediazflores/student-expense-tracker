@@ -1,7 +1,7 @@
 #pragma once
 
-// The Budgets tab: one month at a time, with its Summary, Monthly plan and Categories cards
-// and Add budget at the bottom. The overview and editor pages stay in BudgetsPage.cpp's
+// The Budgets tab: one month at a time, with its Summary, money (monthly or quarter) and
+// Categories cards and Add budget at the bottom. The overview and editor pages stay in BudgetsPage.cpp's
 // BudgetView methods; this page asks the window to open them.
 
 #include "Theme.h"
@@ -56,12 +56,22 @@ private:
     QLabel *leftToBudgetLine_;
     QHBoxLayout *statusSlot_;
 
+    QButtonGroup *planPeriods_;  // Monthly | This quarter; the id is the BudgetPeriodKind
+    QLabel *planHeading_;
     QPushButton *planEdit_;
     QWidget *planPrompt_;
+    QLabel *planPromptTitle_;
+    QLabel *planPromptHint_;
+    QWidget *quarterWeek_;  // the quarter's title and this week's figure
+    QLabel *quarterTitle_;
+    QLabel *weekLeft_;
+    QLabel *weekLeftLabel_;
     QLabel *planMoneyLabel_;
     QLabel *planMoney_;
     QLabel *planBillsLabel_;
     QLabel *planBills_;
+    QLabel *quarterLeftLabel_;
+    QLabel *quarterLeft_;
 
     QLabel *subscriptionsTotal_;
     QVBoxLayout *subscriptionRows_;

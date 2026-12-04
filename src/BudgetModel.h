@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BudgetPeriod.h"
 #include "CategoryRules.h"
 #include "DecimalCents.h"
 #include "DiningPoints.h"
@@ -43,9 +44,6 @@ struct IncomePlan {
 
     qint64 billsCents() const;
 };
-
-// BudgetController.h declares this enum without its values, so keep its underlying type int.
-enum class BudgetPeriodKind { Monthly, Quarter };
 
 // How the student budgets: by calendar month with the monthly money (the default), or by
 // quarter with one lump sum spread over the quarter's weeks.

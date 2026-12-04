@@ -2,6 +2,7 @@
 
 #include "BudgetAlerts.h"
 #include "BudgetDisplay.h"
+#include "BudgetPeriod.h"
 
 #include <QDate>
 #include <QSet>
@@ -16,8 +17,6 @@
 class BudgetModel;
 class BudgetStore;
 struct BudgetDecision;
-// Defined in BudgetModel.h; declared here without its values for the same reason.
-enum class BudgetPeriodKind;
 
 class BudgetController {
 public:
