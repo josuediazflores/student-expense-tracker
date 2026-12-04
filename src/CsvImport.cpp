@@ -211,7 +211,8 @@ Row readRow(const QStringList &record, int line, const Layout &layout, const For
     row.date = *date;
 
     std::optional<DecimalCents> amount;
-    if (layout.debit >= 0 && layout.credit >= 0) {
+    // Money out chosen by hand with no Money in column reads on its own: a blank cell is no amount.
+    if (layout.debit >= 0 && (layout.credit >= 0 || layout.amount < 0)) {
         const QString debit = value(layout.debit);
         const QString credit = value(layout.credit);
         if (debit.isEmpty() && credit.isEmpty()) return bad("no amount");
@@ -309,8 +310,10 @@ Table readTable(const QByteArray &bytes) {
         return table;
     }
     if (inQuotes || !record.isEmpty() || !field.isEmpty()) {
-        table.unclosedQuote = inQuotes;
+        const qsizetype before = table.records.size();
         endRecord();
+        // A lone quote after the last row adds no record, so it must not mark the row before it.
+        table.unclosedQuote = inQuotes && table.records.size() > before;
     }
     return table;
 }

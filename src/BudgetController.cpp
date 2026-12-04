@@ -2127,18 +2127,19 @@ QString plainAmount(const DecimalCents &amount) {
     return formatMoney(amount).remove(QLatin1Char('$')).remove(QLatin1Char(','));
 }
 
-// Expenses already in the budget or earlier in the file. A row with no name (the app's own
-// export) matches by date, amount and category; any other by date, amount and name.
+// Expenses already in the budget or earlier in the file. A row from the app's own export
+// (it carries the file's category) matches by date, amount and category; any other by date,
+// amount and name, a blank name included.
 class SeenExpenses {
 public:
     explicit SeenExpenses(const QVector<Expense> &expenses) {
         for (const Expense &e : expenses) add(e.date, e.amountCents, e.name, e.category);
     }
     bool contains(const QDate &date, const DecimalCents &amount, const QString &name,
-                  const QString &category) const {
+                  const std::optional<QString> &fileCategory) const {
         const QString prefix = keyPrefix(date, amount);
-        return name.isEmpty() ? byCategory_.contains(prefix + category)
-                              : byName_.contains(prefix + normalizedRuleText(name));
+        return fileCategory ? byCategory_.contains(prefix + *fileCategory)
+                            : byName_.contains(prefix + normalizedRuleText(name));
     }
     void add(const QDate &date, const DecimalCents &amount, const QString &name,
              const QString &category) {
@@ -2185,12 +2186,11 @@ void addRows(ImportPreview &preview, const BudgetModel &model, const CsvImport::
                 ? row.category
                 : suggestedCategory(row.name, model.rules(), model.disabledBuiltInRules())
                       .value_or(QStringLiteral("Other"));
-        const QString &compared = fileCategory ? *fileCategory : category;
-        if (seen.contains(row.date, row.amount, row.name, compared)) {
+        if (seen.contains(row.date, row.amount, row.name, fileCategory)) {
             ++preview.duplicates;
             continue;
         }
-        seen.add(row.date, row.amount, row.name, compared);
+        seen.add(row.date, row.amount, row.name, fileCategory.value_or(category));
         preview.rows.append({row.line, row.date, formatDate(row.date), row.name,
                              formatMoney(row.amount), plainAmount(row.amount), category,
                              fileCategory});
@@ -2274,7 +2274,7 @@ ImportPreview BudgetController::previewCsvImport(const QString &path,
     layout.debit = columns.debit;
     layout.credit = columns.credit;
     // readRows reads a filled Debit as a positive amount, so the sign choice is only for Amount.
-    const bool split = columns.debit >= 0 && columns.credit >= 0;
+    const bool split = columns.debit >= 0 && (columns.credit >= 0 || columns.amount < 0);
     layout.sign = split || !columns.spendingNegative ? CsvImport::Sign::SpendingPositive
                                                      : CsvImport::Sign::SpendingNegative;
     const CsvImport::Table table = readCsvFile(path);
@@ -2302,7 +2302,7 @@ ImportResult BudgetController::importCsvRows(const ImportPreview &preview, const
         const std::optional<DecimalCents> amount = DecimalCents::fromDollars(row.amountText);
         // The category the file gave, unless the student picked another in the sheet.
         const QString category = row.fileCategory ? *row.fileCategory : row.category;
-        if (amount && seen.contains(row.date, *amount, row.name, category)) {
+        if (amount && seen.contains(row.date, *amount, row.name, row.fileCategory)) {
             ++result.duplicates;
             continue;
         }

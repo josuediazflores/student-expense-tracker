@@ -368,11 +368,11 @@ void ImportSheet::fillList() {
         line->setSpacing(10);
         auto *text = new QVBoxLayout;
         text->setSpacing(2);
-        // A row from the app's own export has no name, so its category is the title.
+        // A row from the app's own export has no name, so its category is the title. The pill
+        // shows that same category until the student picks another.
         const QString fileCategory = row.fileCategory.value_or(row.category);
-        const QString title =
-            !row.name.isEmpty() ? row.name
-                                : (fileCategory.isEmpty() ? QStringLiteral("Uncategorized") : fileCategory);
+        const QString shownCategory = fileCategory.isEmpty() ? QStringLiteral("Uncategorized") : fileCategory;
+        const QString title = !row.name.isEmpty() ? row.name : shownCategory;
         auto *name = new ElidedLabel(title);
         name->setToolTip(title);
         text->addWidget(name);
@@ -383,7 +383,7 @@ void ImportSheet::fillList() {
         detail->setProperty("muted", true);
         text->addWidget(detail);
         line->addLayout(text, 1);
-        auto *pill = makeButton(buttonText(row.category) + QStringLiteral("  ▾"),
+        auto *pill = makeButton(buttonText(shownCategory) + QStringLiteral("  ▾"),
                                 QStringLiteral("importCategoryPill"));
         pill->setProperty("choicePill", true);
         pill->setProperty("line", row.line);
