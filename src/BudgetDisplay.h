@@ -211,8 +211,16 @@ struct BudgetScreen {
 // The user's answer to a duplicate-budget question.
 enum class ConflictChoice { UpdateExisting, ChooseAnotherCategory, Cancel };
 
-// The user's answer to a delete confirmation.
-enum class DeleteChoice { Delete, Cancel };
+// The user's answer to a delete confirmation. DeleteBoth also deletes the linked item a
+// linked question named; Delete removes only the item asked about.
+enum class DeleteChoice { Delete, Cancel, DeleteBoth };
+
+// A delete question about an item linked to another: a Dining Plus top-up and its expense.
+struct LinkedDeletePrompt {
+    QString message;
+    QString bothLabel;  // "Delete both"
+    QString oneLabel;   // "Delete top-up only", "Delete expense only"
+};
 
 // A change that would quietly cost the student something, explained before it is saved.
 struct DecisionPrompt {
@@ -250,6 +258,10 @@ public:
     // Explains a change before it is saved. Nothing is saved until the answer comes back
     // through BudgetController::resolveDecision.
     virtual void askDecision(const DecisionPrompt &prompt) = 0;
+    // Asks whether to delete the linked item too. The answer comes back through
+    // BudgetController::resolveDelete. A display without a three-choice question asks the
+    // plain one instead.
+    virtual void askLinkedDelete(const LinkedDeletePrompt &p) { askDeleteConfirmation(p.message); }
 };
 
 // What the Transactions page shows. Every part is optional; an empty filter shows everything.
@@ -411,6 +423,88 @@ struct PaceGraph {
 // Joins a Home heading to its date or month; the view splits a heading at the last one.
 inline const QString kHeadingSeparator = QStringLiteral(" · ");
 
+// One row of the Dining page's Recent card. Points read like money without the $.
+struct DiningEntryRow {
+    int row = -1;   // what diningEntryForm, updateDiningEntry and requestDeleteDiningEntry take
+    QString title;  // the place, "Purchase", "Balance update" or "Dining Plus added"
+    QString detail; // "Thu, Dec 3", plus " · Dining Plus" and " · 12.30 unlogged" when they apply
+    QString amount; // "-12.50", "+25.00" or "= 1,204.50"
+};
+
+// The Dining page's pace chart; maps onto LineChartData.
+struct DiningChart {
+    int dayCount = 0;          // days in the quarter
+    QVector<double> values;    // points left at the end of each day from the start to today
+    double referenceStart = 0; // the opening points: SCU's pace line falls from here to 0
+    double top = 0;
+    QString topTick, middleTick, firstLabel, lastLabel;  // "2,617", "1,309", "Jan 4", "Mar 19"
+};
+
+// Everything the Dining page shows for one day, for the current quarter.
+struct DiningScreen {
+    bool hasQuarter = false;
+    QString title;          // "Winter 2027 · Preferred"
+    QString pointsHeading;  // "Points left · Thu, Dec 3"
+    QString pointsLeft;     // "1,204.50"
+    bool negative = false;
+    BudgetStatus status = BudgetStatus::OnTrack;
+    QString statusText;     // "On track", "Watch", "Over"
+    QString safePace;       // "That's 31.20 a day, or 218.40 a week, until finals end Mar 19."
+                            // before the start: "Winter 2027 starts Mon, Jan 4."; after the end: "Fall 2026 ended Dec 11."
+    QString setAside;       // "150.00 kept for later"; empty when none
+    QString yourPace;       // "You're using 26.10 a day"; "Your pace shows after 3 days." while hidden; empty before the start
+    QString projection;     // "At this pace you'll end with 152 points" or "At this pace you'll run out around Mon, Mar 8"; empty without a projection
+    QString headsUp;        // empty unless points lost round to at least 1 point in the last 21 days or after the end
+    DiningChart chart;
+    QString diningPlus;     // "45.00"
+    QVector<DiningEntryRow> recent;  // at most 10, newest date first (same date: later entry first)
+    QString nextQuarter;    // after the end: "Set up Winter 2027" when a preset follows, else "Set up next quarter"; empty otherwise
+};
+
+// Home's dining points card.
+struct DiningCard {
+    enum class State { Hidden, Prompt, Quarter } state = State::Prompt;
+    QString heading;  // "Dining points · Thu, Dec 3"
+    QString amount;   // "1,204.50"
+    QString line;     // "218.40 a week until Mar 19"; before the start "Starts Mon, Jan 4"; after the end "Fall 2026 ended Dec 11"
+    BudgetStatus status = BudgetStatus::OnTrack;
+    QString statusText;
+    bool negative = false;
+};
+
+struct DiningPlanOption {
+    QString plan;    // "Preferred"
+    QString points;  // plain points such as "2617.00"; empty for Custom
+};
+
+// The Set up quarter sheet's starting values.
+struct DiningSetupForm {
+    int editing = -1;                // the quarter's index when editing, else -1
+    QVector<DiningPlanOption> plans; // the four presets then Custom
+    QString plan, name, points, carried, setAside;  // plain points; carried from the quarter that just ended
+    QDate start, end;                // invalid when no preset quarter fits
+};
+
+// What the Set up quarter sheet sends, exactly as typed. Empty carried or set-aside text is 0.
+struct DiningQuarterEntry {
+    int editing = -1;
+    QString plan, name, pointsText, carriedText, setAsideText;
+    QDate start, end;
+};
+
+// Mirrors the Model's entry kinds, which this header may not include.
+enum class DiningEntryType { Purchase, BalanceUpdate, DiningPlusTopUp };
+
+// A dining entry's values for the edit sheet.
+struct DiningEntryForm {
+    int row = -1;
+    DiningEntryType type = DiningEntryType::Purchase;
+    bool diningPlus = false;
+    QString amount;  // plain points such as "12.50"
+    QDate date;
+    QString place;
+};
+
 // Everything Home shows, worked out for one day, so the view does no number logic of its own.
 struct HomeScreen {
     QDate today;
@@ -424,4 +518,5 @@ struct HomeScreen {
     bool hasBills = false;
     QVector<TransactionRow> recent;          // at most 5, newest first, none dated after today
     QVector<BudgetMonthRow> closestBudgets;  // at most 3 of this month's, closest to limit first
+    DiningCard dining;
 };

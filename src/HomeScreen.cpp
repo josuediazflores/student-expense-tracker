@@ -29,6 +29,33 @@ QString dotted(const QString &heading, const QString &detail) {
     return heading + kHeadingSeparator + detail;
 }
 
+// Hidden once the student turned it off, a set-up prompt with no quarter, else the current one.
+DiningCard diningCardOf(const BudgetModel &model, const QDate &today) {
+    DiningCard card;
+    if (model.diningCardHidden()) {
+        card.state = DiningCard::State::Hidden;
+        return card;
+    }
+    const std::optional<qsizetype> current = currentDiningQuarter(model.diningQuarters(), today);
+    if (!current) return card;
+    const DiningQuarter &q = model.diningQuarters().at(*current);
+    const DiningPace pace = diningPace(q, model.diningEntries(), today);
+    card.state = DiningCard::State::Quarter;
+    card.heading = dotted(QStringLiteral("Dining points"), weekdayDate(today));
+    card.amount = points(pace.balanceCents);
+    if (today < q.start)
+        card.line = QStringLiteral("Starts %1").arg(weekdayDate(q.start));
+    else if (today > q.end)
+        card.line = QStringLiteral("%1 ended %2").arg(q.name, monthDay(q.end));
+    else
+        card.line = QStringLiteral("%1 a week until %2")
+                        .arg(points(pace.safePerDayCents * kDaysPerWeek), monthDay(q.end));
+    card.status = budgetStatusOf(pace.status);
+    card.statusText = statusText(card.status);
+    card.negative = pace.balanceCents < 0;
+    return card;
+}
+
 // What the active budgets allow today, and for each day through Saturday.
 struct Allowances {
     bool anyActive = false;
@@ -239,6 +266,7 @@ HomeScreen BudgetController::homeScreen(const QDate &today) const {
         home.heroDetail = QStringLiteral("No active budgets today");
     }
 
+    home.dining = diningCardOf(model_, today);
     home.weeks = weeksOf(model_, today);
     home.pace = paceOf(model_, today);
     home.upcoming = upcomingOf(model_, today);

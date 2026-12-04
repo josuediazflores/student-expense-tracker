@@ -16,6 +16,7 @@ find_package(Qt6 COMPONENTS Core Widgets Sql REQUIRED)
 # Widgets symbol fails to link instead of quietly depending on the GUI.
 add_library(budget_model STATIC src/BudgetModel.cpp src/DecimalCents.cpp)
 target_sources(budget_model PRIVATE src/CategoryRules.cpp)
+target_sources(budget_model PRIVATE src/DiningPoints.cpp src/DiningPresets.cpp)
 target_include_directories(budget_model PUBLIC src)
 target_link_libraries(budget_model PUBLIC Qt6::Core)
 

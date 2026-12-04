@@ -145,6 +145,31 @@ bool ensureIncomeTables(QSqlDatabase &db, QString *error) {
     return run(db, QStringLiteral("ALTER TABLE fixed_bills ADD COLUMN due_day INTEGER"), error);
 }
 
+// Dining points, added the same way as the income tables: no version bump, so older builds
+// can still open and save the file and leave these rows alone.
+bool ensureDiningTables(QSqlDatabase &db, QString *error) {
+    return run(db,
+               QStringLiteral("CREATE TABLE IF NOT EXISTS dining_quarters("
+                              "position INTEGER PRIMARY KEY,"
+                              " name TEXT NOT NULL,"
+                              " plan TEXT NOT NULL,"
+                              " start_date TEXT NOT NULL,"
+                              " end_date TEXT NOT NULL,"
+                              " starting_cents INTEGER NOT NULL,"
+                              " carried_cents INTEGER NOT NULL,"
+                              " set_aside_cents INTEGER NOT NULL)"),
+               error) &&
+           run(db,
+               QStringLiteral("CREATE TABLE IF NOT EXISTS dining_entries("
+                              "position INTEGER PRIMARY KEY,"
+                              " wallet TEXT NOT NULL,"
+                              " kind TEXT NOT NULL,"
+                              " entry_date TEXT NOT NULL,"
+                              " cents INTEGER NOT NULL,"
+                              " place TEXT NOT NULL DEFAULT '')"),
+               error);
+}
+
 // The first free backup name: the plain one, else one stamped with the time, else that
 // with a counter, so an existing file (even an empty one from a crash) is never replaced.
 QString freeBackupName(const QString &databasePath, int version) {
@@ -456,6 +481,157 @@ bool readOldMonthlyBudget(QSqlDatabase &db, std::optional<qint64> &cents, QStrin
     return true;
 }
 
+const QString kDiningRejected = QStringLiteral("The saved dining points were rejected. ");
+const QString kDiningCardHiddenKey = QStringLiteral("dining_card_hidden");
+
+QString walletText(DiningWallet wallet) {
+    return wallet == DiningWallet::Resident ? QStringLiteral("resident")
+                                            : QStringLiteral("dining_plus");
+}
+
+QString kindText(DiningEntryKind kind) {
+    switch (kind) {
+    case DiningEntryKind::Purchase: return QStringLiteral("purchase");
+    case DiningEntryKind::BalanceUpdate: return QStringLiteral("balance_update");
+    case DiningEntryKind::DiningPlusTopUp: return QStringLiteral("dining_plus_top_up");
+    }
+    return QString();
+}
+
+std::optional<DiningWallet> walletFromText(const QString &text) {
+    for (DiningWallet wallet : {DiningWallet::Resident, DiningWallet::DiningPlus})
+        if (walletText(wallet) == text) return wallet;
+    return std::nullopt;
+}
+
+std::optional<DiningEntryKind> kindFromText(const QString &text) {
+    for (DiningEntryKind kind : {DiningEntryKind::Purchase, DiningEntryKind::BalanceUpdate,
+                                 DiningEntryKind::DiningPlusTopUp})
+        if (kindText(kind) == text) return kind;
+    return std::nullopt;
+}
+
+// Rows go through the model's add calls, so a saved row gets every rule a new one does.
+bool readDining(QSqlDatabase &db, BudgetModel &model, QString *error) {
+    // A REAL here would be silently truncated by toLongLong, so only integers pass.
+    const auto wholeCents = [](const QVariant &value) {
+        return value.typeId() == QMetaType::LongLong;
+    };
+    QSqlQuery quarters(db);
+    if (!quarters.exec(QStringLiteral(
+            "SELECT name, plan, start_date, end_date, starting_cents, carried_cents,"
+            " set_aside_cents FROM dining_quarters ORDER BY position")))
+        return fail(error, quarters.lastError().text());
+    for (int row = 1; quarters.next(); ++row) {
+        const QString rejected = kDiningRejected + QStringLiteral("Quarter %1: ").arg(row);
+        if (!wholeCents(quarters.value(4)) || !wholeCents(quarters.value(5)) ||
+            !wholeCents(quarters.value(6)))
+            return fail(error, rejected + QStringLiteral("its points are not whole cents."));
+        DiningQuarter quarter;
+        quarter.name = quarters.value(0).toString();
+        quarter.plan = quarters.value(1).toString();
+        quarter.start = parseDate(quarters.value(2));
+        quarter.end = parseDate(quarters.value(3));
+        quarter.startingCents = quarters.value(4).toLongLong();
+        quarter.carriedCents = quarters.value(5).toLongLong();
+        quarter.setAsideCents = quarters.value(6).toLongLong();
+        QString modelError;
+        if (!model.addDiningQuarter(quarter, &modelError)) return fail(error, rejected + modelError);
+    }
+    if (quarters.lastError().isValid()) return fail(error, quarters.lastError().text());
+
+    QSqlQuery entries(db);
+    if (!entries.exec(QStringLiteral("SELECT wallet, kind, entry_date, cents, place"
+                                     " FROM dining_entries ORDER BY position")))
+        return fail(error, entries.lastError().text());
+    for (int row = 1; entries.next(); ++row) {
+        const QString rejected = kDiningRejected + QStringLiteral("Entry %1: ").arg(row);
+        const std::optional<DiningWallet> wallet = walletFromText(entries.value(0).toString());
+        if (!wallet) return fail(error, rejected + QStringLiteral("its wallet is unknown."));
+        const std::optional<DiningEntryKind> kind = kindFromText(entries.value(1).toString());
+        if (!kind) return fail(error, rejected + QStringLiteral("its kind is unknown."));
+        if (!wholeCents(entries.value(3)))
+            return fail(error, rejected + QStringLiteral("its amount is not whole cents."));
+        DiningEntry entry;
+        entry.wallet = *wallet;
+        entry.kind = *kind;
+        entry.date = parseDate(entries.value(2));
+        entry.cents = entries.value(3).toLongLong();
+        entry.place = entries.value(4).toString();
+        QString modelError;
+        if (!model.addDiningEntry(entry, &modelError)) return fail(error, rejected + modelError);
+    }
+    if (entries.lastError().isValid()) return fail(error, entries.lastError().text());
+
+    QSqlQuery hidden(db);
+    if (!hidden.prepare(QStringLiteral("SELECT value FROM app_settings WHERE key = ?")))
+        return fail(error, hidden.lastError().text());
+    hidden.bindValue(0, kDiningCardHiddenKey);
+    if (!hidden.exec()) return fail(error, hidden.lastError().text());
+    if (!hidden.next()) return !hidden.lastError().isValid() || fail(error, hidden.lastError().text());
+    if (hidden.value(0).toString() != QStringLiteral("1"))
+        return fail(error, kDiningRejected + QStringLiteral("The Home card setting is not 1."));
+    model.setDiningCardHidden(true);
+    return true;
+}
+
+bool writeDining(QSqlDatabase &db, const BudgetModel &model, QString *error) {
+    if (!run(db, QStringLiteral("DELETE FROM dining_quarters"), error) ||
+        !run(db, QStringLiteral("DELETE FROM dining_entries"), error))
+        return false;
+    QSqlQuery insertQuarter(db);
+    if (!insertQuarter.prepare(QStringLiteral(
+            "INSERT INTO dining_quarters(position, name, plan, start_date, end_date,"
+            " starting_cents, carried_cents, set_aside_cents) VALUES(?, ?, ?, ?, ?, ?, ?, ?)")))
+        return fail(error, insertQuarter.lastError().text());
+    for (qsizetype i = 0; i < model.diningQuarters().size(); ++i) {
+        const DiningQuarter &quarter = model.diningQuarters().at(i);
+        const std::optional<QString> start = dateText(quarter.start);
+        const std::optional<QString> end = dateText(quarter.end);
+        if (!start || !end)
+            return fail(error, QStringLiteral("A quarter date cannot be saved as yyyy-MM-dd."));
+        insertQuarter.bindValue(0, static_cast<qint64>(i));
+        insertQuarter.bindValue(1, quarter.name);
+        insertQuarter.bindValue(2, quarter.plan);
+        insertQuarter.bindValue(3, *start);
+        insertQuarter.bindValue(4, *end);
+        insertQuarter.bindValue(5, quarter.startingCents);
+        insertQuarter.bindValue(6, quarter.carriedCents);
+        insertQuarter.bindValue(7, quarter.setAsideCents);
+        if (!insertQuarter.exec()) return fail(error, insertQuarter.lastError().text());
+    }
+    QSqlQuery insertEntry(db);
+    if (!insertEntry.prepare(QStringLiteral(
+            "INSERT INTO dining_entries(position, wallet, kind, entry_date, cents, place)"
+            " VALUES(?, ?, ?, ?, ?, ?)")))
+        return fail(error, insertEntry.lastError().text());
+    for (qsizetype i = 0; i < model.diningEntries().size(); ++i) {
+        const DiningEntry &entry = model.diningEntries().at(i);
+        const std::optional<QString> date = dateText(entry.date);
+        if (!date)
+            return fail(error, QStringLiteral("A dining entry date cannot be saved as yyyy-MM-dd."));
+        insertEntry.bindValue(0, static_cast<qint64>(i));
+        insertEntry.bindValue(1, walletText(entry.wallet));
+        insertEntry.bindValue(2, kindText(entry.kind));
+        insertEntry.bindValue(3, *date);
+        insertEntry.bindValue(4, entry.cents);
+        // Qt binds a null QString as SQL NULL, which the NOT NULL column refuses.
+        insertEntry.bindValue(5, entry.place.isNull() ? QStringLiteral("") : entry.place);
+        if (!insertEntry.exec()) return fail(error, insertEntry.lastError().text());
+    }
+
+    QSqlQuery setting(db);
+    if (model.diningCardHidden()) {
+        if (!setting.prepare(
+                QStringLiteral("INSERT OR REPLACE INTO app_settings(key, value) VALUES(?, '1')")))
+            return fail(error, setting.lastError().text());
+    } else if (!setting.prepare(QStringLiteral("DELETE FROM app_settings WHERE key = ?"))) {
+        return fail(error, setting.lastError().text());
+    }
+    setting.bindValue(0, kDiningCardHiddenKey);
+    return setting.exec() || fail(error, setting.lastError().text());
+}
+
 // Every save drops the old key: once folded into the plan it would only fold again.
 bool deleteOldMonthlyBudget(QSqlDatabase &db, QString *error) {
     QSqlQuery setting(db);
@@ -514,12 +690,13 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
     BudgetModel saved;
     std::optional<qint64> oldMonthlyBudget;
     const auto replay = [&] {
-        return ensureIncomeTables(db, error) && readBudgets(db, saved, error) &&
+        return ensureIncomeTables(db, error) && ensureDiningTables(db, error) &&
+               readBudgets(db, saved, error) &&
                readExpenses(db, saved, error) &&
                readOldMonthlyBudget(db, oldMonthlyBudget, error) &&
                readIncomePlan(db, saved, oldMonthlyBudget, error) &&
                readCategoryRules(db, saved, error) &&
-               readDisabledBuiltInRules(db, saved, error);
+               readDisabledBuiltInRules(db, saved, error) && readDining(db, saved, error);
     };
     bool replayed = false;
     if (*version == 0) {
@@ -556,7 +733,7 @@ bool BudgetStore::save(const BudgetModel &model, QString *error) {
                writeBudgets(db, model.budgets(), error) &&
                writeExpenses(db, model.expenses(), error) &&
                writeIncomePlan(db, model.incomePlan(), error) &&
-               writeCategoryRules(db, model, error) &&
+               writeCategoryRules(db, model, error) && writeDining(db, model, error) &&
                deleteOldMonthlyBudget(db, error);
     });
     if (saved && error) error->clear();

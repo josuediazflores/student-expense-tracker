@@ -3,6 +3,7 @@
 // Figures and text that BudgetController.cpp and HomeScreen.cpp both build screens from.
 // Defined in BudgetController.cpp. Not for the View: it only sees BudgetDisplay.h.
 
+#include "BudgetDisplay.h"
 #include "BudgetModel.h"
 #include "DecimalCents.h"
 
@@ -10,6 +11,8 @@
 #include <QLocale>
 #include <QString>
 #include <QVector>
+
+#include <optional>
 
 namespace ControllerFormat {
 
@@ -45,5 +48,20 @@ qint64 dailyAllowanceCents(const BudgetStanding &standing, const Budget &budget,
 
 // "$50.00 left to budget" plus `suffix`, or "$40.00 over your monthly money".
 QString leftToBudgetLine(const DecimalCents &left, const QString &suffix);
+
+constexpr int kDaysPerWeek = 7;
+
+QString weekdayDate(const QDate &date);  // "Thu, Dec 3"
+QString monthDay(const QDate &date);     // "Dec 3"
+// Dining points read like money without the $: "1,204.50", "-12.50".
+QString points(qint64 cents);
+
+// The quarter the Dining page and Home card show: the one whose dates hold today, else the
+// latest one that ended before today, else the earliest one that starts after today; empty
+// with no quarters.
+std::optional<qsizetype> currentDiningQuarter(const QVector<DiningQuarter> &quarters,
+                                              const QDate &today);
+BudgetStatus budgetStatusOf(DiningStatus status);
+QString statusText(BudgetStatus status);  // "On track", "Watch", "Over"
 
 }  // namespace ControllerFormat

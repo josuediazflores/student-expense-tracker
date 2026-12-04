@@ -1,4 +1,5 @@
 #include "BudgetModel.h"
+#include "DiningPresets.h"
 #include "ExpenseTagRules.h"
 
 #include <QRegularExpression>
@@ -428,6 +429,117 @@ bool BudgetModel::setBuiltInRuleEnabled(const QString &matchText, bool enabled, 
     }
     disabledBuiltInRules_.removeAll(spelled);
     if (!enabled) disabledBuiltInRules_.append(spelled);
+    if (error) error->clear();
+    return true;
+}
+
+namespace {
+// The quarter as it is stored (name trimmed), or nothing with the reason in *error.
+// skipIndex is the quarter being replaced, if any.
+std::optional<DiningQuarter> checkedQuarter(const DiningQuarter &q,
+                                            const QVector<DiningQuarter> &existing,
+                                            qsizetype skipIndex, QString *error) {
+    auto reject = [error](const QString &message) -> std::optional<DiningQuarter> {
+        if (error) *error = message;
+        return std::nullopt;
+    };
+    DiningQuarter quarter = q;
+    quarter.name = q.name.trimmed();
+    if (quarter.name.isEmpty()) return reject(QStringLiteral("Name the quarter."));
+    if (quarter.name.size() > maxDiningQuarterNameLength)
+        return reject(QStringLiteral("A quarter name can be at most %1 characters.")
+                          .arg(maxDiningQuarterNameLength));
+    bool knownPlan = quarter.plan == QStringLiteral("Custom");
+    for (const DiningPlanPreset &preset : diningPlanPresets())
+        knownPlan = knownPlan || preset.plan == quarter.plan;
+    if (!knownPlan) return reject(QStringLiteral("Choose a meal plan."));
+    if (!quarter.start.isValid() || !quarter.end.isValid())
+        return reject(QStringLiteral("Choose the quarter's first and last day."));
+    if (quarter.end < quarter.start)
+        return reject(QStringLiteral("The quarter's last day must be on or after its first day."));
+    if (quarter.startingCents < 0 || quarter.carriedCents < 0 || quarter.setAsideCents < 0)
+        return reject(QStringLiteral("Points cannot be negative."));
+    if (quarter.carriedCents > kDiningCarryCapCents)
+        return reject(QStringLiteral("At most %1 points carry over.")
+                          .arg(kDiningCarryCapCents / 100));
+    if (quarter.setAsideCents > quarter.startingCents + quarter.carriedCents)
+        return reject(QStringLiteral("You can't keep back more points than the quarter has."));
+    for (qsizetype i = 0; i < existing.size(); ++i) {
+        const DiningQuarter &other = existing.at(i);
+        if (i != skipIndex && quarter.start <= other.end && other.start <= quarter.end)
+            return reject(QStringLiteral("Those dates overlap %1.").arg(other.name));
+    }
+    return quarter;
+}
+
+// The entry as it is stored (place trimmed), or nothing with the reason in *error.
+std::optional<DiningEntry> checkedEntry(const DiningEntry &e, QString *error) {
+    auto reject = [error](const QString &message) -> std::optional<DiningEntry> {
+        if (error) *error = message;
+        return std::nullopt;
+    };
+    DiningEntry entry = e;
+    entry.place = e.place.trimmed();
+    if (!entry.date.isValid()) return reject(QStringLiteral("Choose a date."));
+    if (entry.cents < 0) return reject(QStringLiteral("The amount cannot be negative."));
+    // A balance of 0 is real; a purchase or top-up of 0 changes nothing.
+    if (entry.cents == 0 && entry.kind != DiningEntryKind::BalanceUpdate)
+        return reject(QStringLiteral("Enter an amount above 0."));
+    if (entry.kind == DiningEntryKind::DiningPlusTopUp && entry.wallet != DiningWallet::DiningPlus)
+        return reject(QStringLiteral("Money can only be added to Dining Plus."));
+    if (entry.place.size() > maxDiningPlaceLength)
+        return reject(QStringLiteral("A place can be at most %1 characters.")
+                          .arg(maxDiningPlaceLength));
+    return entry;
+}
+}  // namespace
+
+bool BudgetModel::addDiningQuarter(const DiningQuarter &q, QString *error) {
+    const auto checked = checkedQuarter(q, diningQuarters_, -1, error);
+    if (!checked) return false;
+    diningQuarters_.append(*checked);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::updateDiningQuarter(qsizetype index, const DiningQuarter &q, QString *error) {
+    if (index < 0 || index >= diningQuarters_.size()) {
+        if (error) *error = QStringLiteral("Choose a quarter.");
+        return false;
+    }
+    const auto checked = checkedQuarter(q, diningQuarters_, index, error);
+    if (!checked) return false;
+    diningQuarters_[index] = *checked;
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::addDiningEntry(const DiningEntry &e, QString *error) {
+    const auto checked = checkedEntry(e, error);
+    if (!checked) return false;
+    diningEntries_.append(*checked);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::replaceDiningEntry(qsizetype index, const DiningEntry &e, QString *error) {
+    if (index < 0 || index >= diningEntries_.size()) {
+        if (error) *error = QStringLiteral("Choose a dining entry.");
+        return false;
+    }
+    const auto checked = checkedEntry(e, error);
+    if (!checked) return false;
+    diningEntries_[index] = *checked;
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::removeDiningEntry(qsizetype index, QString *error) {
+    if (index < 0 || index >= diningEntries_.size()) {
+        if (error) *error = QStringLiteral("Choose a dining entry.");
+        return false;
+    }
+    diningEntries_.remove(index);
     if (error) error->clear();
     return true;
 }

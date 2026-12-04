@@ -116,6 +116,30 @@ public:
     // name and none of the student's own rules matches that name.
     bool offersRuleFor(int shownRow) const;
 
+    // The Dining page for the quarter holding today, else the latest that ended, else the
+    // next to start.
+    DiningScreen diningScreen(const QDate &today) const;
+    // The Set up quarter sheet: today's preset quarter, or the current quarter when editing.
+    DiningSetupForm diningSetupForm(const QDate &today, bool editCurrent = false) const;
+    // Adds a quarter, or updates entry.editing.
+    bool saveDiningQuarter(const DiningQuarterEntry &entry);
+    // A Resident purchase or balance update must fall inside a quarter; Dining Plus never expires.
+    bool updateDiningBalance(const QString &pointsText, const QDate &date, bool diningPlus);
+    bool logDiningPurchase(const QString &amountText, const QDate &date, const QString &place,
+                           bool diningPlus);
+    // Adds the top-up and a "Dining Plus" expense in Meal plan in one save, through the same
+    // path as addExpense, so a budget it takes over asks first.
+    bool addDiningPlus(const QString &amountText, const QDate &date);
+    // row counts as DiningScreen::recent does. Editing a top-up moves its linked expense too.
+    std::optional<DiningEntryForm> diningEntryForm(int row) const;
+    bool updateDiningEntry(int row, const QString &amountText, const QDate &date,
+                           const QString &place, bool diningPlus);
+    // A top-up with a linked expense asks the linked question; any other entry the plain one.
+    bool requestDeleteDiningEntry(int row);
+    // Saves the Home card's setting and shows the screen.
+    bool setDiningCardHidden(bool hidden);
+    bool diningCardHidden() const;
+
 private:
     // A successful action shows successMessage, in error style when it carries a warning.
     bool commitAndShow(bool succeeded, const QString &error, const QString &successMessage,
@@ -138,17 +162,24 @@ private:
     // A copy of the item a delete question named, so resolveDelete removes it only if it is
     // still at index. Plain fields for the same reason as PendingBudget.
     struct PendingDelete {
-        enum class Kind { Budget, Expense } kind;
+        enum class Kind { Budget, Expense, DiningEntry } kind;
         qsizetype index;
-        QString category;
+        QString category;     // a dining entry's place
         QString amountCents;  // exact DecimalCents text
         QStringList tags;
-        QDate startDate;      // an expense's date
+        QDate startDate;      // an expense's or dining entry's date
         QDate endDate;        // budgets only
+        QString diningType;   // a dining entry's wallet and kind
     };
     // The item at a Model index, or nothing when the index is out of range.
     std::optional<PendingDelete> deleteCandidate(PendingDelete::Kind kind, qsizetype index) const;
-    bool askDelete(const PendingDelete &candidate, const QString &question);
+    // A prompt without bothLabel asks the plain delete question with its message.
+    bool askDelete(const PendingDelete &candidate, const LinkedDeletePrompt &prompt);
+    // Dining entry indices in the order DiningScreen::recent shows them.
+    QVector<qsizetype> shownDiningOrder() const;
+    // Adds a purchase or balance update after the quarter and amount checks.
+    bool logDiningEntry(DiningEntryType type, const QString &amountText, const QDate &date,
+                        const QString &place, bool diningPlus, const QString &message);
     // Keeps the change and asks the display about it. Always false: nothing was saved yet.
     bool askDecision(BudgetDecision decision);
     // Saves the change made on `next`, or asks the decision instead when there is one.

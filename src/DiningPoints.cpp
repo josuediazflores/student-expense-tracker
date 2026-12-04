@@ -1,0 +1,170 @@
+#include "DiningPoints.h"
+
+#include <algorithm>
+#include <numeric>
+
+namespace {
+// Rounds n / d down, for d > 0, negative n included.
+qint64 floorDiv(qint64 n, qint64 d) {
+    const qint64 quotient = n / d;
+    return n % d != 0 && n < 0 ? quotient - 1 : quotient;
+}
+
+// n / d to the nearest whole number, halves up, for d > 0.
+qint64 nearestDiv(qint64 n, qint64 d) { return floorDiv(2 * n + d, 2 * d); }
+
+// Entry indices in the order they apply: by date, and in list order on the same date.
+QVector<qsizetype> applyOrder(const QVector<DiningEntry> &entries) {
+    QVector<qsizetype> order(entries.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&entries](qsizetype a, qsizetype b) {
+        return entries.at(a).date < entries.at(b).date;
+    });
+    return order;
+}
+
+bool countsForResident(const DiningQuarter &q, const DiningEntry &e) {
+    return e.wallet == DiningWallet::Resident && e.date >= q.start && e.date <= q.end;
+}
+
+// Applies one counted Resident entry to the balance and returns the unlogged purchase it
+// implies: what a balance update finds missing below the logged balance, else 0.
+qint64 applyResident(const DiningEntry &e, qint64 &balance) {
+    if (e.kind == DiningEntryKind::Purchase) {
+        balance -= e.cents;
+    } else if (e.kind == DiningEntryKind::BalanceUpdate) {
+        const qint64 unlogged = std::max<qint64>(0, balance - e.cents);
+        balance = e.cents;
+        return unlogged;
+    }
+    return 0;
+}
+
+qint64 openingCents(const DiningQuarter &q) { return q.startingCents + q.carriedCents; }
+}  // namespace
+
+qint64 diningBalanceCents(const DiningQuarter &q, const QVector<DiningEntry> &entries,
+                          const QDate &asOf) {
+    qint64 balance = openingCents(q);
+    for (qsizetype index : applyOrder(entries)) {
+        const DiningEntry &e = entries.at(index);
+        if (countsForResident(q, e) && e.date <= asOf) applyResident(e, balance);
+    }
+    return balance;
+}
+
+QVector<qint64> diningUnloggedCents(const DiningQuarter &q, const QVector<DiningEntry> &entries) {
+    QVector<qint64> unlogged(entries.size(), 0);
+    qint64 balance = openingCents(q);
+    for (qsizetype index : applyOrder(entries)) {
+        const DiningEntry &e = entries.at(index);
+        if (countsForResident(q, e)) unlogged[index] = applyResident(e, balance);
+    }
+    return unlogged;
+}
+
+qint64 diningPlusBalanceCents(const QVector<DiningEntry> &entries, const QDate &asOf) {
+    qint64 balance = 0;
+    for (qsizetype index : applyOrder(entries)) {
+        const DiningEntry &e = entries.at(index);
+        if (e.wallet != DiningWallet::DiningPlus || e.date > asOf) continue;
+        switch (e.kind) {
+        case DiningEntryKind::DiningPlusTopUp: balance += e.cents; break;
+        case DiningEntryKind::Purchase: balance -= e.cents; break;
+        case DiningEntryKind::BalanceUpdate: balance = e.cents; break;
+        }
+    }
+    return balance;
+}
+
+bool diningQuarterCarriesOver(const DiningQuarter &q) {
+    return (q.name.startsWith(QStringLiteral("Fall"), Qt::CaseInsensitive) ||
+            q.name.startsWith(QStringLiteral("Winter"), Qt::CaseInsensitive)) &&
+           q.plan != QStringLiteral("Custom");
+}
+
+std::optional<qint64> diningCarryOverCents(const DiningQuarter &previous,
+                                           const QVector<DiningEntry> &entries,
+                                           const QDate &newStart) {
+    const qint64 gap = previous.end.daysTo(newStart);
+    if (!diningQuarterCarriesOver(previous) || gap < 1 || gap > kDiningCarryWindowDays)
+        return std::nullopt;
+    const qint64 finalBalance = diningBalanceCents(previous, entries, previous.end);
+    return std::clamp<qint64>(finalBalance, 0, kDiningCarryCapCents);
+}
+
+DiningPace diningPace(const DiningQuarter &q, const QVector<DiningEntry> &entries,
+                      const QDate &today) {
+    DiningPace pace;
+    pace.openingCents = openingCents(q);
+    const qint64 span = q.start.daysTo(q.end);  // days from start to end
+    pace.quarterDays = static_cast<int>(span + 1);
+    if (today < q.start) {
+        pace.daysLeft = pace.quarterDays;
+        pace.scuLineCents = pace.openingCents;
+    } else if (today > q.end) {
+        pace.daysElapsed = pace.quarterDays;
+    } else {
+        pace.daysElapsed = static_cast<int>(q.start.daysTo(today) + 1);
+        pace.daysLeft = static_cast<int>(today.daysTo(q.end) + 1);
+        // A one-day quarter has no distance to fall over, so its line is already at 0.
+        if (span > 0) pace.scuLineCents = pace.openingCents * today.daysTo(q.end) / span;
+    }
+
+    // The balance and the chart in one walk: the entries that apply by the end of each day.
+    const QVector<qsizetype> order = applyOrder(entries);
+    qsizetype next = 0;
+    qint64 balance = pace.openingCents;
+    const auto applyThrough = [&](const QDate &day) {
+        for (; next < order.size() && entries.at(order.at(next)).date <= day; ++next) {
+            const DiningEntry &e = entries.at(order.at(next));
+            if (countsForResident(q, e)) applyResident(e, balance);
+        }
+    };
+    const QDate lastDay = std::min(today, q.end);
+    for (QDate day = q.start; day <= lastDay; day = day.addDays(1)) {
+        applyThrough(day);
+        pace.dailyBalanceCents.append(balance);
+    }
+    applyThrough(today);
+    pace.balanceCents = balance;
+
+    if (pace.daysLeft > 0)
+        pace.safePerDayCents = std::max<qint64>(0, balance - q.setAsideCents) / pace.daysLeft;
+
+    if (pace.daysElapsed > kDiningPaceWarmupDays) {
+        const qint64 used = pace.openingCents - balance;
+        if (used <= 0) {
+            // The balance went up (an update above the opening): no pace, nothing runs out.
+            pace.yourPerDayCents = 0;
+            pace.projectedEndCents = balance;
+        } else {
+            pace.yourPerDayCents = nearestDiv(used, pace.daysElapsed);
+            pace.projectedEndCents =
+                nearestDiv(balance * pace.daysElapsed - used * pace.daysLeft, pace.daysElapsed);
+            // Already below zero means it ran out by today, not on a day in the past.
+            const qint64 daysLasting =
+                std::max<qint64>(0, floorDiv(balance * pace.daysElapsed, used));
+            const QDate runsOut = today.addDays(daysLasting);
+            if (runsOut < q.end) pace.runsOutOn = runsOut;
+        }
+    }
+
+    // A one-day quarter's week is the whole opening, so a 0 balance is not behind its line.
+    const qint64 week = span > 0 ? pace.openingCents * kDiningWatchDays / span : pace.openingCents;
+    // Before the start and after the end this still holds: nothing runs out then, and the
+    // balance can only fall below the line by being below zero.
+    if (balance < 0 || (pace.runsOutOn && pace.runsOutOn->daysTo(q.end) > kDiningOverDaysEarly))
+        pace.status = DiningStatus::Over;
+    else if (pace.runsOutOn || balance < pace.scuLineCents - week)
+        pace.status = DiningStatus::Watch;
+
+    pace.carriesOver = diningQuarterCarriesOver(q);
+    const std::optional<qint64> endBalance = today > q.end ? std::optional<qint64>(balance)
+                                                           : pace.projectedEndCents;
+    if (endBalance) {
+        const qint64 kept = pace.carriesOver ? kDiningCarryCapCents : 0;
+        pace.pointsLostCents = std::max<qint64>(0, *endBalance - kept);
+    }
+    return pace;
+}

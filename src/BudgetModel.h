@@ -2,6 +2,7 @@
 
 #include "CategoryRules.h"
 #include "DecimalCents.h"
+#include "DiningPoints.h"
 
 #include <QDate>
 #include <QString>
@@ -157,6 +158,20 @@ public:
     // Rejects a match text that names no built-in rule.
     bool setBuiltInRuleEnabled(const QString &matchText, bool enabled, QString *error = nullptr);
 
+    // Dining quarters in the order they were added. A quarter's dates may not share a day
+    // with another's; its name is stored trimmed.
+    const QVector<DiningQuarter> &diningQuarters() const { return diningQuarters_; }
+    bool addDiningQuarter(const DiningQuarter &q, QString *error = nullptr);
+    bool updateDiningQuarter(qsizetype index, const DiningQuarter &q, QString *error = nullptr);
+    // Dining entries in entry order, places stored trimmed. Not checked against quarter dates,
+    // so a later quarter edit can never make a saved file fail to load.
+    const QVector<DiningEntry> &diningEntries() const { return diningEntries_; }
+    bool addDiningEntry(const DiningEntry &e, QString *error = nullptr);
+    bool replaceDiningEntry(qsizetype index, const DiningEntry &e, QString *error = nullptr);
+    bool removeDiningEntry(qsizetype index, QString *error = nullptr);
+    bool diningCardHidden() const { return diningCardHidden_; }
+    void setDiningCardHidden(bool hidden) { diningCardHidden_ = hidden; }
+
 private:
     // The rules every budget must pass; otherBudgetsCents is the total it is added to.
     static bool checkBudget(const Budget &budget, qint64 otherBudgetsCents, QString *error);
@@ -170,4 +185,7 @@ private:
     DecimalCents spendingCents_;
     QVector<CategoryRule> rules_;
     QStringList disabledBuiltInRules_;
+    QVector<DiningQuarter> diningQuarters_;
+    QVector<DiningEntry> diningEntries_;
+    bool diningCardHidden_ = false;
 };
