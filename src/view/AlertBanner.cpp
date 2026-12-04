@@ -3,6 +3,7 @@
 #include "Theme.h"
 
 #include <QApplication>
+#include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTimer>
 
@@ -109,8 +110,8 @@ void AlertBanner::rebuild() {
     more_->setVisible(count < shown_.size());
     more_->setText(QStringLiteral("Show %1 more").arg(shown_.size() - count));
     key_->setVisible(hasCategory);
-    key_->setText(QStringLiteral("Watch means a category reached your %1% alert. Over means it went "
-                                 "past its budget.").arg(alertThresholdPercent()));
+    key_->setText(QStringLiteral("Watch means a category reached your %1% alert. Used up and Over "
+                                 "mean it reached or went past its budget.").arg(alertThresholdPercent()));
 }
 
 // Amount first and bold with the status pill beside it, the text under them, and a round
@@ -156,13 +157,23 @@ std::function<void(const QString &, const QString &)> systemAlertNotifier(QObjec
     if (!QSystemTrayIcon::isSystemTrayAvailable() || !QSystemTrayIcon::supportsMessages()) return {};
     // One icon for every message. The system only posts from a visible icon, so it is hidden
     // again once the message has had its time on screen.
-    auto *tray = new QSystemTrayIcon(QApplication::windowIcon(), owner);
+    // The app sets no window icon, and the tray refuses to show without one.
+    QIcon icon = QApplication::windowIcon();
+    if (icon.isNull()) icon = QApplication::style()->standardIcon(QStyle::SP_MessageBoxInformation);
+    auto *tray = new QSystemTrayIcon(icon, owner);
     auto *hideLater = new QTimer(tray);
     hideLater->setSingleShot(true);
     QObject::connect(hideLater, &QTimer::timeout, tray, &QSystemTrayIcon::hide);
     return [tray, hideLater](const QString &title, const QString &body) {
         tray->show();
-        tray->showMessage(title, body, QSystemTrayIcon::Information, kNotificationMs);
+#ifdef Q_OS_MACOS
+        // Qt's macOS plugin removes the notification after this timeout; 0 leaves it in
+        // Notification Center.
+        constexpr int messageMs = 0;
+#else
+        constexpr int messageMs = kNotificationMs;
+#endif
+        tray->showMessage(title, body, QSystemTrayIcon::Information, messageMs);
         hideLater->start(kNotificationMs);
     };
 }

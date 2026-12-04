@@ -1,7 +1,7 @@
+#include "AlertBanner.h"
 #include "BudgetController.h"
 #include "BudgetModel.h"
 #include "BudgetStore.h"
-#include "AlertBanner.h"
 #include "BudgetView.h"
 #include "RoundedPopups.h"
 

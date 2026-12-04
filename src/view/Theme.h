@@ -656,7 +656,12 @@ private:
         };
         show(alertThresholdPercent());
         const auto step = [this, show](int delta) {
-            const int value = qBound(kMinAlertPercent, alertThresholdPercent() + delta, kMaxAlertPercent);
+            // Snap to the grid first, so a hand-edited 73 steps to 75 or 70: round down before
+            // stepping up, and up before stepping down.
+            const int current = alertThresholdPercent();
+            const int onGrid = delta > 0 ? current / kAlertPercentStep * kAlertPercentStep
+                                         : (current + kAlertPercentStep - 1) / kAlertPercentStep * kAlertPercentStep;
+            const int value = qBound(kMinAlertPercent, onGrid + delta, kMaxAlertPercent);
             settings_.setValue(kAlertThresholdPercent, value);
             show(value);
         };
