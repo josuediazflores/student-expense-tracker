@@ -14,11 +14,11 @@ bool isDecimalDollars(const QString &text) {
     return decimalDollars.match(text).hasMatch();
 }
 
-// Same category (trimmed, any case) on at least one shared day; both end dates count.
 const QString kWholeCentsMessage = QStringLiteral("Dining points use whole cents, like 12.50.");
 
 bool isWholeCents(const DecimalCents &cents) { return !cents.toString().contains(QLatin1Char('.')); }
 
+// Same category (trimmed, any case) on at least one shared day; both end dates count.
 bool overlaps(const Budget &a, const Budget &b) {
     return a.category.trimmed().compare(b.category.trimmed(), Qt::CaseInsensitive) == 0 &&
            a.startDate <= b.endDate && b.startDate <= a.endDate;

@@ -39,9 +39,9 @@ The planned daily amount includes both the start and end dates.
 ## Design diagrams
 
 - **ER diagram:** [View on GitHub](docs/diagrams/er-diagram.png), [PDF](docs/diagrams/er-diagram.pdf), [editable draw.io file](docs/diagrams/er-diagram.drawio).
-- **CRC diagram:** [PDF](docs/diagrams/crc-diagram.pdf), [editable draw.io file](docs/diagrams/crc-diagram.drawio), [online diagram](https://app.diagrams.net/#G16C2NSdxEqhffuGSfOl3LX41-kJ2pcPgd).
+- **CRC diagram:** [PDF](docs/diagrams/crc-diagram.pdf), [editable draw.io file](docs/diagrams/crc-diagram.drawio).
 
-The ER diagram shows the four tables in `budget.sqlite`. The app matches expenses to budgets by category and date and reads fixed bills with the monthly income plan. The CRC diagram covers BudgetModel, Budget, and Expense responsibilities.
+The ER diagram shows all ten tables in `budget.sqlite`, with every column, type and key as the app creates them. The database declares no foreign keys, so the diagram's relationships are links the app makes by matching values, such as an expense to a budget by category and date. The CRC diagram has one card for each class or module in `src/`, grouped by layer, including the AI spending plan and the Plaid bank import.
 
 ## Build and run
 
@@ -96,6 +96,7 @@ The layers follow strict MVC:
 - The model knows nothing about the controller, the view, or storage; the store sits beside the model and the controller calls it.
 - The view calls only the controller and cannot include the model's headers, so it never sees model types.
 - The controller mediates between them and updates the view through `BudgetDisplay`.
+- The model owns the money and points rules: subscription charges, how an expense is paid, dining balances and dates, and how full a budget is. The controller turns what the model works out into screen text.
 
 CMake builds the model and controller as libraries that do not link Qt Widgets, and `CheckLayering.cmake` fails the `layering` test if a source file includes a header it should not, such as a Widgets header in the model or `BudgetModel.h` in the view.
 

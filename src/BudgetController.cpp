@@ -2585,8 +2585,9 @@ AdvisorInput BudgetController::spendingPlanInput(const QDate &today) const {
     input.subscriptionsCents = model_.subscriptionsMonthlyCents();
 
     // The three full calendar months before today's month.
+    constexpr int kAverageMonths = 3;
     const QDate thisMonth(today.year(), today.month(), 1);
-    const QDate averageStart = thisMonth.addMonths(-3);
+    const QDate averageStart = thisMonth.addMonths(-kAverageMonths);
     const QDate averageEnd = thisMonth.addDays(-1);
     for (const QString &name : ruleCategories()) {
         AdvisorCategory category;
@@ -2594,17 +2595,16 @@ AdvisorInput BudgetController::spendingPlanInput(const QDate &today) const {
         const qsizetype budget = exactBudgetIndex(model_, name, period.start, period.end);
         if (budget >= 0) category.budgetCents = model_.budgets().at(budget).amountCents;
         category.spentCents = categorySpentCents(model_, name, period.start, period.end);
-        category.averageCents = categorySpentCents(model_, name, averageStart, averageEnd) / 3;
+        category.averageCents =
+            categorySpentCents(model_, name, averageStart, averageEnd) / kAverageMonths;
         input.categories.append(category);
     }
 
-    for (const DiningQuarter &quarter : model_.diningQuarters()) {
-        if (today < quarter.start || today > quarter.end) continue;
-        const DiningPace pace = diningPace(quarter, model_.diningEntries(), today);
+    if (const DiningQuarter *quarter = diningQuarterHolding(model_.diningQuarters(), today)) {
+        const DiningPace pace = diningPace(*quarter, model_.diningLedger(), today);
         input.hasDining = true;
         input.diningPointsLeft = double(pace.balanceCents) / 100.0;
         input.diningPacePointsLeft = double(pace.scuLineCents) / 100.0;
-        break;
     }
     return input;
 }
