@@ -48,7 +48,8 @@ qint64 flooredShareCents(qint64 cents, qint64 part, qint64 whole) {
     return cents / whole * part + cents % whole * part / whole;
 }
 
-// The whole cents of a non-negative amount, rounded down; 0 for a negative one.
+}  // namespace
+
 qint64 wholeCentsOf(const DecimalCents &cents) {
     if (cents.isNegative()) return 0;
     QString text = cents.toString();
@@ -56,7 +57,10 @@ qint64 wholeCentsOf(const DecimalCents &cents) {
     if (point >= 0) text.truncate(point);
     return text.toLongLong();
 }
-}  // namespace
+
+BudgetQuarter customBudgetQuarter(const QDate &start, const QDate &end) {
+    return BudgetQuarter{QStringLiteral("Your dates"), start, end, true};
+}
 
 qint64 roundedShareCents(qint64 cents, qint64 part, qint64 whole) {
     const qint64 floored = cents / whole * part;
@@ -80,7 +84,7 @@ std::optional<BudgetQuarter> budgetQuarterFor(const BudgetPeriodPlan &plan, cons
         if (quarter.start <= day && day <= quarter.end) return quarter;
     }
     if (plan.customStart.isValid() && plan.customStart <= day && day <= plan.customEnd)
-        return BudgetQuarter{QStringLiteral("Your dates"), plan.customStart, plan.customEnd, true};
+        return customBudgetQuarter(plan.customStart, plan.customEnd);
     return std::nullopt;
 }
 

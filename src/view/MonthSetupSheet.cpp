@@ -267,8 +267,16 @@ MonthSetupSheet::MonthSetupSheet(BudgetController &controller, QWidget *backgrou
     });
 }
 
-void MonthSetupSheet::open(QWidget *source, bool firstRun, QWidget *afterSave, const QDate &month,
-                           bool quarterPlan) {
+void MonthSetupSheet::open(QWidget *source, bool firstRun, QWidget *afterSave, const QDate &month) {
+    openSheet(source, firstRun, afterSave, month, false);
+}
+
+void MonthSetupSheet::openQuarterPlan(QWidget *source, const QDate &month) {
+    openSheet(source, false, nullptr, month, true);
+}
+
+void MonthSetupSheet::openSheet(QWidget *source, bool firstRun, QWidget *afterSave, const QDate &month,
+                                bool quarterPlan) {
     if (sheet_->isVisible()) return;
     firstRun_ = firstRun;
     afterSave_ = afterSave;

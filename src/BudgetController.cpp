@@ -1714,15 +1714,13 @@ QuarterPreview BudgetController::previewQuarter(const QString &moneyText,
         typed.customEnd = customEnd;
         // The model's own rules decide whether the typed dates can be saved.
         if (!customStart.isValid() || !BudgetModel().setPeriodPlan(typed)) return {};
-        quarter = BudgetQuarter{QStringLiteral("your dates"), customStart, customEnd, true};
+        quarter = customBudgetQuarter(customStart, customEnd);
         if (customEnd < today)
             return {QStringLiteral("These dates ended %1. Pick dates that include today.")
                         .arg(monthDay(customEnd)),
                     {}, true};
     }
-    // billsTotalCents is whole cents that fit in qint64, so its text is a whole number.
-    const qint64 prorated =
-        proratedBillsCents(billsCents->toString().toLongLong(), quarter->start, quarter->end);
+    const qint64 prorated = proratedBillsCents(wholeCentsOf(*billsCents), quarter->start, quarter->end);
     const DecimalCents left = DecimalCents(*money) - DecimalCents(prorated);
     const int weeks = quarterWeekCount(*quarter);
 
@@ -1740,7 +1738,8 @@ QuarterPreview BudgetController::previewQuarter(const QString &moneyText,
     preview.detail = formatMoney(DecimalCents(*money));
     if (prorated != 0)
         preview.detail += QStringLiteral(" − %1 in bills").arg(formatMoney(DecimalCents(prorated)));
-    preview.detail += QStringLiteral(" for ") + quarter->name;
+    // Mid-sentence the custom name reads "your dates"; calendar names stay capitalised.
+    preview.detail += QStringLiteral(" for ") + (quarter->custom ? quarter->name.toLower() : quarter->name);
     return preview;
 }
 

@@ -165,7 +165,7 @@ QWidget *BudgetView::makeBudgetsPage() {
         {[this](int row, QPushButton *source) { openBudgetOverview(row, source, true); },
          [this] { openBudgetEditor(-1); },
          [this](QWidget *source, const QDate &month) {
-             monthSetup_->open(source, false, nullptr, month, true);
+             monthSetup_->openQuarterPlan(source, month);
          },
          [this](int row, QWidget *source) { subscriptionSheet_->openEdit(source, row); },
          [this](QWidget *source) { subscriptionSheet_->openAdd(source); }});
@@ -505,15 +505,18 @@ void BudgetsPage::fillPlan(const BudgetMonthScreen &screen) {
     const bool quarter = screen.quarterMode;
     planPeriods_->button(int(quarter ? BudgetPeriodKind::Quarter : BudgetPeriodKind::Monthly))
         ->setChecked(true);
-    planHeading_->setText(quarter ? QStringLiteral("Quarter money") : QStringLiteral("Monthly money"));
+    const QString moneyName = quarter ? QStringLiteral("Quarter money") : QStringLiteral("Monthly money");
+    planHeading_->setText(moneyName);
     // The prompt says "Choose Set up", so the button reads Set up while the prompt shows.
     const bool hasPlan = quarter ? !screen.quarterMoney.isEmpty() && screen.quarterPrompt.isEmpty()
                                  : screen.hasPlan;
     planEdit_->setText(hasPlan ? QStringLiteral("Edit") : QStringLiteral("Set up"));
-    planEdit_->setAccessibleName(quarter ? (hasPlan ? QStringLiteral("Edit quarter plan")
-                                                    : QStringLiteral("Set up your quarter"))
-                                         : (hasPlan ? QStringLiteral("Edit monthly plan")
-                                                    : QStringLiteral("Set up your month")));
+    if (quarter)
+        planEdit_->setAccessibleName(hasPlan ? QStringLiteral("Edit quarter plan")
+                                             : QStringLiteral("Set up your quarter"));
+    else
+        planEdit_->setAccessibleName(hasPlan ? QStringLiteral("Edit monthly plan")
+                                             : QStringLiteral("Set up your month"));
     const QString prompt = quarter ? screen.quarterPrompt
                                    : (screen.monthlyMoney.isEmpty() ? QStringLiteral("Add your monthly money")
                                                                     : QString());
@@ -535,7 +538,7 @@ void BudgetsPage::fillPlan(const BudgetMonthScreen &screen) {
         label->setVisible(!text.isEmpty());
         amount->setVisible(!text.isEmpty());
     };
-    planMoneyLabel_->setText(quarter ? QStringLiteral("Quarter money") : QStringLiteral("Monthly money"));
+    planMoneyLabel_->setText(moneyName);
     planBillsLabel_->setText(quarter ? QStringLiteral("Bills this quarter") : QStringLiteral("Fixed bills"));
     showRow(planMoneyLabel_, planMoney_, quarter ? screen.quarterMoney : screen.monthlyMoney);
     showRow(planBillsLabel_, planBills_, quarter ? screen.quarterBills : screen.fixedBills);

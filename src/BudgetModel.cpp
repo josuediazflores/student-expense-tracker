@@ -242,7 +242,7 @@ bool BudgetModel::setPeriodPlan(const BudgetPeriodPlan &plan, QString *error) {
         if (plan.customEnd < plan.customStart)
             return reject(QStringLiteral("The end date cannot be before the start date."));
         if (plan.customStart.daysTo(plan.customEnd) + 1 > kLongestCustomDays)
-            return reject(QStringLiteral("Your dates can span at most 366 days."));
+            return reject(QStringLiteral("Your dates can span at most %1 days.").arg(kLongestCustomDays));
     }
     periodPlan_ = plan;
     if (error) error->clear();

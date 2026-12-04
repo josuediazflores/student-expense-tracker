@@ -61,6 +61,10 @@ struct BudgetQuarter {
 };
 // From diningQuarterPresets(), in date order. The last one ends on its own last day of finals.
 QVector<BudgetQuarter> calendarBudgetQuarters();
+// The whole cents of a non-negative amount, rounded down; 0 for a negative one.
+qint64 wholeCentsOf(const DecimalCents &cents);
+// The student's own dates as a budget quarter, named "Your dates".
+BudgetQuarter customBudgetQuarter(const QDate &start, const QDate &end);
 // The calendar budget quarter holding day; else the plan's custom dates, named "Your dates",
 // when they hold it; else empty.
 std::optional<BudgetQuarter> budgetQuarterFor(const BudgetPeriodPlan &plan, const QDate &day);
