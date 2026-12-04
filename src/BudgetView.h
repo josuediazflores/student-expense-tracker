@@ -42,6 +42,8 @@ class BarChart;
 class CategoryBars;
 class ChartCarousel;
 class ChartKey;
+struct ChartKeyItem;
+struct RingSlice;
 class LineChart;
 class RingChart;
 class TransactionsPage;
@@ -88,6 +90,22 @@ private:
     // Fills the Spending page for its period, selected bar, and bills switch.
     void refreshSpending();
     void updateSpendingChartPicker(const QVector<SpendingChartBudget> &budgets);
+    QWidget *makeBudgetChartSummary();
+    void refreshBudgetChartSummary(const BudgetMonthScreen &screen, const SpendingChartBudget *budget,
+                                   bool allBudgets);
+    void refreshGroupedBudgetChartSummary(const BudgetChartPeriod &screen, const SpendingChartBudget *budget,
+                                          const QString &periodTitle, bool allBudgets);
+    void refreshBudgetAllocationRing(const BudgetMonthScreen &screen, bool dark, const QColor &grid,
+                                     const QColor &muted);
+    void refreshGroupedBudgetAllocationRing(const BudgetChartPeriod &screen, bool dark, const QColor &grid,
+                                            const QColor &muted);
+    void refreshExpenseCategoryRing(const SpendingScreen &screen, bool dark, const QColor &grid,
+                                    const QColor &muted);
+    void showSpendingCategoryRing(const QVector<RingSlice> &slices, const QVector<ChartKeyItem> &legend,
+                                  const QString &name, const QString &centerLabel, const QString &centerAmount,
+                                  const QColor &grid, const QColor &muted);
+    void refreshSpendingTimeline(const SpendingScreen &screen, const BudgetSpendingChart &budget,
+                                 const QColor &grid, const QColor &muted);
     void refreshSpendingBreakdown(const SpendingScreen &screen, bool dark, const QColor &grid,
                                   const QColor &muted);
     // Home's rows. Each is rebuilt with the screen; the budget row is shared with Spending.
@@ -249,6 +267,19 @@ private:
     QPushButton *spendingLater_ = nullptr;
     QComboBox *spendingChartPicker_ = nullptr;
     RingChart *spendingChart_ = nullptr;
+    ChartKey *spendingCategoryKey_ = nullptr;
+    QWidget *budgetChartSummary_ = nullptr;
+    QLabel *budgetChartSummaryTitle_ = nullptr;
+    QLabel *budgetChartLimitLabel_ = nullptr;
+    QLabel *budgetChartLimit_ = nullptr;
+    QLabel *budgetChartSpentLabel_ = nullptr;
+    QLabel *budgetChartSpent_ = nullptr;
+    QLabel *budgetChartBalanceLabel_ = nullptr;
+    QLabel *budgetChartBalance_ = nullptr;
+    QLabel *budgetChartUnassignedLabel_ = nullptr;
+    QLabel *budgetChartUnassigned_ = nullptr;
+    QLabel *budgetChartPace_ = nullptr;
+    QHBoxLayout *budgetChartStatus_ = nullptr;
     QVector<QPushButton *> spendingPeriodKeys_;
     QLabel *spendingTotalsTitle_ = nullptr;
     QLabel *spendingIncomeLabel_ = nullptr;

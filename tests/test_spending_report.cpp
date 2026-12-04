@@ -272,6 +272,12 @@ TEST_CASE("Budget spending chart: uses category and inclusive dates without coun
     CHECK(controller.budgetSpendingChart(SpendingPeriod::Month, december, 1, choices.at(0)).amount ==
           "$1.00");
     CHECK(controller.spendingScreen(SpendingPeriod::Month, december).spend == "$56.50");
+    const auto progress = controller.budgetMonthScreen(2026, 12, december, BudgetSpendScope::BudgetedExpenses);
+    CHECK(progress.budgeted == "$70.00");
+    CHECK(progress.spent == "$10.50");
+    CHECK(progress.leftToSpend == "$59.50");
+    CHECK(progress.spentFraction == doctest::Approx(0.15));
+    CHECK(controller.budgetMonthScreen(2026, 12, december).spent == "$56.50");
 }
 
 TEST_CASE("Budget spending chart: a period without budgets still shows its time steps") {
@@ -287,6 +293,46 @@ TEST_CASE("Budget spending chart: a period without budgets still shows its time 
         CHECK(step.amount == "$0.00");
         CHECK(step.value == 0.0);
     }
+}
+
+TEST_CASE("Budget spending chart: quarters and years combine budgets by category within their dates") {
+    BudgetModel model;
+    const QDate november(2026, 11, 1);
+    const QDate december(2026, 12, 1);
+    const QDate march(2026, 3, 1);
+    REQUIRE(model.addBudget({"Groceries", 7500, november, december.addDays(-1)}));
+    REQUIRE(model.addBudget({"Groceries", 10000, december, december.addDays(30)}));
+    REQUIRE(model.restoreBudget({"Groceries", 2500, november.addDays(24), december.addDays(7)}));
+    REQUIRE(model.addBudget({"Groceries", 5000, march, march.addDays(30)}));
+    REQUIRE(model.addBudget({"Transport", 3000, november, december.addDays(-1)}));
+    REQUIRE(model.addExpense("8.00", november.addDays(26), "Groceries"));
+    REQUIRE(model.addExpense("12.00", december.addDays(3), "Groceries"));
+    REQUIRE(model.addExpense("15.00", march, "Groceries"));
+    REQUIRE(model.addExpense("40.00", november, "Dining out"));
+    BudgetController controller(model);
+
+    const auto choices = controller.spendingChartBudgets(SpendingPeriod::Quarter, december);
+    REQUIRE(choices.size() == 2);
+    CHECK(choices.first().label == "Groceries");
+    CHECK(choices.first().grouped);
+    const auto quarter = controller.groupedBudgetChart(SpendingPeriod::Quarter, december);
+    REQUIRE(quarter.categories.size() == 2);
+    CHECK(quarter.categories.first().totals.budgeted == "$200.00");
+    CHECK(quarter.categories.first().totals.spent == "$20.00");
+    CHECK(quarter.totals.budgeted == "$230.00");
+    CHECK(quarter.totals.balance == "$210.00");
+    const auto chart = controller.budgetSpendingChart(SpendingPeriod::Quarter, december, -1, choices.first());
+    REQUIRE(chart.steps.size() == 3);
+    CHECK(chart.steps.at(1).amount == "$8.00");
+    CHECK(chart.steps.at(2).amount == "$12.00");
+
+    const auto year = controller.groupedBudgetChart(SpendingPeriod::Year, december);
+    REQUIRE(year.categories.size() == 2);
+    CHECK(year.categories.first().totals.budgeted == "$250.00");
+    CHECK(year.categories.first().totals.spent == "$35.00");
+    CHECK(year.totals.budgeted == "$280.00");
+    CHECK(year.totals.spent == "$35.00");
+    CHECK(controller.spendingChartBudgets(SpendingPeriod::Month, december).size() == 2);
 }
 
 TEST_CASE("Spending report: the weeks of a month add up to exactly the monthly income") {
@@ -689,6 +735,26 @@ TEST_CASE("Spending screen: compare with not enough history says so and lists no
         CHECK(screen.compareNote == QStringLiteral("Not enough history yet"));
         CHECK(screen.slices.isEmpty());
     }
+}
+
+TEST_CASE("Spending chart: purchases in the same week still make separate category slices") {
+    BudgetModel model = withIncome(95000, {{QStringLiteral("Rent"), 44500, 1}});
+    const QDate day(2026, 12, 3);
+    REQUIRE(model.addExpense("55.00", day, "Groceries"));
+    REQUIRE(model.addExpense("55.00", day, "Groceries"));
+    REQUIRE(model.addExpense("30.00", day, "Dining out"));
+    REQUIRE(model.addExpense("12.50", day, "Transport"));
+    BudgetController controller(model);
+    const auto screen = controller.spendingScreen(
+        SpendingPeriod::Month, day, -1, true, SpendingCompare::VsLastPeriod);
+    CHECK(screen.spend == "$152.50");
+    REQUIRE(screen.expenseSlices.size() == 3);
+    CHECK(screen.expenseSlices.at(0).category == "Groceries");
+    CHECK(screen.expenseSlices.at(0).amount == "$110.00");
+    CHECK(screen.expenseSlices.at(1).category == "Dining out");
+    CHECK(screen.expenseSlices.at(1).amount == "$30.00");
+    CHECK(screen.expenseSlices.at(2).category == "Transport");
+    CHECK(screen.expenseSlices.at(2).amount == "$12.50");
 }
 
 TEST_CASE("Spending screen: compare vs. last period names the previous period") {

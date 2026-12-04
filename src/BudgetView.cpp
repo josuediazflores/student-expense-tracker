@@ -104,8 +104,10 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     viewBudgets->hide();
     auto *spendingPosition = spendingScroll_->verticalScrollBar();
     const auto atBudgets = [this, spendingPosition] {
-        return spendingPosition->value() > 0 &&
-               spendingPosition->value() >= qMin(budgetsPage_->y(), spendingPosition->maximum());
+        const int position = spendingPosition->value();
+        const int inset = spendingScroll_->viewport()->height() / 4;
+        return position > 0 &&
+               (position == spendingPosition->maximum() || budgetsPage_->y() - position <= inset);
     };
     const auto updateJump = [viewBudgets, atBudgets] {
         const bool showingBudgets = atBudgets();
@@ -185,9 +187,10 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     midnightPost_->setSingleShot(true);
     connect(midnightPost_, &QTimer::timeout, this, [this] {
         // A post refreshes every screen; with nothing to post, "tomorrow" still turns into
-        // "today" on Home and the Subscriptions card. showScreen would close open pages.
+        // "today" on Home, the budget chart, and the Subscriptions card. showScreen would close open pages.
         if (postDueSubscriptions() == 0) {
             showHome(controller_.screen());
+            refreshSpending();
             budgetsPage_->refresh();
         }
         armMidnightPost();
@@ -273,9 +276,10 @@ void BudgetView::updateResponsiveLayout(int width) {
 
 void BudgetView::showScreen(const BudgetScreen &screen) {
     // Edits and deletes can change which budget a row index refers to.
-    if (pages_->currentWidget() == budgetOverviewPage_ || pages_->currentWidget() == budgetEditorPage_) {
+    const bool returningFromBudget = pages_->currentWidget() == budgetOverviewPage_ ||
+                                     pages_->currentWidget() == budgetEditorPage_;
+    if (returningFromBudget) {
         pages_->showPage(mainPage_);
-        if (newBudgetAction_->isVisible()) newBudgetAction_->setFocus();
     }
     overviewRow_ = -1;
     editingRow_ = -1;
@@ -286,6 +290,14 @@ void BudgetView::showScreen(const BudgetScreen &screen) {
     if (pages_->currentWidget() == diningPage_ && !diningPage_->hasQuarter()) closeDiningPage();
     refreshSpending();
     budgetsPage_->refresh();
+    if (returningFromBudget && newBudgetAction_->isVisible()) {
+        // Budget edits can resize both the chart legend and the list before we scroll back.
+        QMetaObject::invokeMethod(this, [this] {
+            if (pages_->currentWidget() != mainPage_ || tabs_->currentIndex() != spendingTab_) return;
+            openBudgets();
+            newBudgetAction_->setFocus();
+        }, Qt::QueuedConnection);
+    }
     // Also closes the detail page unless its own save caused this refresh.
     transactionsPage_->refresh();
 }

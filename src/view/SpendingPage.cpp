@@ -90,6 +90,7 @@ QWidget *BudgetView::makeSpendingPage() {
     auto *page = new QWidget;
     page->setObjectName(QStringLiteral("spendingPage"));
     auto *layout = makePageLayout(page);
+    layout->setSizeConstraint(QLayout::SetMinimumSize);
     spendingAnchor_ = QDate::currentDate();
     // Changing the period, compare or bills starts the breakdown with its bars collapsed.
     const auto showFreshView = [this] {
@@ -154,7 +155,7 @@ QWidget *BudgetView::makeSpendingPage() {
     chartLayout->addLayout(periodRow);
     spendingChartPicker_ = new QComboBox;
     spendingChartPicker_->setObjectName(QStringLiteral("spendingChartPicker"));
-    spendingChartPicker_->setAccessibleName(tr("Expenses shown in the chart"));
+    spendingChartPicker_->setAccessibleName(tr("Budget chart view"));
     spendingChartPicker_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     spendingChartPicker_->setMinimumContentsLength(12);
     spendingChartPicker_->setMaximumWidth(400);
@@ -166,6 +167,8 @@ QWidget *BudgetView::makeSpendingPage() {
     pickerRow->addStretch(1);
     chartLayout->addLayout(pickerRow);
     connect(spendingChartPicker_, &QComboBox::currentIndexChanged, this, [this] {
+        if (spendingChartPicker_->currentIndex() == kAllBudgets && spendingPeriod_ == SpendingPeriod::Week)
+            spendingPeriod_ = SpendingPeriod::Month;
         spendingSelected_ = -1;
         refreshSpending();
     });
@@ -198,6 +201,12 @@ QWidget *BudgetView::makeSpendingPage() {
     key->setColumnStretch(0, 1);
     key->setColumnStretch(1, 1);
     chartLayout->addLayout(key);
+    spendingCategoryKey_ = new ChartKey;
+    spendingCategoryKey_->setObjectName(QStringLiteral("spendingCategoryKey"));
+    spendingCategoryKey_->hide();
+    chartLayout->addWidget(spendingCategoryKey_);
+    budgetChartSummary_ = makeBudgetChartSummary();
+    chartLayout->addWidget(budgetChartSummary_);
     layout->addWidget(chartCard);
     // A drag anywhere on the card moves the period like the arrows; there is no later
     // period to move to once the arrow is disabled.
@@ -373,7 +382,9 @@ void BudgetView::openSpendingFromHome(SpendingPeriod period, const QDate &anchor
 
 void BudgetView::updateSpendingChartPicker(const QVector<SpendingChartBudget> &budgets) {
     const auto key = [](const SpendingChartBudget &budget) {
-        return QVariantList{budget.category, budget.startDate, budget.endDate};
+        return QVariantList{budget.category.toCaseFolded(),
+                            budget.grouped ? QDate() : budget.startDate,
+                            budget.grouped ? QDate() : budget.endDate};
     };
     if (spendingChartPicker_->count() == kFirstBudget + budgets.size()) {
         bool sameChoices = true;
@@ -393,8 +404,21 @@ void BudgetView::updateSpendingChartPicker(const QVector<SpendingChartBudget> &b
     for (const SpendingChartBudget &budget : budgets)
         spendingChartPicker_->addItem(budget.label, key(budget));
     // Keep the chosen category and dates across edits or when it still covers the new period.
+    const int fallback = spendingPeriod_ == SpendingPeriod::Week ? kAllExpenses : kAllBudgets;
+    int matching = spendingChartPicker_->findData(selectedBudget);
+    if (previous >= kFirstBudget && matching < kFirstBudget) {
+        const auto category = selectedBudget.toList().value(0);
+        for (int index = 0; index < budgets.size(); ++index) {
+            if (key(budgets.at(index)).first() != category) continue;
+            if (matching >= kFirstBudget) {
+                matching = -1;
+                break;
+            }
+            matching = kFirstBudget + index;
+        }
+    }
     spendingChartPicker_->setCurrentIndex(previous < kFirstBudget ? previous
-        : qMax(kAllBudgets, spendingChartPicker_->findData(selectedBudget)));
+        : matching >= kFirstBudget ? matching : fallback);
 }
 
 void BudgetView::refreshSpending() {
@@ -406,64 +430,51 @@ void BudgetView::refreshSpending() {
     const auto budgets = controller_.spendingChartBudgets(spendingPeriod_, spendingAnchor_);
     updateSpendingChartPicker(budgets);
     const int source = spendingChartPicker_->currentIndex();
+    const bool allBudgets = source == kAllBudgets;
+    const bool grouped = spansMultipleBudgetMonths(spendingPeriod_);
+    spendingPeriods_->button(int(SpendingPeriod::Week))->setEnabled(!allBudgets);
+    const SpendingChartBudget *selectedBudget = source >= kFirstBudget
+        ? &budgets.at(source - kFirstBudget) : nullptr;
     std::optional<BudgetSpendingChart> budgetChart;
-    if (source != kAllExpenses) {
-        std::optional<SpendingChartBudget> budget;
-        if (source >= kFirstBudget) budget = budgets.at(source - kFirstBudget);
-        budgetChart = controller_.budgetSpendingChart(spendingPeriod_, spendingAnchor_, screen.selected, budget);
-    }
+    if (selectedBudget)
+        budgetChart = controller_.budgetSpendingChart(spendingPeriod_, spendingAnchor_, screen.selected,
+                                                     *selectedBudget);
     spendingChartPicker_->setToolTip(spendingChartPicker_->currentText());
     if (auto *segment = spendingPeriods_->button(int(spendingPeriod_))) segment->setChecked(true);
     const bool dark = appearanceIsDark();
     const QColor grid(dark ? "#414148" : "#dcdce3");
     const QColor muted(dark ? "#b5b5bf" : "#60606b");
 
-    spendingTitle_->setText(screen.title);
+    spendingTitle_->setText(source == kAllExpenses ? screen.selectionTitle : screen.title);
     const QDate next = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 1);
     spendingLater_->setEnabled(next <= QDate::currentDate());
-    static const QVector<QColor> palette{
-        QColor("#2464e9"), QColor("#2799f0"), QColor("#9856d4"), QColor("#ee578f"),
-        QColor("#198d9e"), QColor("#e38c31"), QColor("#6273be"), QColor("#4aa573"),
-        QColor("#ba6277"), QColor("#5f9abd"), QColor("#aa8047"), QColor("#9284ad")
-    };
-    QVector<RingSlice> slices;
-    QVector<QColor> colors;
-    int colorIndex = 0;
-    for (int i = 0; i < spendingPeriodKeys_.size(); ++i) {
-        auto *button = spendingPeriodKeys_.at(i);
-        button->setVisible(i < screen.bars.size());
-        if (i >= screen.bars.size()) continue;
-        const auto &bar = screen.bars.at(i);
-        const QString label = spendingPeriod_ == SpendingPeriod::Month ? bar.period : bar.label;
-        const double value = budgetChart ? budgetChart->steps.at(i).value : bar.spendFraction;
-        const QString &amount = budgetChart ? budgetChart->steps.at(i).amount : bar.spend;
-        const QColor color = value > 0 ? palette.at(colorIndex++) : grid;
-        slices.append({value, label, amount});
-        colors.append(color);
-        QPixmap dot(24, 24);
-        dot.fill(Qt::transparent);
-        QPainter painter(&dot);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(color);
-        painter.drawEllipse(QRectF(2, 2, 20, 20));
-        painter.end();
-        button->setIcon(QIcon(dot));
-        button->setIconSize(QSize(12, 12));
-        button->setText(tr("%1   %2").arg(label, amount));
-        button->setAccessibleName(tr("%1, %2 in expenses").arg(bar.period, amount));
-        button->setChecked(i == screen.selected);
+    if (budgetChart) refreshSpendingTimeline(screen, *budgetChart, grid, muted);
+    else if (!allBudgets) refreshExpenseCategoryRing(screen, dark, grid, muted);
+
+    if (grouped) {
+        const auto period = controller_.groupedBudgetChart(spendingPeriod_, spendingAnchor_);
+        if (allBudgets) refreshGroupedBudgetAllocationRing(period, dark, grid, muted);
+        refreshGroupedBudgetChartSummary(period, selectedBudget, screen.title, allBudgets);
+    } else {
+        const QDate progressDate = selectedBudget ? selectedBudget->startDate : spendingAnchor_;
+        const auto month = controller_.budgetMonthScreen(progressDate.year(), progressDate.month(),
+            allBudgets ? BudgetSpendScope::BudgetedExpenses : BudgetSpendScope::AllExpenses);
+        if (allBudgets) refreshBudgetAllocationRing(month, dark, grid, muted);
+        refreshBudgetChartSummary(month, selectedBudget, allBudgets);
     }
-    spendingChart_->setSlices(slices);
-    spendingChart_->setColors(colors, grid, muted);
-    spendingChart_->setCenter(tr("Expenses"), budgetChart ? budgetChart->amount : screen.spend);
-    spendingChart_->setSelectedSlice(screen.selected);
+    budgetsPage_->setMonth(spendingAnchor_);
 
     spendingTotalsTitle_->setText(screen.selectionTitle);
     spendingIncomeLabel_->setVisible(screen.hasIncome);
     spendingIncome_->setVisible(screen.hasIncome);
+    QString moneyLabel = tr("Monthly money");
+    if (screen.selected < 0) {
+        if (spendingPeriod_ == SpendingPeriod::Year) moneyLabel = tr("Yearly money");
+        else if (spendingPeriod_ == SpendingPeriod::Quarter) moneyLabel = tr("Quarterly money");
+    }
+    spendingIncomeLabel_->setText(moneyLabel);
     spendingIncome_->setText(screen.income);
-    spendingSpendLabel_->setText(budgetChart ? tr("All expenses") : tr("Expenses"));
+    spendingSpendLabel_->setText(source == kAllExpenses ? tr("Expenses") : tr("All expenses"));
     spendingSpend_->setText(screen.spend);
     // Keep the selected period's totals here when the breakdown has only history or no rows.
     const bool breakdownShowsPeriod = screen.compare != SpendingCompare::Average &&
@@ -485,6 +496,120 @@ void BudgetView::refreshSpending() {
 
     spendingIncludeBills_->setVisible(screen.hasBills);
     refreshSpendingBreakdown(screen, dark, grid, muted);
+}
+
+void BudgetView::refreshBudgetAllocationRing(const BudgetMonthScreen &screen, bool dark,
+                                            const QColor &grid, const QColor &muted) {
+    QHash<QString, int> categoryCounts;
+    for (const BudgetMonthRow &row : screen.categories) {
+        ++categoryCounts[row.category.toCaseFolded()];
+    }
+    QVector<RingSlice> slices;
+    QVector<ChartKeyItem> legend;
+    for (const BudgetMonthRow &row : screen.categories) {
+        QString name = row.category;
+        if (categoryCounts.value(row.category.toCaseFolded()) > 1 && !row.covers.isEmpty())
+            name = tr("%1 · %2").arg(name, row.covers);
+        const QColor color = Theme::categoryColor(row.category, dark);
+        slices.append({static_cast<double>(row.budgetedCents), name, row.budgeted});
+        legend.append({color, QIcon::fromTheme(Theme::categoryIconName(row.category)), name, row.budgeted});
+    }
+    showSpendingCategoryRing(slices, legend, tr("Monthly budget limits"),
+                             slices.isEmpty() ? tr("No budgets") : tr("Total budgeted"),
+                             slices.isEmpty() ? QString() : screen.budgeted, grid, muted);
+}
+
+void BudgetView::refreshExpenseCategoryRing(const SpendingScreen &screen, bool dark,
+                                            const QColor &grid, const QColor &muted) {
+    QVector<RingSlice> slices;
+    QVector<ChartKeyItem> legend;
+    for (const SpendingSlice &expense : screen.expenseSlices) {
+        const QColor color = spendingCategoryColor(expense, dark);
+        const QIcon icon = QIcon::fromTheme(Theme::categoryIconName(expense.category));
+        slices.append({expense.value, expense.category, expense.amount});
+        legend.append({color, icon, expense.category, expense.amount});
+    }
+    showSpendingCategoryRing(slices, legend, tr("Expenses by category"), tr("Expenses"),
+                             screen.spend, grid, muted);
+}
+
+void BudgetView::refreshGroupedBudgetAllocationRing(const BudgetChartPeriod &screen, bool dark,
+                                                    const QColor &grid, const QColor &muted) {
+    QVector<RingSlice> slices;
+    QVector<ChartKeyItem> legend;
+    for (const BudgetChartCategory &entry : screen.categories) {
+        const QColor color = Theme::categoryColor(entry.category, dark);
+        const QIcon icon = QIcon::fromTheme(Theme::categoryIconName(entry.category));
+        slices.append({entry.totals.limitCents, entry.category, entry.totals.budgeted});
+        legend.append({color, icon, entry.category, entry.totals.budgeted});
+    }
+    showSpendingCategoryRing(slices, legend, tr("Budget limits for the selected period"),
+                             slices.isEmpty() ? tr("No budgets") : tr("Total budgeted"),
+                             slices.isEmpty() ? QString() : screen.totals.budgeted, grid, muted);
+}
+
+void BudgetView::showSpendingCategoryRing(const QVector<RingSlice> &slices, const QVector<ChartKeyItem> &legend,
+                                          const QString &name, const QString &centerLabel, const QString &centerAmount,
+                                          const QColor &grid, const QColor &muted) {
+    for (auto *key : spendingPeriodKeys_) key->hide();
+    const QSignalBlocker blocker(spendingChart_);
+    spendingChart_->setAccessibleName(name);
+    spendingChart_->setFocusPolicy(Qt::NoFocus);
+    spendingChart_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    spendingChart_->setSelectedSlice(-1);
+    QVector<QColor> colors;
+    for (const auto &item : legend) colors.append(item.color);
+    spendingChart_->setSlices(slices);
+    spendingChart_->setColors(colors, grid, muted);
+    spendingChart_->setCenter(centerLabel, centerAmount);
+    spendingCategoryKey_->setItems(legend);
+    spendingCategoryKey_->setVisible(!legend.isEmpty());
+}
+
+void BudgetView::refreshSpendingTimeline(const SpendingScreen &screen, const BudgetSpendingChart &budgetChart,
+                                         const QColor &grid, const QColor &muted) {
+    spendingCategoryKey_->hide();
+    spendingChart_->setAccessibleName(tr("Expenses by period"));
+    spendingChart_->setFocusPolicy(Qt::StrongFocus);
+    spendingChart_->setAttribute(Qt::WA_TransparentForMouseEvents, false);
+    static const QVector<QColor> palette{
+        QColor("#2464e9"), QColor("#2799f0"), QColor("#9856d4"), QColor("#ee578f"),
+        QColor("#198d9e"), QColor("#e38c31"), QColor("#6273be"), QColor("#4aa573"),
+        QColor("#ba6277"), QColor("#5f9abd"), QColor("#aa8047"), QColor("#9284ad")
+    };
+    QVector<RingSlice> slices;
+    QVector<QColor> colors;
+    int colorIndex = 0;
+    for (int i = 0; i < spendingPeriodKeys_.size(); ++i) {
+        auto *button = spendingPeriodKeys_.at(i);
+        button->setVisible(i < screen.bars.size());
+        if (i >= screen.bars.size()) continue;
+        const auto &bar = screen.bars.at(i);
+        const QString label = spendingPeriod_ == SpendingPeriod::Month ? bar.period : bar.label;
+        const auto &step = budgetChart.steps.at(i);
+        const double value = step.value;
+        const QString &amount = step.amount;
+        const QColor color = value > 0 ? palette.at(colorIndex++) : grid;
+        slices.append({value, label, amount});
+        colors.append(color);
+        QPixmap dot(24, 24);
+        dot.fill(Qt::transparent);
+        QPainter painter(&dot);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(QRectF(2, 2, 20, 20));
+        painter.end();
+        button->setIcon(QIcon(dot));
+        button->setIconSize(QSize(12, 12));
+        button->setText(tr("%1   %2").arg(label, amount));
+        button->setAccessibleName(tr("%1, %2 in expenses").arg(bar.period, amount));
+        button->setChecked(i == screen.selected);
+    }
+    spendingChart_->setSlices(slices);
+    spendingChart_->setColors(colors, grid, muted);
+    spendingChart_->setCenter(tr("Expenses"), budgetChart.amount);
+    spendingChart_->setSelectedSlice(screen.selected);
 }
 
 void BudgetView::refreshSpendingBreakdown(const SpendingScreen &screen, bool dark, const QColor &grid,

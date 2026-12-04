@@ -46,6 +46,7 @@ public:
                                   bool includeBills = true,
                                   SpendingCompare compare = SpendingCompare::ThisPeriod) const;
     QVector<SpendingChartBudget> spendingChartBudgets(SpendingPeriod period, const QDate &anchor) const;
+    BudgetChartPeriod groupedBudgetChart(SpendingPeriod period, const QDate &anchor) const;
     // An empty budget selects expenses matching any budget. selected is a chart step or -1.
     BudgetSpendingChart budgetSpendingChart(SpendingPeriod period, const QDate &anchor, int selected,
                                            const std::optional<SpendingChartBudget> &budget) const;
@@ -253,8 +254,10 @@ private:
 
 public:
     // The Budgets tab for one calendar month, as of today (or the given day, for tests).
-    BudgetMonthScreen budgetMonthScreen(int year, int month) const;
-    BudgetMonthScreen budgetMonthScreen(int year, int month, const QDate &today) const;
+    BudgetMonthScreen budgetMonthScreen(int year, int month,
+                                       BudgetSpendScope scope = BudgetSpendScope::AllExpenses) const;
+    BudgetMonthScreen budgetMonthScreen(int year, int month, const QDate &today,
+                                       BudgetSpendScope scope = BudgetSpendScope::AllExpenses) const;
     // The saved monthly plan, for the Set up your month sheet.
     MonthPlanForm monthPlanForm() const;
     // Saves the monthly money and bills together, or neither. Empty money text saves none;

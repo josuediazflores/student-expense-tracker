@@ -9,7 +9,7 @@ A desktop app for students to set category budgets, log purchases, and see what 
 ## What you can do
 
 - **Home** shows what’s left to spend today and this week, upcoming bills, and your SCU dining points balance.
-- **Budgets** shows your spending by category and lets you compare weeks, months, quarters, or years. Use the picker above the doughnut to see all expenses, expenses across all budgets, or one budget. Select **View budgets** to jump to the monthly budget summary.
+- **Budgets** shows spending and budget progress together. Choose **All expenses** to split spending by category, or **All budgets** to see each budget’s share of the selected period’s total limits. **Quarter** and **Year** combine budgets in the same category into one option. Choose a budget or category to see when you spent it.
 - **Transactions** lets you search by name, view notes, import a CSV, and manage **Category Rules**. Use **Filters** to narrow the list by date range, category, tag, or amount.
 
 ## Build and run

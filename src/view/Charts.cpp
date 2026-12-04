@@ -541,7 +541,7 @@ void RingChart::paintEvent(QPaintEvent *) {
     labelFont.setPointSize(11);
     const QFontMetrics amountMetrics(amountFont, this);
     const QFontMetrics labelMetrics(labelFont, this);
-    const qreal blockHeight = amountMetrics.height() + labelMetrics.height();
+    const qreal blockHeight = (amount.isEmpty() ? 0 : amountMetrics.height()) + labelMetrics.height();
     const qreal top = inner.center().y() - blockHeight / 2;
     painter.setFont(labelFont);
     painter.setPen(muted_);

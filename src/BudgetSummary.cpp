@@ -49,17 +49,12 @@ BudgetStatus budgetStatus(const DecimalCents &spent, qint64 budgetCents, double 
 }
 
 BudgetMonthSummary buildBudgetMonth(const BudgetModel &model, int year, int month,
-                                    const QDate &today) {
+                                    const QDate &today, BudgetSpendScope scope) {
     BudgetMonthSummary summary;
     summary.firstDay = QDate(year, month, 1);
     summary.lastDay = summary.firstDay.addMonths(1).addDays(-1);
     summary.timing = timingOf(year, month, today);
     summary.paceFraction = paceThrough(summary.firstDay, summary.lastDay, today);
-
-    for (const Expense &expense : model.expenses()) {
-        if (expense.date >= summary.firstDay && expense.date <= summary.lastDay)
-            summary.spentCents = summary.spentCents + expense.amountCents;
-    }
 
     const QVector<Budget> &budgets = model.budgets();
     for (qsizetype i = 0; i < budgets.size(); ++i) {
@@ -76,6 +71,17 @@ BudgetMonthSummary buildBudgetMonth(const BudgetModel &model, int year, int mont
         category.status = budgetStatus(category.actualCents, budget.amountCents, category.paceFraction);
         summary.assignedCents += budget.amountCents;
         summary.categories.append(category);
+    }
+
+    for (const Expense &expense : model.expenses()) {
+        if (expense.date < summary.firstDay || expense.date > summary.lastDay) continue;
+        // One expense counts once in the combined total, even for overlapping saved budgets.
+        if (scope == BudgetSpendScope::BudgetedExpenses &&
+            std::none_of(summary.categories.cbegin(), summary.categories.cend(),
+                         [&](const BudgetMonthCategory &category) {
+                             return countsToward(expense, budgets.at(category.budgetIndex));
+                         })) continue;
+        summary.spentCents = summary.spentCents + expense.amountCents;
     }
 
     summary.remainingCents = DecimalCents(summary.assignedCents) - summary.spentCents;
