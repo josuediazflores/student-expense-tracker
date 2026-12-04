@@ -84,12 +84,11 @@ TEST_CASE("hero with active budgets names today and shows the daily allowance") 
 
     const HomeScreen home = homeOf(model);
     CHECK(home.today == kToday);
-    CHECK(home.heroHeading == "Available to spend today" + kDot + "Thu, Dec 3");
+    CHECK(home.heroHeading == "Left to spend today" + kDot + "Thu, Dec 3");
     CHECK(home.heroAmount == "$10.00");
-    // $1,200 - $650 bills - $290 budgeted.
-    CHECK(home.heroDetail == "$260.00 left to budget this month");
+    // The month's "left to budget" line is gone from the card.
+    CHECK(home.heroDetail.isEmpty());
     CHECK_FALSE(home.heroNegative);
-    CHECK_FALSE(home.detailNegative);
 }
 
 TEST_CASE("hero week line names the Spending page's title for this week") {
@@ -97,58 +96,82 @@ TEST_CASE("hero week line names the Spending page's title for this week") {
     groceries(model);
 
     const HomeScreen home = homeOf(model);
-    CHECK(home.weekHeading ==
-          "Available to spend this week" + kDot + weekOf(model, kToday).title);
-    CHECK(home.weekHeading == "Available to spend this week" + kDot + "Nov 29" + kDash + "Dec 5");
+    CHECK(home.weekHeading == "Left to spend this week" + kDot + weekOf(model, kToday).title);
+    CHECK(home.weekHeading == "Left to spend this week" + kDot + "Nov 29" + kDash + "Dec 5");
 }
 
-TEST_CASE("hero without monthly money shows what remains across all budgets") {
+TEST_CASE("hero without monthly money shows only today's and this week's amounts") {
     BudgetModel model;
     groceries(model);
     addSpend(model, "40", d(2026, 12, 2), "Groceries");
 
     const HomeScreen home = homeOf(model);
-    CHECK(home.heroHeading == "Available to spend today" + kDot + "Thu, Dec 3");
+    CHECK(home.heroHeading == "Left to spend today" + kDot + "Thu, Dec 3");
     CHECK(home.heroAmount == "$8.62");  // $250.00 over 29 days, rounded down to the cent
-    CHECK(home.heroDetail == "$250.00 remaining across all budgets");
-    CHECK_FALSE(home.detailNegative);
+    CHECK(home.heroDetail.isEmpty());   // no "remaining across all budgets" line
+    CHECK_FALSE(home.weekAmount.isEmpty());
 }
 
-TEST_CASE("hero detail is negative when the budgets pass the monthly money") {
+TEST_CASE("hero keeps the month line off the card when budgets pass the monthly money") {
     BudgetModel model;
     setPlan(model, 50000, {bill("Rent", 30000)});
-    groceries(model);  // $500 - $300 - $290 = -$90
+    groceries(model);  // $500 - $300 - $290 = -$90, which the card no longer mentions
 
     const HomeScreen home = homeOf(model);
-    CHECK(home.detailNegative);
-    CHECK(home.heroDetail.startsWith("$90.00 over your monthly money"));
+    CHECK(home.heroDetail.isEmpty());
+    const QString texts[] = {home.heroHeading, home.heroAmount, home.heroDetail,
+                             home.weekHeading, home.weekAmount};
+    for (const QString &text : texts) {
+        CHECK_FALSE(text.contains("over your monthly money", Qt::CaseInsensitive));
+        CHECK_FALSE(text.contains("left to budget", Qt::CaseInsensitive));
+    }
     CHECK_FALSE(home.heroNegative);  // today's allowance itself is not negative
     CHECK(home.heroAmount == "$10.00");
 }
 
-TEST_CASE("hero with money but no active budgets shows what is left to budget") {
+TEST_CASE("hero with money but no active budgets falls back to the remaining budget") {
     BudgetModel model;
     setPlan(model, 120000, {bill("Rent", 65000)});
-    addBudget(model, "Old", 10000, d(2026, 11, 1), d(2026, 11, 30));  // ended, not counted
+    addBudget(model, "Old", 10000, d(2026, 11, 1), d(2026, 11, 30));  // ended, nothing spent
 
     const HomeScreen home = homeOf(model);
-    CHECK(home.heroHeading == "Left to budget" + kDot + "December 2026");
-    CHECK(home.heroAmount == "$550.00");
+    CHECK(home.heroHeading == "Remaining budget" + kDot + "Thu, Dec 3");
+    CHECK(home.heroAmount == "$100.00");  // all budgets minus all spending
     CHECK(home.heroDetail == "No active budgets today");
     CHECK_FALSE(home.heroNegative);
     CHECK(home.weekHeading.isEmpty());
     CHECK(home.weekAmount.isEmpty());
+    const QString texts[] = {home.heroHeading, home.heroAmount, home.heroDetail,
+                             home.weekHeading, home.weekAmount};
+    for (const QString &text : texts)
+        CHECK_FALSE(text.contains("left to budget", Qt::CaseInsensitive));
 }
 
-TEST_CASE("hero with money but no active budgets is negative when the bills pass the money") {
+TEST_CASE("hero with no active budgets stays at the remaining budget when bills pass the money") {
     BudgetModel model;
     setPlan(model, 10000, {bill("Rent", 15000)});
 
     const HomeScreen home = homeOf(model);
-    CHECK(home.heroHeading == "Left to budget" + kDot + "December 2026");
-    CHECK(home.heroAmount == "-$50.00");
-    CHECK(home.heroNegative);
+    CHECK(home.heroHeading == "Remaining budget" + kDot + "Thu, Dec 3");
+    CHECK(home.heroAmount == "$0.00");
+    CHECK_FALSE(home.heroNegative);
     CHECK(home.weekAmount.isEmpty());
+    const QString texts[] = {home.heroHeading, home.heroAmount, home.heroDetail,
+                             home.weekHeading, home.weekAmount};
+    for (const QString &text : texts)
+        CHECK_FALSE(text.contains("over your monthly money", Qt::CaseInsensitive));
+}
+
+TEST_CASE("hero fallback amount is negative when spending passes every budget") {
+    BudgetModel model;
+    addBudget(model, "Old", 10000, d(2026, 11, 1), d(2026, 11, 30));
+    addSpend(model, "130", d(2026, 11, 5), "Old");  // $30.00 over
+
+    const HomeScreen home = homeOf(model);
+    CHECK(home.heroHeading == "Remaining budget" + kDot + "Thu, Dec 3");
+    CHECK(home.heroAmount == "-$30.00");
+    CHECK(home.heroNegative);
+    CHECK(home.heroDetail == "No active budgets today");
 }
 
 TEST_CASE("hero with neither budgets nor money shows the remaining budget") {
@@ -236,7 +259,7 @@ TEST_CASE("week amount on a Saturday counts one day and on a Sunday seven") {
     CHECK(sunday.heroAmount == "$11.15");  // 29000 / 26 days left
     CHECK(sunday.weekAmount == "$78.05");  // 1115 x 7 days, Dec 6 through Dec 12
     CHECK(sunday.weekHeading ==
-          "Available to spend this week" + kDot + weekOf(model, d(2026, 12, 6)).title);
+          "Left to spend this week" + kDot + weekOf(model, d(2026, 12, 6)).title);
 }
 
 // ---- Weeks ----------------------------------------------------------------------------
