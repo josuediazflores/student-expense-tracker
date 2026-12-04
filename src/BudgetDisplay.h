@@ -660,6 +660,7 @@ struct ImportPreview {
     QStringList badNotes;            // up to 5 "Line 7: no date"
     QVector<ImportPreviewRow> rows;  // new rows, file order
     QStringList categories;          // ruleCategories(), for the pill menu
+    QString tagPrefix = QStringLiteral("Import ");  // the imported rows' tag, before the date
 };
 
 // What an import did, ready for the summary.

@@ -5,6 +5,7 @@
 #include "BudgetPeriod.h"
 
 #include <QDate>
+#include <QJsonArray>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -294,4 +295,8 @@ public:
     // thresholdPercent goes through validAlertPercent. Order: Passed (most over first), then
     // BillDue (soonest first), then Nearing (highest share first); ties by name A–Z.
     QVector<BudgetAlert> alerts(const QDate &today, int thresholdPercent) const;
+
+    // Says what importing these Plaid /transactions/sync "added" transactions would add, like a
+    // CSV preview: same rules, duplicate checks and Undo, tagged "Bank <Mon d>".
+    ImportPreview previewBankImport(const QJsonArray &transactions) const;
 };

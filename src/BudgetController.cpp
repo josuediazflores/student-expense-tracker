@@ -10,6 +10,7 @@
 #include "DecimalCents.h"
 #include "DiningPresets.h"
 #include "ExpenseAmountFilter.h"
+#include "PlaidImport.h"
 #include "SpendingReport.h"
 
 #include <QFile>
@@ -2528,7 +2529,7 @@ ImportResult BudgetController::importCsvRows(const ImportPreview &preview, const
     result.duplicates = preview.duplicates;
     result.notSpending = preview.notSpending;
     result.badRows = preview.badRows;
-    result.tag = QStringLiteral("Import ") + monthDay(today);
+    result.tag = preview.tagPrefix + monthDay(today);
     const QString note =
         QStringLiteral("Imported from %1 on %2.").arg(preview.fileName.left(80), formatDate(today));
 
@@ -2620,4 +2621,18 @@ bool BudgetController::keepIfSaved(BudgetModel next, const QString &failure) {
     model_ = std::move(next);
     if (display_) display_->showScreen(screen());
     return true;
+}
+
+ImportPreview BudgetController::previewBankImport(const QJsonArray &transactions) const {
+    ImportPreview preview;
+    preview.fileName = QStringLiteral("your bank");
+    preview.formatName = QString::fromLatin1(PlaidImport::formatName);
+    preview.tagPrefix = QStringLiteral("Bank ");
+    const CsvImport::Table table = PlaidImport::tableFromTransactions(transactions);
+    const CsvImport::Layout layout = PlaidImport::layout();
+    // No posted transactions is nothing new from the bank, not an empty file, so only the
+    // row limit applies.
+    if (!table.records.isEmpty()) preview.error = rowCountError(table, layout.headerRecord);
+    if (preview.error.isEmpty()) addRows(preview, model_, table, layout);
+    return preview;
 }
