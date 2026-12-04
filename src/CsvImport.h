@@ -19,11 +19,16 @@ constexpr qint64 maxFileBytes = 2 * 1024 * 1024;
 constexpr int maxDataRows = 2000;
 constexpr int maxFields = 64;
 constexpr int maxFieldLength = 1000;
+// The whole-file error for more than maxDataRows rows, from readTable or the preview.
+constexpr char tooManyRowsMessage[] =
+    "This file has more than 2,000 rows. Export a shorter date range.";
 
 struct Table {
     QVector<QStringList> records;
     QVector<int> lines;  // the file line each record starts on
     QString error;       // whole-file problem; records are empty then
+    // The last record ran to the end of the file inside quotes, so readRows reports it Bad.
+    bool unclosedQuote = false;
 };
 // BOM, decoding, RFC 4180 quoting and the limits above.
 Table readTable(const QByteArray &bytes);

@@ -6,11 +6,13 @@
 #include "BudgetSummary.h"
 #include "CategoryRules.h"
 #include "ControllerFormat.h"
+#include "CsvImport.h"
 #include "DecimalCents.h"
 #include "DiningPresets.h"
 #include "ExpenseAmountFilter.h"
 #include "SpendingReport.h"
 
+#include <QFile>
 #include <QFileInfo>
 #include <QLocale>
 #include <QSaveFile>
@@ -2085,18 +2087,285 @@ bool BudgetController::cancelSubscriptionForExpense(int shownExpenseRow) {
     return removeSubscriptionAndShow(index);
 }
 
+namespace {
+// Reads the picked file within the size limit; an empty or unreadable file sets error.
+CsvImport::Table readCsvFile(const QString &path) {
+    CsvImport::Table table;
+    QFile file(path);
+    if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly)) {
+        table.error = QStringLiteral("This file couldn't be opened.");
+        return table;
+    }
+    const QByteArray bytes = file.read(CsvImport::maxFileBytes + 1);
+    if (file.error() != QFileDevice::NoError) {
+        table.error = QStringLiteral("This file couldn't be read: ") + file.errorString();
+        return table;
+    }
+    if (bytes.size() > CsvImport::maxFileBytes) {
+        table.error = QStringLiteral("This file is over 2 MB. Export a shorter date range.");
+        return table;
+    }
+    table = CsvImport::readTable(bytes);
+    if (table.error.isEmpty() && table.records.isEmpty())
+        table.error = QStringLiteral("This file is empty.");
+    return table;
+}
+
+// Empty when the records after the header are within the limit and there is at least one.
+QString rowCountError(const CsvImport::Table &table, int headerRecord) {
+    const qsizetype dataRows = table.records.size() - (headerRecord + 1);
+    if (dataRows > CsvImport::maxDataRows) return QString::fromLatin1(CsvImport::tooManyRowsMessage);
+    if (dataRows <= 0) return QStringLiteral("This file has no rows to read.");
+    return QString();
+}
+
+QString plainAmount(const DecimalCents &amount) {
+    return formatMoney(amount).remove(QLatin1Char('$')).remove(QLatin1Char(','));
+}
+
+// Expenses already in the budget or earlier in the file. A row with no name (the app's own
+// export) matches by date, amount and category; any other by date, amount and name.
+class SeenExpenses {
+public:
+    explicit SeenExpenses(const QVector<Expense> &expenses) {
+        for (const Expense &e : expenses) add(e.date, e.amountCents, e.name, e.category);
+    }
+    bool contains(const QDate &date, const DecimalCents &amount, const QString &name,
+                  const QString &category) const {
+        const QString prefix = keyPrefix(date, amount);
+        return name.isEmpty() ? byCategory_.contains(prefix + category)
+                              : byName_.contains(prefix + normalizedRuleText(name));
+    }
+    void add(const QDate &date, const DecimalCents &amount, const QString &name,
+             const QString &category) {
+        const QString prefix = keyPrefix(date, amount);
+        byName_.insert(prefix + normalizedRuleText(name));
+        byCategory_.insert(prefix + category);
+    }
+
+private:
+    static QString keyPrefix(const QDate &date, const DecimalCents &amount) {
+        return date.toString(Qt::ISODate) + QLatin1Char('|') + amount.toString() + QLatin1Char('|');
+    }
+    QSet<QString> byName_;
+    QSet<QString> byCategory_;
+};
+
+// Counts every row and lists the new spending, with the category the rules suggest.
+void addRows(ImportPreview &preview, const BudgetModel &model, const CsvImport::Table &table,
+             const CsvImport::Layout &layout) {
+    preview.formatName = layout.formatName;
+    preview.categories = ruleCategories();
+    SeenExpenses seen(model.expenses());
+    for (const CsvImport::Row &row : CsvImport::readRows(table, layout)) {
+        ++preview.rowsFound;
+        if (row.kind == CsvImport::RowKind::Bad) {
+            ++preview.badRows;
+            if (preview.badNotes.size() < 5)
+                preview.badNotes << QStringLiteral("Line %1: %2").arg(row.line).arg(row.reason);
+            continue;
+        }
+        if (row.kind == CsvImport::RowKind::NotSpending) {
+            ++preview.notSpending;
+            continue;
+        }
+        const QString category =
+            ruleCategories().contains(row.category)
+                ? row.category
+                : suggestedCategory(row.name, model.rules(), model.disabledBuiltInRules())
+                      .value_or(QStringLiteral("Other"));
+        if (seen.contains(row.date, row.amount, row.name, category)) {
+            ++preview.duplicates;
+            continue;
+        }
+        seen.add(row.date, row.amount, row.name, category);
+        preview.rows.append({row.line, row.date, formatDate(row.date), row.name,
+                             formatMoney(row.amount), plainAmount(row.amount), category});
+    }
+}
+
+// The Match the columns step: the header titles, two samples per column, and a guess with
+// spending pre-set to the file's majority sign.
+void askForColumns(ImportPreview &preview, const CsvImport::Table &table,
+                   const CsvImport::Layout &layout) {
+    preview.needsColumns = true;
+    const QStringList &header = table.records.at(layout.headerRecord);
+    for (const QString &title : header) preview.columnTitles << title.trimmed();
+    preview.samples.resize(header.size());
+    int negatives = 0, positives = 0;
+    for (qsizetype r = layout.headerRecord + 1; r < table.records.size(); ++r) {
+        const QStringList &record = table.records.at(r);
+        for (qsizetype c = 0; c < header.size(); ++c)
+            if (preview.samples[c].size() < 2) preview.samples[c] << record.value(c).trimmed();
+        const std::optional<DecimalCents> amount = CsvImport::parseAmount(record.value(layout.amount));
+        if (amount) ++(amount->isNegative() ? negatives : positives);
+    }
+    preview.columns.hasHeader = true;
+    preview.columns.date = layout.date;
+    preview.columns.name = layout.name;
+    preview.columns.amount = layout.amount;
+    preview.columns.debit = layout.debit;
+    preview.columns.credit = layout.credit;
+    preview.columns.spendingNegative = negatives >= positives;
+}
+
+QString importMessage(const ImportResult &result) {
+    QString text = result.added == 0   ? QStringLiteral("No new expenses to add.")
+                   : result.added == 1 ? QStringLiteral("Added 1 expense (%1).").arg(result.total)
+                                       : QStringLiteral("Added %1 expenses (%2).")
+                                             .arg(result.added)
+                                             .arg(result.total);
+    QStringList skipped;
+    if (result.duplicates > 0)
+        skipped << QStringLiteral("%1 already in Expenses").arg(result.duplicates);
+    if (result.notSpending > 0)
+        skipped << (result.notSpending == 1
+                        ? QStringLiteral("1 payment or income")
+                        : QStringLiteral("%1 payments or income").arg(result.notSpending));
+    if (result.badRows > 0)
+        skipped << (result.badRows == 1 ? QStringLiteral("1 unreadable row")
+                                        : QStringLiteral("%1 unreadable rows").arg(result.badRows));
+    if (!skipped.isEmpty())
+        text += QStringLiteral(" Skipped ") + skipped.join(QStringLiteral(", ")) + QLatin1Char('.');
+    return text;
+}
+}  // namespace
+
 ImportPreview BudgetController::previewCsvImport(const QString &path) const {
     ImportPreview preview;
     preview.path = path;
+    preview.fileName = QFileInfo(path).fileName();
+    const CsvImport::Table table = readCsvFile(path);
+    const CsvImport::Layout layout =
+        table.error.isEmpty() ? CsvImport::detectLayout(table) : CsvImport::Layout();
+    preview.error = table.error.isEmpty() ? rowCountError(table, layout.headerRecord) : table.error;
+    if (!preview.error.isEmpty()) return preview;
+    // An unknown header, or a bare signed Amount whose sign banks disagree on, is matched by hand.
+    if (layout.formatName.isEmpty())
+        askForColumns(preview, table, layout);
+    else
+        addRows(preview, model_, table, layout);
     return preview;
 }
 
-ImportPreview BudgetController::previewCsvImport(const QString &path, const CsvColumns &) const {
+ImportPreview BudgetController::previewCsvImport(const QString &path,
+                                                 const CsvColumns &columns) const {
     ImportPreview preview;
     preview.path = path;
+    preview.fileName = QFileInfo(path).fileName();
+    CsvImport::Layout layout;
+    layout.headerRecord = columns.hasHeader ? 0 : -1;
+    layout.date = columns.date;
+    layout.name = columns.name;
+    layout.amount = columns.amount;
+    layout.debit = columns.debit;
+    layout.credit = columns.credit;
+    // readRows reads a filled Debit as a positive amount, so the sign choice is only for Amount.
+    const bool split = columns.debit >= 0 && columns.credit >= 0;
+    layout.sign = split || !columns.spendingNegative ? CsvImport::Sign::SpendingPositive
+                                                     : CsvImport::Sign::SpendingNegative;
+    const CsvImport::Table table = readCsvFile(path);
+    preview.error = table.error.isEmpty() ? rowCountError(table, layout.headerRecord) : table.error;
+    if (preview.error.isEmpty()) addRows(preview, model_, table, layout);
     return preview;
 }
 
-ImportResult BudgetController::importCsvRows(const ImportPreview &, const QDate &) { return {}; }
+ImportResult BudgetController::importCsvRows(const ImportPreview &preview, const QDate &today) {
+    ImportResult result;
+    result.duplicates = preview.duplicates;
+    result.notSpending = preview.notSpending;
+    result.badRows = preview.badRows;
+    result.tag = QStringLiteral("Import ") + monthDay(today);
+    const QString note =
+        QStringLiteral("Imported from %1 on %2.").arg(preview.fileName.left(80), formatDate(today));
 
-bool BudgetController::undoLastImport() { return false; }
+    // Checked again against the model as it is now: it may have changed since the preview.
+    BudgetModel next = model_;
+    SeenExpenses seen(next.expenses());
+    QVector<ImportedExpense> batch;
+    DecimalCents total;
+    QString error;
+    for (const ImportPreviewRow &row : preview.rows) {
+        const std::optional<DecimalCents> amount = DecimalCents::fromDollars(row.amountText);
+        if (amount && seen.contains(row.date, *amount, row.name, row.category)) {
+            ++result.duplicates;
+            continue;
+        }
+        if (!next.addExpense(row.amountText, row.date, row.category, {result.tag}, row.name, note,
+                             &error)) {
+            commitAndShow(false, QStringLiteral("Nothing was imported. Line %1: %2").arg(row.line).arg(error),
+                          QString());
+            return ImportResult();
+        }
+        const Expense &added = next.expenses().back();
+        seen.add(added.date, added.amountCents, added.name, added.category);
+        total = total + added.amountCents;
+        batch.append({added.date, added.amountCents.toString(), added.name, added.category, added.tags});
+    }
+
+    // Undo is offered until the next import.
+    lastImport_.clear();
+    lastImportTag_.clear();
+    result.added = static_cast<int>(batch.size());
+    result.total = formatMoney(total);
+    result.message = importMessage(result);
+    if (result.added == 0) {
+        commitAndShow(true, QString(), result.message);
+        return result;
+    }
+    if (!keepIfSaved(std::move(next), QStringLiteral("Your expenses were not imported: ")))
+        return ImportResult();
+    lastImport_ = batch;
+    lastImportTag_ = result.tag;
+    result.canUndo = true;
+    if (display_) display_->showMessage(result.message, false);
+    return result;
+}
+
+bool BudgetController::undoLastImport() {
+    if (lastImport_.isEmpty()) return false;
+    BudgetModel next = model_;
+    for (const ImportedExpense &copy : lastImport_) {
+        qsizetype index = next.expenses().size() - 1;
+        while (index >= 0) {
+            const Expense &e = next.expenses().at(index);
+            if (e.date == copy.date && e.amountCents.toString() == copy.amountCents &&
+                e.name == copy.name && e.category == copy.category && e.tags == copy.tags)
+                break;
+            --index;
+        }
+        if (index < 0) {
+            return commitAndShow(false,
+                                 QStringLiteral("Some imported expenses changed, so the import "
+                                                "can't be undone. Filter by the tag %1 to find them.")
+                                     .arg(lastImportTag_),
+                                 QString());
+        }
+        next.removeExpense(index);
+    }
+    if (!keepIfSaved(std::move(next), QStringLiteral("The import was not undone: "))) return false;
+    const qsizetype removed = lastImport_.size();
+    lastImport_.clear();
+    lastImportTag_.clear();
+    if (display_)
+        display_->showMessage(removed == 1
+                                  ? QStringLiteral("Import undone: removed 1 expense.")
+                                  : QStringLiteral("Import undone: removed %1 expenses.").arg(removed),
+                              false);
+    return true;
+}
+
+bool BudgetController::keepIfSaved(BudgetModel next, const QString &failure) {
+    // Any action ends a pending question, as in commitAndShow.
+    pending_.reset();
+    pendingDelete_.reset();
+    pendingDecision_.reset();
+    QString error;
+    if (store_ && !store_->save(next, &error)) {
+        if (display_) display_->showMessage(failure + error, true);
+        return false;
+    }
+    model_ = std::move(next);
+    if (display_) display_->showScreen(screen());
+    return true;
+}

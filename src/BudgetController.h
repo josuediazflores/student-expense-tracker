@@ -216,6 +216,20 @@ private:
                    const QString &message);
     // Saves an expense change made on `next`, unless it takes a category over and asks first.
     bool saveExpenseChange(BudgetModel next, qsizetype index, const QString &message);
+    // Ends any pending question, then saves `next` before keeping it, so a failed save changes
+    // nothing: it shows failure followed by the save error and returns false. On success it
+    // shows the new screen; the caller shows its own message.
+    bool keepIfSaved(BudgetModel next, const QString &failure);
+
+    // A copy of an expense the last import added, so undo removes it only while it is
+    // unchanged. Plain fields for the same reason as PendingBudget.
+    struct ImportedExpense {
+        QDate date;
+        QString amountCents;  // exact DecimalCents text
+        QString name;
+        QString category;
+        QStringList tags;
+    };
 
     BudgetModel &model_;
     BudgetDisplay *display_ = nullptr;
@@ -226,6 +240,10 @@ private:
     // Budgets already asked about an expense taking them over, by budgetKey. In memory only, so a
     // new session asks once more.
     QSet<QString> askedOverBudgets_;
+    // What undoLastImport removes, until the next import. In memory only: after a restart the
+    // tag is the way back.
+    QVector<ImportedExpense> lastImport_;
+    QString lastImportTag_;
 
 public:
     // The Budgets tab for one calendar month, as of today (or the given day, for tests).
