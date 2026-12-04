@@ -4,6 +4,7 @@
 #include "BudgetPageStack.h"
 #include "ExpenseSheet.h"
 #include "ImportSheet.h"
+#include "PlaidSheets.h"
 #include "RulesPage.h"
 #include "SpendingWidgets.h"
 #include "TransactionDetailPage.h"
@@ -183,7 +184,7 @@ TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack
     header->addWidget(rulesButton_);
     importButton_ = makeButton(QStringLiteral("Import"));
     importButton_->setObjectName(QStringLiteral("transactionImportButton"));
-    importButton_->setAccessibleName(QStringLiteral("Import expenses from a CSV file"));
+    importButton_->setAccessibleName(QStringLiteral("Import expenses"));
     importButton_->setMinimumHeight(44);
     header->addWidget(importButton_);
     layout->addLayout(header);
@@ -258,7 +259,7 @@ TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack
     });
     connect(filtersButton_, &QPushButton::clicked, this, &TransactionsPage::openFilterSheet);
     connect(rulesButton_, &QPushButton::clicked, this, [this] { rules_->open(rulesButton_); });
-    connect(importButton_, &QPushButton::clicked, this, &TransactionsPage::chooseImportFile);
+    connect(importButton_, &QPushButton::clicked, this, &TransactionsPage::chooseImport);
     connect(emptyClear_, &QPushButton::clicked, this, [this] {
         clearFilters(true);
         search_->setFocus();
@@ -619,6 +620,9 @@ ImportSheet *TransactionsPage::makeImportForm() {
     form->onImport = [this](const ImportPreview &preview) {
         const ImportResult result = controller_.importCsvRows(preview, QDate::currentDate());
         importSheet_->dismiss();
+        // A kept bank import moves the cursor on, so the next one fetches only what is new.
+        if (!result.message.isEmpty() && preview.formatName == QLatin1String("Plaid sandbox"))
+            PlaidSettings::saveCursor(plaidSettings_, bankCursor_);
         // A failed import says why on the page's own message line and has no summary.
         if (!result.message.isEmpty()) showImportSummary(result);
     };
@@ -635,8 +639,66 @@ void TransactionsPage::chooseImportFile() {
     importFile(dialog.selectedFiles().constFirst());
 }
 
+void TransactionsPage::chooseImport() {
+    std::unique_ptr<AskSheet> sheet = makeImportChoiceSheet(
+        this, PlaidSettings::connected(plaidSettings_), PlaidSettings::hasSavedKeys(plaidSettings_));
+    sheet->setAnimated(sheetsAnimate(*this));
+    const QPushButton *clicked = sheet->ask();
+    const QString choice = clicked ? clicked->objectName() : QString();
+    sheet.reset();
+    if (choice == QLatin1String("importFromCsv")) {
+        chooseImportFile();
+    } else if (choice == QLatin1String("importFromBank")) {
+        importFromBank();
+    } else if (choice == QLatin1String("importDisconnectBank")) {
+        PlaidSettings::disconnect(plaidSettings_);
+        setInlineMessage(feedback_, QStringLiteral("Bank disconnected. Imported expenses stay."), false);
+    } else if (choice == QLatin1String("importRemoveKeys")) {
+        PlaidSettings::removeKeys(plaidSettings_);
+        setInlineMessage(feedback_, QStringLiteral("Plaid keys removed from this computer."), false);
+    }
+}
+
+void TransactionsPage::importFromBank() {
+    if (PlaidSettings::keys(plaidSettings_).isEmpty()) {
+        std::unique_ptr<AskSheet> sheet = makePlaidKeysSheet(this);
+        sheet->setAnimated(sheetsAnimate(*this));
+        const QPushButton *clicked = sheet->ask();
+        if (!clicked || clicked->objectName() != QLatin1String("plaidKeysSave")) return;
+        PlaidSettings::saveKeys(
+            plaidSettings_,
+            sheet->findChild<QLineEdit *>(QStringLiteral("plaidClientIdField"))->text().trimmed(),
+            sheet->findChild<QLineEdit *>(QStringLiteral("plaidSecretField"))->text().trimmed());
+    }
+    clearMessage();
+    importButton_->setEnabled(false);
+    importButton_->setText(QStringLiteral("Connecting…"));
+    plaidClient_.fetch([this](const PlaidFetch &fetched) { showBankImport(fetched); });
+}
+
+void TransactionsPage::showBankImport(const PlaidFetch &fetched) {
+    importButton_->setText(QStringLiteral("Import"));
+    importButton_->setEnabled(true);
+    if (!fetched.error.isEmpty()) {
+        AskSheet sheet(this, QStringLiteral("Bank import"), fetched.error);
+        sheet.setAnimated(sheetsAnimate(*this));
+        sheet.setDefaultChoice(sheet.addChoice(QStringLiteral("OK"), AskSheet::Role::Primary));
+        sheet.ask();
+        return;
+    }
+    const ImportPreview preview = controller_.previewBankImport(fetched.added);
+    bankCursor_ = fetched.nextCursor;
+    // Nothing new to keep, so there is no import to wait for before moving the cursor on.
+    if (preview.error.isEmpty() && preview.rows.isEmpty())
+        PlaidSettings::saveCursor(plaidSettings_, bankCursor_);
+    openImportSheet(preview);
+}
+
 void TransactionsPage::importFile(const QString &path) {
-    const ImportPreview preview = controller_.previewCsvImport(path);
+    openImportSheet(controller_.previewCsvImport(path));
+}
+
+void TransactionsPage::openImportSheet(const ImportPreview &preview) {
     if (!preview.error.isEmpty()) {
         setInlineMessage(feedback_, preview.error, true);
         return;

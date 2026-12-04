@@ -1,6 +1,6 @@
 // Plaid sandbox transactions mapped into the CSV import pipeline: which transactions become
 // spending rows, the merchant/name choice, dates, exact cents, pending and duplicate handling,
-// the "Bank import" tag and Undo. Built from docs/plans/plaid-import.md "Interfaces" and
+// the "Bank" tag and Undo. Built from docs/plans/plaid-import.md "Interfaces" and
 // "Review Focus" 2-4; no network, transactions are built as JSON in the test.
 #include "doctest.h"
 
@@ -174,11 +174,11 @@ TEST_CASE("Plaid mapping: a transaction matching a saved expense counts as a dup
     CHECK(p.rows[0].name == S("GYM"));
 }
 
-TEST_CASE("Plaid mapping: the preview names the format and the Bank import tag prefix") {
+TEST_CASE("Plaid mapping: the preview names the format and the Bank tag prefix") {
     Wired w;
     const ImportPreview p = w.controller.previewBankImport(QJsonArray{txn("t1", "2026-11-28", "Cafe", nullptr, 4.33)});
     CHECK(p.formatName == S("Plaid sandbox"));
-    CHECK(p.tagPrefix == S("Bank import "));
+    CHECK(p.tagPrefix == S("Bank "));
     CHECK(p.path.isEmpty());
     CHECK(p.fileName == S("your bank"));
 }
@@ -188,16 +188,16 @@ TEST_CASE("Plaid mapping: a plain preview keeps the Import tag prefix") {
     CHECK(p.tagPrefix == S("Import "));
 }
 
-TEST_CASE("Plaid mapping: importing tags the expenses Bank import Dec 3 and Undo removes them") {
+TEST_CASE("Plaid mapping: importing tags the expenses Bank Dec 3 and Undo removes them") {
     Wired w;
     const ImportPreview p = w.controller.previewBankImport(
         QJsonArray{txn("t1", "2026-11-28", "Cafe", "Corner Cafe", 4.33), txn("t2", "2026-11-27", "GYM", nullptr, 20.0)});
     const ImportResult r = w.controller.importCsvRows(p, kDec3);
     CHECK(r.added == 2);
-    CHECK(r.tag == S("Bank import Dec 3"));
+    CHECK(r.tag == S("Bank Dec 3"));
     CHECK(r.canUndo);
     REQUIRE(w.model.expenses().size() == 2);
-    for (const Expense &e : w.model.expenses()) CHECK(e.tags == QStringList{S("Bank import Dec 3")});
+    for (const Expense &e : w.model.expenses()) CHECK(e.tags == QStringList{S("Bank Dec 3")});
     const Expense *cafe = w.find("Corner Cafe");
     REQUIRE(cafe != nullptr);
     CHECK(cafe->date == kNov28);
