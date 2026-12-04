@@ -20,13 +20,13 @@
 #include <cstdlib>
 
 namespace {
-constexpr int kBarHeight = 8;
+constexpr int kBarHeight = 5;
 // Taller, so the stripes of the other period's bar read as stripes.
 constexpr int kComparedBarHeight = 10;
 constexpr int kStripeGap = 4;
 constexpr qreal kStripeWidth = 1.5;
 constexpr int kSwatchWidth = 22;
-constexpr int kRowSpacing = 10;
+constexpr int kRowSpacing = 2;
 // A pause this long starts a new trackpad gesture; macOS keeps sending momentum events
 // after the fingers lift, so a gesture can't be ended by its phase alone.
 constexpr quint64 kWheelGapMs = 200;
@@ -173,30 +173,36 @@ QVBoxLayout *comparedSide(const QString &name, const QString &amount, double fra
 QWidget *makeRow(const CategoryBarRow &row, const CompareKey &key, QWidget *parent) {
     auto *widget = new BarRow(parent);
     const bool compared = !key.isEmpty();
+    widget->setMinimumHeight(44);
     widget->setAccessibleName(
         compared ? QStringLiteral("%1, %2 %3, %4 %5, %6")
                        .arg(row.label, key.currentName, row.amount, key.otherName, row.otherAmount, row.detail)
                  : QStringLiteral("%1, %2, %3").arg(row.label, row.amount, row.detail));
     auto *column = new QVBoxLayout(widget);
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(4);
+    column->setContentsMargins(2, 5, 2, 5);
+    column->setSpacing(5);
 
     auto *top = new QHBoxLayout;
     top->setSpacing(8);
-    top->addWidget(new ElidedLabel(row.label, widget), 1);
+    auto *name = new ElidedLabel(row.label, widget);
+    name->setToolTip(row.label);
+    top->addWidget(name, 1);
     if (compared) {
         top->addWidget(mutedLabel(row.detail, widget), 0, Qt::AlignRight);
         column->addLayout(top);
         column->addLayout(comparedSide(key.currentName, row.amount, row.fraction, row.color, false, widget));
         column->addLayout(comparedSide(key.otherName, row.otherAmount, row.otherFraction, row.color, true, widget));
     } else {
+        name->setMaximumWidth(name->sizeHint().width());
+        auto *detail = mutedLabel(row.detail, widget);
+        QFont detailFont = detail->font();
+        detailFont.setPointSize(11);
+        detail->setFont(detailFont);
+        top->addWidget(detail);
+        top->addStretch();
         top->addWidget(boldLabel(row.amount, widget), 0, Qt::AlignRight);
         column->addLayout(top);
-        auto *bottom = new QHBoxLayout;
-        bottom->setSpacing(8);
-        bottom->addWidget(new BarTrack(row.fraction, row.color, false, kBarHeight, widget), 1);
-        bottom->addWidget(mutedLabel(row.detail, widget), 0);
-        column->addLayout(bottom);
+        column->addWidget(new BarTrack(row.fraction, row.color, false, kBarHeight, widget));
     }
     if (row.activatable) {
         widget->setCursor(Qt::PointingHandCursor);
@@ -257,7 +263,8 @@ CategoryBars::CategoryBars(QWidget *parent) : QWidget(parent) {
     connect(showAll_, &QPushButton::clicked, this, [this] { setExpanded(!expanded_); });
 }
 
-void CategoryBars::setRows(const QVector<CategoryBarRow> &rows, const CompareKey &key) {
+void CategoryBars::setRows(const QVector<CategoryBarRow> &rows, const CompareKey &key,
+                           const QString &purchaseAction) {
     qDeleteAll(rows_);
     rows_.clear();
     key_->setVisible(!key.isEmpty());
@@ -271,7 +278,14 @@ void CategoryBars::setRows(const QVector<CategoryBarRow> &rows, const CompareKey
     constexpr int kKeySlots = 1;  // the compare key sits first
     for (const CategoryBarRow &row : rows) {
         QWidget *widget = makeRow(row, key, this);
-        if (row.activatable) widget->installEventFilter(this);
+        if (row.activatable) {
+            widget->installEventFilter(this);
+            if (!purchaseAction.isEmpty()) {
+                const QString description = tr("%1 for %2").arg(purchaseAction, row.label);
+                widget->setAccessibleDescription(description);
+                widget->setToolTip(description);
+            }
+        }
         layout_->insertWidget(kKeySlots + int(rows_.size()), widget);
         rows_.append(widget);
     }

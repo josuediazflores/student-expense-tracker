@@ -45,6 +45,12 @@ void BudgetView::applyAppearance() {
         QPushButton[weekButton="true"]:focus { border-color: @link; }
         QPushButton[weekButton="true"]:pressed { background: @grid; }
         QLabel[muted="true"] { color: @muted; }
+        QToolBar#activeTransactionFilters { background: transparent; border: none; spacing: 6px; padding: 0; }
+        QToolButton[filterChip="true"] {
+            background: @tagFill; color: @tagInk; border: 1px solid @grid;
+            border-radius: 11px; padding: 4px 9px; min-height: 18px; font-size: 11pt;
+        }
+        QToolButton[filterChip="true"]:hover, QToolButton[filterChip="true"]:focus { border-color: @link; }
         QLabel[negative="true"], QLabel[error="true"] { color: @negative; }
         QLabel[warning="true"] { color: @warning; }
         QLabel#statusBadge {
@@ -219,15 +225,6 @@ void BudgetView::applyAppearance() {
             background: @card; color: @text; border: 1px solid @grid; border-radius: 8px;
             padding: 4px 8px;
         }
-        QToolButton#spendingCompare {
-            background: @fill; color: palette(text); border: 1px solid @fill; border-radius: 9px;
-            padding: 5px 10px; font-weight: 600;
-        }
-        QToolButton#spendingCompare:hover { border-color: @grid; }
-        QToolButton#spendingCompare:focus { border-color: @accent; }
-        QToolButton#spendingCompare:pressed { background: @grid; }
-        QToolButton#spendingCompare:disabled { color: @disabled; }
-        QToolButton#spendingCompare::menu-indicator { image: none; width: 0; }
         QLineEdit#quickExpenseAmount {
             background: @fill; color: palette(text); border: 1px solid @fill;
             border-radius: 6px; padding: 0 3px;

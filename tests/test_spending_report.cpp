@@ -607,10 +607,10 @@ TEST_CASE("Spending screen: compare average lists the averaged categories") {
     CHECK(screen.slices.at(0).amount == QStringLiteral("$80.00"));
     CHECK(screen.slices.at(0).percent == QStringLiteral("73%"));
     CHECK(screen.slices.at(0).change.isEmpty());
-    CHECK(screen.slices.at(0).fraction == doctest::Approx(1.0));
+    CHECK(screen.slices.at(0).fraction == doctest::Approx(80.0 / 110.0));
     CHECK(screen.slices.at(1).category == QStringLiteral("Transport"));
     CHECK(screen.slices.at(1).amount == QStringLiteral("$20.00"));
-    CHECK(screen.slices.at(1).fraction == doctest::Approx(0.25));
+    CHECK(screen.slices.at(1).fraction == doctest::Approx(20.0 / 110.0));
 }
 
 TEST_CASE("Spending screen: compare average with one earlier period uses the singular unit") {
@@ -701,7 +701,7 @@ TEST_CASE("Spending screen: compare a selected bar forces this period and turns 
     }
 }
 
-TEST_CASE("Spending screen: this period has no change text and the largest slice fills the bar") {
+TEST_CASE("Spending screen: this period draws each category as its share of the total") {
     BudgetModel model = twoMonthsThenDecember();
     BudgetController controller(model);
     const SpendingScreen screen = controller.spendingScreen(SpendingPeriod::Month, QDate(2026, 12, 15));
@@ -710,7 +710,7 @@ TEST_CASE("Spending screen: this period has no change text and the largest slice
     CHECK_FALSE(screen.notEnoughHistory);
     REQUIRE(screen.slices.size() == 4);
     CHECK(screen.slices.at(0).category == QStringLiteral("Groceries"));
-    CHECK(screen.slices.at(0).fraction == doctest::Approx(1.0));
-    CHECK(sliceNamed(screen, QStringLiteral("Transport"))->fraction == doctest::Approx(2.0 / 122.0));
+    CHECK(screen.slices.at(0).fraction == doctest::Approx(122.0 / 149.0));
+    CHECK(sliceNamed(screen, QStringLiteral("Transport"))->fraction == doctest::Approx(2.0 / 149.0));
     for (const SpendingSlice &slice : screen.slices) CHECK(slice.change.isEmpty());
 }

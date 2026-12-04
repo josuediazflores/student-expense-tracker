@@ -132,8 +132,7 @@ struct SpendingSlice {
     double value = 0;  // approximate dollars, for the ring's proportions only
     bool isBills = false;
     QString change;  // "+$42.00 more", "$18.00 less", "Same", "New"; empty unless comparing
-    // Bar length, 0 to 1 against the largest row; when comparing, against the largest amount
-    // on either side of any row.
+    // Share of the total for a plain split. Comparisons use the largest amount on either side.
     double fraction = 0;
     QString otherAmount;       // the other side's amount when comparing, "$0.00" if it had none
     double otherFraction = 0;  // the other side's bar length, on the same scale as fraction

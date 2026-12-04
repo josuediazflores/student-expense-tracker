@@ -8,6 +8,7 @@
 class BudgetPageStack;
 class ExpenseSheet;
 class RulesPage;
+class QToolBar;
 class TransactionDetailPage;
 
 // A borderless scroll area that shows the page or card behind it. Content wraps to the
@@ -98,6 +99,7 @@ public:
 private:
     // Only the list, for a changed search or filter.
     void refreshList();
+    void refreshFilterChips();
     QWidget *makeFilterForm();
     void openFilterSheet();
     void fillFilterForm();
@@ -114,6 +116,7 @@ private:
     QLineEdit *search_;
     QPushButton *filtersButton_;
     QPushButton *rulesButton_;
+    QToolBar *filterChips_;
     QLabel *feedback_;
     QLabel *error_;
     QVBoxLayout *months_;
