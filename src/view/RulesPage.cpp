@@ -10,6 +10,78 @@
 namespace {
 // The Create rule sheet lists this many matches; the count covers the rest.
 constexpr int kShownMatches = 5;
+
+// A built-in rule's on/off control: the rule's text on the left, a rounded switch on the
+// right, and the whole row is the click target. It stays a QCheckBox so the page, the
+// keyboard and screen readers treat it as one.
+class RuleSwitch : public QCheckBox {
+public:
+    explicit RuleSwitch(const QString &text) : QCheckBox(text) {
+        // The default Minimum policy makes the layout use sizeHint (the full text width) as the
+        // minimum, so one long rule would widen the whole page. The row elides instead.
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    }
+
+    QSize sizeHint() const override {
+        return {fontMetrics().horizontalAdvance(plainText()) + kTextInset + kGap + kTrackWidth + kEnd,
+                kRowHeight};
+    }
+    QSize minimumSizeHint() const override {
+        return {kMinimumTextWidth + kTextInset + kGap + kTrackWidth + kEnd, kRowHeight};
+    }
+
+protected:
+    bool hitButton(const QPoint &pos) const override { return rect().contains(pos); }
+
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const bool dark = Theme::isDark(palette());
+        const QColor accent = Theme::accentColor(palette());
+        painter.setPen(Qt::NoPen);
+        if (isDown()) {
+            painter.setBrush(Theme::fillColor(dark));
+            painter.drawRoundedRect(rect(), kRowRadius, kRowRadius);
+        }
+        if (hasFocus()) {
+            painter.setPen(QPen(accent, 2));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(rect().adjusted(1, 1, -1, -1), kRowRadius, kRowRadius);
+            painter.setPen(Qt::NoPen);
+        }
+
+        const QRect track(width() - kEnd - kTrackWidth, (height() - kTrackHeight) / 2,
+                          kTrackWidth, kTrackHeight);
+        painter.setBrush(isChecked() ? accent : Theme::scrollThumbColor(dark));
+        painter.drawRoundedRect(track, kTrackHeight / 2.0, kTrackHeight / 2.0);
+        const int knobY = track.top() + (kTrackHeight - kKnobSize) / 2;
+        const int knobX = isChecked() ? track.right() + 1 - kKnobInset - kKnobSize
+                                      : track.left() + kKnobInset;
+        painter.setBrush(isChecked() ? QColor(Theme::textOnAccent(accent)) : QColor(Qt::white));
+        painter.drawEllipse(QRect(knobX, knobY, kKnobSize, kKnobSize));
+
+        const QRect textRect(kTextInset, 0, track.left() - kGap - kTextInset, height());
+        painter.setPen(palette().color(QPalette::WindowText));
+        painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine,
+                         fontMetrics().elidedText(plainText(), Qt::ElideRight, textRect.width()));
+    }
+
+private:
+    static constexpr int kRowHeight = 44;
+    static constexpr int kRowRadius = 12;
+    static constexpr int kTextInset = 8;
+    static constexpr int kGap = 12;
+    static constexpr int kEnd = 8;
+    static constexpr int kMinimumTextWidth = 80;
+    static constexpr int kTrackWidth = 44;
+    static constexpr int kTrackHeight = 26;
+    static constexpr int kKnobSize = 20;
+    static constexpr int kKnobInset = 3;
+
+    // The page doubles an ampersand so the text is not read as a shortcut; it is drawn
+    // here as typed.
+    QString plainText() const { return QString(text()).replace(QStringLiteral("&&"), QStringLiteral("&")); }
+};
 }  // namespace
 
 std::optional<bool> askToChangeExisting(QWidget *parent, int count, const QString &category) {
@@ -42,7 +114,13 @@ RulesPage::RulesPage(BudgetController &controller, BudgetPageStack *pages, QWidg
     connect(back_, &QPushButton::clicked, this, &RulesPage::goBack);
     auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     escape->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(escape, &QShortcut::activated, this, &RulesPage::goBack);
+    // A first Escape in a search with text clears it; the next one goes back.
+    connect(escape, &QShortcut::activated, this, [this] {
+        if (search_->hasFocus() && !search_->text().isEmpty())
+            search_->clear();
+        else
+            goBack();
+    });
 
     auto *content = new QWidget;
     auto *contentLayout = new QVBoxLayout(content);
@@ -60,30 +138,38 @@ RulesPage::RulesPage(BudgetController &controller, BudgetPageStack *pages, QWidg
     feedback_ = makeFeedbackLabel(QStringLiteral("rulesFeedback"));
     contentLayout->addWidget(feedback_);
 
-    auto *userCard = new QWidget;
-    userCard->setObjectName(QStringLiteral("userRulesCard"));
-    userCard->setProperty("pageCard", true);
-    auto *user = new QVBoxLayout(userCard);
-    user->setContentsMargins(16, 12, 16, 12);
-    user->setSpacing(6);
-    auto *userHeading = new QHBoxLayout;
-    userHeading->addWidget(makeLabel(QStringLiteral("Your rules"), 17, true), 1);
+    search_ = new QLineEdit;
+    search_->setObjectName(QStringLiteral("rulesSearch"));
+    search_->setPlaceholderText(QStringLiteral("Search rules"));
+    search_->setAccessibleName(QStringLiteral("Search rules by name or category"));
+    search_->setClearButtonEnabled(true);
+    search_->setMinimumHeight(44);
+    // A pill, like the other rounded controls; the app sheet supplies the colors.
+    search_->setStyleSheet(
+        QStringLiteral("QLineEdit#rulesSearch { border-radius: 22px; padding: 0 16px; }"));
+    contentLayout->addWidget(search_);
+    clearSearch_ = makeButton(QStringLiteral("Clear search"));
+    clearSearch_->setObjectName(QStringLiteral("rulesClearSearch"));
+    clearSearch_->setMinimumHeight(44);
+    clearSearch_->hide();
+    contentLayout->addWidget(clearSearch_, 0, Qt::AlignLeft);
+    connect(search_, &QLineEdit::textChanged, this, [this] { refresh(); });
+    connect(clearSearch_, &QPushButton::clicked, this, [this] {
+        search_->clear();
+        search_->setFocus();
+    });
+
     auto *addRule = makeButton(QStringLiteral("Add rule"));
     addRule->setObjectName(QStringLiteral("addRuleButton"));
     addRule->setMinimumHeight(44);
     addRule->setProperty("focusKey", QStringLiteral("addRule"));
-    userHeading->addWidget(addRule);
-    user->addLayout(userHeading);
-    userRows_ = new QVBoxLayout;
-    userRows_->setSpacing(0);
-    user->addLayout(userRows_);
     userEmpty_ = makeLabel(QStringLiteral("No rules yet. Add one here, or change a named "
                                           "transaction's category and choose Always."),
                            12, false, true);
     userEmpty_->setObjectName(QStringLiteral("userRulesEmpty"));
     userEmpty_->setWordWrap(true);
-    user->addWidget(userEmpty_);
-    contentLayout->addWidget(userCard);
+    contentLayout->addWidget(makeSection(yours_, RulesSection::Yours, QStringLiteral("Your rules"),
+                                         QStringLiteral("userRules"), addRule, userEmpty_));
     connect(addRule, &QPushButton::clicked, this, [this, addRule] {
         openCreateRule(QString(), QString(), addRule, feedback_, [this](const QString &matchText,
                                                              const QString &category,
@@ -92,17 +178,9 @@ RulesPage::RulesPage(BudgetController &controller, BudgetPageStack *pages, QWidg
         });
     });
 
-    auto *builtInCard = new QWidget;
-    builtInCard->setObjectName(QStringLiteral("builtInRulesCard"));
-    builtInCard->setProperty("pageCard", true);
-    auto *builtIn = new QVBoxLayout(builtInCard);
-    builtIn->setContentsMargins(16, 12, 16, 12);
-    builtIn->setSpacing(6);
-    builtIn->addWidget(makeLabel(QStringLiteral("Built-in rules"), 17, true));
-    builtInRows_ = new QVBoxLayout;
-    builtInRows_->setSpacing(0);
-    builtIn->addLayout(builtInRows_);
-    contentLayout->addWidget(builtInCard);
+    contentLayout->addWidget(makeSection(builtIn_, RulesSection::BuiltIn,
+                                         QStringLiteral("Built-in rules"),
+                                         QStringLiteral("builtInRules"), nullptr, nullptr));
     contentLayout->addStretch(1);
     auto *scroll = makeClearScroll(content);
     scroll->setObjectName(QStringLiteral("rulesScroll"));
@@ -112,8 +190,92 @@ RulesPage::RulesPage(BudgetController &controller, BudgetPageStack *pages, QWidg
     ruleSheet_->setObjectName(QStringLiteral("createRuleSheet"));
 }
 
+QWidget *RulesPage::makeSection(Section &section, RulesSection which, const QString &title,
+                                const QString &name, QPushButton *addRule, QLabel *empty) {
+    auto *card = new QWidget;
+    card->setObjectName(name + QStringLiteral("Card"));
+    card->setProperty("pageCard", true);
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(8, 8, 8, 12);
+    layout->setSpacing(6);
+
+    // The header is one button holding three labels, so a tap anywhere on it folds the
+    // section and a screen reader reads the button's name instead of the pieces.
+    section.header = new QPushButton;
+    section.header->setObjectName(name + QStringLiteral("Header"));
+    section.header->setAutoDefault(true);  // so Return toggles it, as Space does
+    section.header->setMinimumHeight(48);
+    section.header->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    section.header->setStyleSheet(QStringLiteral("QPushButton { border-radius: 14px; }"));
+    auto *inside = new QHBoxLayout(section.header);
+    inside->setContentsMargins(14, 0, 14, 0);
+    inside->setSpacing(8);
+    auto *titleLabel = makeLabel(title, 15, true);
+    section.count = makeLabel(QString(), 12, false, true);
+    section.count->setObjectName(name + QStringLiteral("Count"));
+    section.chevron = makeLabel(QString(), 16, false, true);
+    section.chevron->setFixedWidth(18);
+    section.chevron->setAlignment(Qt::AlignCenter);
+    for (QLabel *label : {titleLabel, section.count, section.chevron})
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    inside->addWidget(titleLabel, 1);
+    inside->addWidget(section.count);
+    inside->addWidget(section.chevron);
+    connect(section.header, &QPushButton::clicked, this, [this, which] { toggleSection(which); });
+
+    auto *top = new QHBoxLayout;
+    top->setSpacing(8);
+    top->addWidget(section.header, 1);
+    if (addRule) top->addWidget(addRule);
+    layout->addLayout(top);
+
+    section.list = new QWidget;
+    section.list->setObjectName(name + QStringLiteral("List"));
+    auto *list = new QVBoxLayout(section.list);
+    list->setContentsMargins(8, 0, 8, 0);
+    list->setSpacing(6);
+    section.rows = new QVBoxLayout;
+    section.rows->setSpacing(0);
+    list->addLayout(section.rows);
+    section.noMatch = makeLabel(QString(), 12, false, true);
+    section.noMatch->setObjectName(name + QStringLiteral("NoMatch"));
+    section.noMatch->setTextFormat(Qt::PlainText);
+    section.noMatch->setWordWrap(true);
+    list->addWidget(section.noMatch);
+    if (empty) list->addWidget(empty);
+    layout->addWidget(section.list);
+    return card;
+}
+
+void RulesPage::toggleSection(RulesSection which) {
+    Section &section = which == RulesSection::Yours ? yours_ : builtIn_;
+    const bool fold = section.open;
+    // Folded during a search, it stays closed for the rest of that search even though the
+    // search finds rows in it.
+    section.closedThisSearch = fold && !search_->text().simplified().isEmpty();
+    // An unchanged fold saves nothing and so shows nothing; the page still has to follow.
+    if (!controller_.setRulesSectionCollapsed(which, fold)) refresh();
+}
+
+void RulesPage::showSection(Section &section, const QString &title, int shown, int total,
+                            bool savedCollapsed, const QString &search) {
+    const bool searching = !search.isEmpty();
+    section.open = rulesSectionOpen(savedCollapsed, searching, shown, section.closedThisSearch);
+    const QString count = rulesCountText(shown, total, searching);
+    section.count->setText(count);
+    section.chevron->setText(section.open ? QStringLiteral("▾") : QStringLiteral("▸"));
+    section.header->setAccessibleName(QStringLiteral("%1, %2, %3")
+                                          .arg(title, count,
+                                               section.open ? QStringLiteral("expanded")
+                                                            : QStringLiteral("collapsed")));
+    section.list->setVisible(section.open);
+    section.noMatch->setText(QStringLiteral("No rules match \"%1\".").arg(search));
+    section.noMatch->setVisible(section.open && searching && shown == 0 && total > 0);
+}
+
 void RulesPage::open(QWidget *source) {
     source_ = source;
+    search_->clear();
     setInlineMessage(feedback_, {}, false);
     pages_->showPage(this);
     back_->setFocus();
@@ -126,8 +288,10 @@ void RulesPage::goBack() {
 }
 
 void RulesPage::refresh() {
-    const RulesScreen screen = controller_.rulesScreen();
-    for (QVBoxLayout *rows : {userRows_, builtInRows_}) {
+    const RulesScreen screen = controller_.rulesScreen(search_->text());
+    const bool searching = !screen.search.isEmpty();
+    if (!searching) yours_.closedThisSearch = builtIn_.closedThisSearch = false;
+    for (QVBoxLayout *rows : {yours_.rows, builtIn_.rows}) {
         while (QLayoutItem *item = rows->takeAt(0)) {
             // A row's own button may be sending the click that caused this refresh.
             if (QWidget *widget = item->widget()) {
@@ -142,14 +306,22 @@ void RulesPage::refresh() {
         rows->addWidget(row);
         row->show();
     };
-    const int count = int(screen.userRules.size());
-    for (int row = 0; row < count; ++row)
-        addRow(userRows_, makeUserRuleRow(row, screen.userRules.at(row), count));
-    userEmpty_->setVisible(screen.userRules.isEmpty());
-    for (const RuleRow &rule : screen.builtInRules) addRow(builtInRows_, makeBuiltInRuleRow(rule));
+    for (const RuleRow &rule : screen.userRules)
+        addRow(yours_.rows, makeUserRuleRow(rule, screen.userTotal, searching));
+    userEmpty_->setVisible(screen.userTotal == 0);
+    for (const RuleRow &rule : screen.builtInRules) addRow(builtIn_.rows, makeBuiltInRuleRow(rule));
+
+    showSection(yours_, QStringLiteral("Your rules"), int(screen.userRules.size()),
+                screen.userTotal, screen.userCollapsed, screen.search);
+    showSection(builtIn_, QStringLiteral("Built-in rules"), int(screen.builtInRules.size()),
+                screen.builtInTotal, screen.builtInCollapsed, screen.search);
+    clearSearch_->setVisible(searching && screen.userRules.isEmpty() && screen.builtInRules.isEmpty());
 
     if (pendingFocus_.isEmpty()) return;
-    if (QWidget *widget = focusKeyWidget(pendingFocus_)) widget->setFocus();
+    if (QWidget *widget = focusKeyWidget(pendingFocus_))
+        widget->setFocus();
+    else if (searching)
+        search_->setFocus();  // the rule the focus was on is hidden by the search now
     pendingFocus_.clear();
 }
 
@@ -170,7 +342,11 @@ QPushButton *RulesPage::makeRowButton(const QString &text, const QString &name,
     return button;
 }
 
-QWidget *RulesPage::makeUserRuleRow(int row, const RuleRow &rule, int count) {
+QWidget *RulesPage::makeUserRuleRow(const RuleRow &rule, int total, bool searching) {
+    // Edit and Delete act on the rule's place among all the student's rules, which a search
+    // that hides earlier rules does not change.
+    const int row = rule.row;
+    const int count = total;
     auto *container = new QWidget;
     container->setObjectName(QStringLiteral("userRuleRow"));
     container->setProperty("recentExpenseRow", true);
@@ -203,6 +379,9 @@ QWidget *RulesPage::makeUserRuleRow(int row, const RuleRow &rule, int count) {
                                QStringLiteral("down:") + key);
     up->setEnabled(row > 0);
     down->setEnabled(row + 1 < count);
+    // Moving a rule past rules the search hides would look like nothing happened.
+    up->setVisible(!searching);
+    down->setVisible(!searching);
     auto *edit = makeRowButton(QStringLiteral("Edit"), QStringLiteral("editRule"),
                                QStringLiteral("Edit %1 rule").arg(rule.matchText),
                                QStringLiteral("edit:") + key);
@@ -252,9 +431,13 @@ QWidget *RulesPage::makeUserRuleRow(int row, const RuleRow &rule, int count) {
 
 QWidget *RulesPage::makeBuiltInRuleRow(const RuleRow &rule) {
     const QString text = QStringLiteral("%1 → %2").arg(rule.matchText, rule.category);
-    auto *toggle = new QCheckBox(QString(text).replace(QLatin1Char('&'), QStringLiteral("&&")));
+    auto *toggle = new RuleSwitch(QString(text).replace(QLatin1Char('&'), QStringLiteral("&&")));
     toggle->setObjectName(QStringLiteral("builtInRuleSwitch"));
     toggle->setAccessibleName(QStringLiteral("Built-in rule: %1 to %2").arg(rule.matchText, rule.category));
+    QFont font = toggle->font();
+    font.setPointSize(12);  // the size of the student's own rules' category text
+    toggle->setFont(font);
+    toggle->setToolTip(text);  // the row elides a long rule
     toggle->setProperty("focusKey", QStringLiteral("builtIn:") + rule.matchText);
     toggle->setChecked(rule.enabled);
     toggle->setMinimumHeight(44);

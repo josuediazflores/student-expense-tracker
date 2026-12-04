@@ -1,7 +1,7 @@
 #pragma once
 
-// The Rules page: the student's own rules, in the order they are checked, and the built-in
-// rules with a switch each. It also holds the Create rule sheet, which the transaction
+// The Rules page: a search, then two foldable sections: the student's own rules, in the order
+// they are checked, and the built-in rules with a switch each. It also holds the Create rule sheet, which the transaction
 // detail page opens too.
 
 #include "Theme.h"
@@ -37,11 +37,30 @@ public:
     QList<ExpenseSheet *> sheets() const;
 
 private:
+    // One foldable section: a header button that toggles it, and the list it shows or hides.
+    struct Section {
+        QPushButton *header = nullptr;
+        QLabel *count = nullptr;
+        QLabel *chevron = nullptr;
+        QWidget *list = nullptr;
+        QVBoxLayout *rows = nullptr;
+        QLabel *noMatch = nullptr;
+        bool open = true;               // as last shown
+        bool closedThisSearch = false;  // folded by the student while the current search lasts
+    };
+
     void goBack();
+    // Builds the section's card; addRule sits beside the header, empty ends the list.
+    QWidget *makeSection(Section &section, RulesSection which, const QString &title,
+                         const QString &name, QPushButton *addRule, QLabel *empty);
+    void toggleSection(RulesSection which);
+    // Sets what the section's header says and whether its list shows.
+    void showSection(Section &section, const QString &title, int shown, int total,
+                     bool savedCollapsed, const QString &search);
     // The visible control carrying this focusKey property, or null.
     QWidget *focusKeyWidget(const QString &key) const;
     QWidget *makeRuleForm();
-    QWidget *makeUserRuleRow(int row, const RuleRow &rule, int count);
+    QWidget *makeUserRuleRow(const RuleRow &rule, int total, bool searching);
     QWidget *makeBuiltInRuleRow(const RuleRow &rule);
     QPushButton *makeRowButton(const QString &text, const QString &name,
                                const QString &accessibleName, const QString &focusKey);
@@ -56,9 +75,11 @@ private:
     QPointer<QWidget> source_;
     QPushButton *back_;
     QLabel *feedback_;
-    QVBoxLayout *userRows_;
+    QLineEdit *search_;
+    QPushButton *clearSearch_;
+    Section yours_;
+    Section builtIn_;
     QLabel *userEmpty_;
-    QVBoxLayout *builtInRows_;
     // The control to focus once the lists are rebuilt, so moving a rule or flipping a switch
     // keeps the keyboard where it was.
     QString pendingFocus_;

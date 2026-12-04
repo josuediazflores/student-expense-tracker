@@ -105,7 +105,10 @@ public:
     TransactionsScreen transactionsScreen(const TransactionFilter &filter = {}) const;
     // The category the rules suggest for a typed name, or empty when none matches.
     QString suggestCategory(const QString &name) const;
-    RulesScreen rulesScreen() const;
+    // The rules matching the search (blank shows all), with the totals before it.
+    RulesScreen rulesScreen(const QString &search = QString()) const;
+    // Saves the fold with no message; true when it changed the model.
+    bool setRulesSectionCollapsed(RulesSection section, bool collapsed);
     // How many saved expenses a rule would match, before it is saved.
     RulePreview previewRule(const QString &matchText, const QString &category) const;
     // Adds a rule at the end of the student's rules. With changeExisting, every saved

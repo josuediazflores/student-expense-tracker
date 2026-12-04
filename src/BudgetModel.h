@@ -158,6 +158,11 @@ public:
     const QStringList &disabledBuiltInRules() const { return disabledBuiltInRules_; }
     // Rejects a match text that names no built-in rule.
     bool setBuiltInRuleEnabled(const QString &matchText, bool enabled, QString *error = nullptr);
+    // Whether the Rules page shows each of its two sections folded. A display preference only.
+    bool yourRulesCollapsed() const { return yourRulesCollapsed_; }
+    void setYourRulesCollapsed(bool collapsed) { yourRulesCollapsed_ = collapsed; }
+    bool builtInRulesCollapsed() const { return builtInRulesCollapsed_; }
+    void setBuiltInRulesCollapsed(bool collapsed) { builtInRulesCollapsed_ = collapsed; }
 
     // Dining quarters in the order they were added. A quarter's dates may not share a day
     // with another's; its name is stored trimmed.
@@ -201,6 +206,8 @@ private:
     DecimalCents spendingCents_;
     QVector<CategoryRule> rules_;
     QStringList disabledBuiltInRules_;
+    bool yourRulesCollapsed_ = false;
+    bool builtInRulesCollapsed_ = false;
     QVector<DiningQuarter> diningQuarters_;
     QVector<DiningEntry> diningEntries_;
     bool diningCardHidden_ = false;

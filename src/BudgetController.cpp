@@ -1323,16 +1323,36 @@ QString BudgetController::suggestCategory(const QString &name) const {
     return suggestedCategory(name, model_.rules(), model_.disabledBuiltInRules()).value_or(QString());
 }
 
-RulesScreen BudgetController::rulesScreen() const {
+RulesScreen BudgetController::rulesScreen(const QString &search) const {
     RulesScreen screen;
     screen.categories = ruleCategories();
-    for (const CategoryRule &rule : model_.rules())
-        screen.userRules.append({rule.matchText, rule.category, false, true});
+    screen.search = search.simplified();
+    screen.userTotal = int(model_.rules().size());
+    screen.builtInTotal = int(builtInCategoryRules().size());
+    screen.userCollapsed = model_.yourRulesCollapsed();
+    screen.builtInCollapsed = model_.builtInRulesCollapsed();
+    for (int row = 0; row < model_.rules().size(); ++row) {
+        const CategoryRule &rule = model_.rules().at(row);
+        if (ruleMatchesSearch(rule.matchText, rule.category, screen.search))
+            screen.userRules.append({rule.matchText, rule.category, false, true, row});
+    }
     for (const CategoryRule &rule : builtInCategoryRules())
-        screen.builtInRules.append(
-            {rule.matchText, rule.category, true,
-             !containsIgnoringCase(model_.disabledBuiltInRules(), rule.matchText)});
+        if (ruleMatchesSearch(rule.matchText, rule.category, screen.search))
+            screen.builtInRules.append(
+                {rule.matchText, rule.category, true,
+                 !containsIgnoringCase(model_.disabledBuiltInRules(), rule.matchText)});
     return screen;
+}
+
+bool BudgetController::setRulesSectionCollapsed(RulesSection section, bool collapsed) {
+    const bool yours = section == RulesSection::Yours;
+    if ((yours ? model_.yourRulesCollapsed() : model_.builtInRulesCollapsed()) == collapsed)
+        return false;
+    if (yours)
+        model_.setYourRulesCollapsed(collapsed);
+    else
+        model_.setBuiltInRulesCollapsed(collapsed);
+    return commitAndShow(true, QString(), QString());
 }
 
 RulePreview BudgetController::previewRule(const QString &matchText, const QString &category) const {

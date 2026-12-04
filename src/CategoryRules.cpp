@@ -132,6 +132,12 @@ bool ruleMatches(const QString &name, const QString &matchText) {
     return !needle.isEmpty() && !haystack.isEmpty() && haystack.contains(needle);
 }
 
+bool ruleMatchesSearch(const QString &matchText, const QString &category, const QString &search) {
+    const QString needle = normalizedRuleText(search);
+    return needle.isEmpty() || normalizedRuleText(matchText).contains(needle) ||
+           normalizedRuleText(category).contains(needle);
+}
+
 bool builtInRuleMatches(const QString &name, const QString &matchText) {
     const QString needle = normalizedRuleText(matchText);
     const QString haystack = normalizedRuleText(name);

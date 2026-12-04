@@ -331,6 +331,47 @@ bool readDisabledBuiltInRules(QSqlDatabase &db, BudgetModel &model, QString *err
     return true;
 }
 
+// The Rules page folds: the value 1 when folded, no row when not. Any other value is ignored,
+// since it is a display preference and not money data.
+const QString kYourRulesCollapsedKey = QStringLiteral("rules_yours_collapsed");
+const QString kBuiltInRulesCollapsedKey = QStringLiteral("rules_builtin_collapsed");
+
+bool readFold(QSqlDatabase &db, const QString &key, bool &collapsed, QString *error) {
+    QSqlQuery query(db);
+    if (!query.prepare(QStringLiteral("SELECT value FROM app_settings WHERE key = ?")))
+        return fail(error, query.lastError().text());
+    query.bindValue(0, key);
+    if (!query.exec()) return fail(error, query.lastError().text());
+    collapsed = query.next() && query.value(0).toString() == QStringLiteral("1");
+    return !query.lastError().isValid() || fail(error, query.lastError().text());
+}
+
+bool readRulesFolds(QSqlDatabase &db, BudgetModel &model, QString *error) {
+    bool yours = false;
+    bool builtIn = false;
+    if (!readFold(db, kYourRulesCollapsedKey, yours, error) ||
+        !readFold(db, kBuiltInRulesCollapsedKey, builtIn, error))
+        return false;
+    model.setYourRulesCollapsed(yours);
+    model.setBuiltInRulesCollapsed(builtIn);
+    return true;
+}
+
+bool writeFold(QSqlDatabase &db, const QString &key, bool collapsed, QString *error) {
+    QSqlQuery setting(db);
+    const QString sql = collapsed
+        ? QStringLiteral("INSERT OR REPLACE INTO app_settings(key, value) VALUES(?, '1')")
+        : QStringLiteral("DELETE FROM app_settings WHERE key = ?");
+    if (!setting.prepare(sql)) return fail(error, setting.lastError().text());
+    setting.bindValue(0, key);
+    return setting.exec() || fail(error, setting.lastError().text());
+}
+
+bool writeRulesFolds(QSqlDatabase &db, const BudgetModel &model, QString *error) {
+    return writeFold(db, kYourRulesCollapsedKey, model.yourRulesCollapsed(), error) &&
+           writeFold(db, kBuiltInRulesCollapsedKey, model.builtInRulesCollapsed(), error);
+}
+
 // No income_plan row means the setup was never answered; its bills are then not read.
 // oldMonthlyBudget is what an older build saved as the monthly budget. It becomes the monthly
 // money when the plan has none (the allowance path, or no plan row); a saved income wins over
@@ -769,7 +810,8 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
                readOldMonthlyBudget(db, oldMonthlyBudget, error) &&
                readIncomePlan(db, saved, oldMonthlyBudget, error) &&
                readCategoryRules(db, saved, error) &&
-               readDisabledBuiltInRules(db, saved, error) && readDining(db, saved, error) &&
+               readDisabledBuiltInRules(db, saved, error) && readRulesFolds(db, saved, error) &&
+               readDining(db, saved, error) &&
                readSubscriptions(db, saved, error);
     };
     bool replayed = false;
@@ -811,7 +853,8 @@ bool BudgetStore::save(const BudgetModel &model, QString *error) {
                writeBudgets(db, model.budgets(), error) &&
                writeExpenses(db, model.expenses(), error) &&
                writeIncomePlan(db, model.incomePlan(), error) &&
-               writeCategoryRules(db, model, error) && writeDining(db, model, error) &&
+               writeCategoryRules(db, model, error) && writeRulesFolds(db, model, error) &&
+               writeDining(db, model, error) &&
                writeSubscriptions(db, model, error) && deleteOldMonthlyBudget(db, error);
     });
     if (saved && error) error->clear();

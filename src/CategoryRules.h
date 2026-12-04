@@ -34,6 +34,10 @@ QString normalizedRuleText(const QString &text);
 // name or match text never matches.
 bool ruleMatches(const QString &name, const QString &matchText);
 
+// True when the search (trimmed, inner spaces collapsed) is empty, or the rule's match text or
+// category contains it, ignoring case. A plain substring test: no wildcards.
+bool ruleMatchesSearch(const QString &matchText, const QString &category, const QString &search);
+
 // The whole-word match the built-in rules use: the match text must be found where each edge
 // that is a letter or digit has no letter or digit right beside it, so "Target" skips
 // "Targeted" but "Disney+" and "AT&T" still match. Every occurrence is tried; an empty name

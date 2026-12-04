@@ -313,13 +313,35 @@ struct RuleRow {
     QString category;
     bool builtIn = false;
     bool enabled = true;  // always true for the student's own rules
+    int row = -1;         // the student's rule's place in check order; -1 for a built-in rule
 };
 
+enum class RulesSection { Yours, BuiltIn };
+
 struct RulesScreen {
-    QVector<RuleRow> userRules;     // in the order they are checked
-    QVector<RuleRow> builtInRules;  // checked after the student's own
+    QVector<RuleRow> userRules;     // matching the search, in the order they are checked
+    QVector<RuleRow> builtInRules;  // matching the search; checked after the student's own
     QStringList categories;         // what a rule may name
+    QString search;                 // the search as used: trimmed, inner spaces collapsed
+    int userTotal = 0;              // every rule of the student's, search or not
+    int builtInTotal = 0;
+    bool userCollapsed = false;     // the saved fold
+    bool builtInCollapsed = false;
 };
+
+// "104", or "3 of 104" while searching; a section with no rules says "0".
+inline QString rulesCountText(int shown, int total, bool searching) {
+    return searching && total > 0 ? QStringLiteral("%1 of %2").arg(shown).arg(total)
+                                  : QString::number(total);
+}
+
+// Whether a section shows its rows: never once closed during this search; otherwise when it is
+// not folded, or when a search finds rows in it.
+inline bool rulesSectionOpen(bool savedCollapsed, bool searching, int matches,
+                             bool closedThisSearch) {
+    if (closedThisSearch) return false;
+    return !savedCollapsed || (searching && matches > 0);
+}
 
 // What saving a rule would do to the expenses already saved.
 struct RulePreview {
