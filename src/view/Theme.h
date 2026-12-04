@@ -77,6 +77,13 @@
 
 const QString kDateFormat = QStringLiteral("MMM d, yyyy");
 const QString kAppearance = QStringLiteral("appearance/colorScheme");
+const QString kAlertThresholdPercent = QStringLiteral("alerts/thresholdPercent");
+
+// The share of a category's budget at which Home warns, from Settings; a bad stored value is 80.
+inline int alertThresholdPercent() {
+    return validAlertPercent(
+        navigationSettings().value(kAlertThresholdPercent, kDefaultAlertPercent).toInt());
+}
 constexpr int kNavigationFadeDuration = 140;
 constexpr int kBudgetEntranceDuration = 280;
 constexpr int kSheetRadius = Theme::kSheetRadius;
@@ -150,6 +157,19 @@ inline QPushButton *makeChoicePill(const QString &text, const QString &objectNam
     pill->setMinimumHeight(44);
     pill->setAutoDefault(false);
     return pill;
+}
+
+// A 44 x 44 round button with a one-character glyph, for the alert stepper and the dismiss
+// button. The app stylesheet draws it.
+inline QPushButton *makeRoundButton(const QString &glyph, const QString &objectName,
+                                    const QString &accessibleName) {
+    auto *button = new QPushButton(glyph);
+    button->setObjectName(objectName);
+    button->setProperty("roundButton", true);
+    button->setFixedSize(44, 44);
+    button->setAutoDefault(false);
+    button->setAccessibleName(accessibleName);
+    return button;
 }
 
 class CircularToolButton : public QToolButton {
@@ -544,6 +564,22 @@ private:
             controller.setDiningCardHidden(!shown);
         });
         preferenceRows->addWidget(diningCard);
+        auto *alertDivider = new QFrame;
+        alertDivider->setObjectName(QStringLiteral("settingsDivider"));
+        alertDivider->setFixedHeight(1);
+        preferenceRows->addWidget(alertDivider);
+        preferenceRows->addLayout(makeAlertStepper(sheet));
+        // makeLabel is declared below this class, so the muted line is made by hand.
+        auto *alertHelp = new QLabel(QStringLiteral(
+            "Home warns you when a category reaches this share of its budget, and again when it "
+            "goes over. Bills warn you 3 days ahead."));
+        alertHelp->setObjectName(QStringLiteral("settingsAlertHelp"));
+        alertHelp->setProperty("muted", true);
+        alertHelp->setWordWrap(true);
+        QFont helpFont = alertHelp->font();
+        helpFont.setPointSize(11);
+        alertHelp->setFont(helpFont);
+        preferenceRows->addWidget(alertHelp);
         layout->addWidget(preferences);
 
         auto *status = new QLabel;
@@ -593,6 +629,44 @@ private:
                 setInlineMessage(status, QStringLiteral("Data could not be deleted: ") + error, true);
         });
         return sheet;
+    }
+
+    // "Budget alerts at", then a round minus button, the percent, and a round plus button. Each
+    // press saves the new percent; an end of the range disables its button.
+    QHBoxLayout *makeAlertStepper(QDialog *sheet) {
+        auto *row = new QHBoxLayout;
+        row->setSpacing(6);
+        auto *label = new QLabel(QStringLiteral("Budget alerts at"));
+        label->setWordWrap(true);
+        auto *lower = makeRoundButton(QStringLiteral("−"), QStringLiteral("settingsAlertLower"),
+                                      QStringLiteral("Lower the alert percent"));
+        auto *percent = new QLabel;
+        percent->setObjectName(QStringLiteral("settingsAlertPercent"));
+        percent->setAlignment(Qt::AlignCenter);
+        percent->setMinimumWidth(44);
+        QFont percentFont = percent->font();
+        percentFont.setBold(true);
+        percent->setFont(percentFont);
+        auto *higher = makeRoundButton(QStringLiteral("+"), QStringLiteral("settingsAlertHigher"),
+                                       QStringLiteral("Raise the alert percent"));
+        const auto show = [lower, percent, higher](int value) {
+            percent->setText(QStringLiteral("%1%").arg(value));
+            lower->setEnabled(value > kMinAlertPercent);
+            higher->setEnabled(value < kMaxAlertPercent);
+        };
+        show(alertThresholdPercent());
+        const auto step = [this, show](int delta) {
+            const int value = qBound(kMinAlertPercent, alertThresholdPercent() + delta, kMaxAlertPercent);
+            settings_.setValue(kAlertThresholdPercent, value);
+            show(value);
+        };
+        connect(lower, &QPushButton::clicked, sheet, [step] { step(-kAlertPercentStep); });
+        connect(higher, &QPushButton::clicked, sheet, [step] { step(kAlertPercentStep); });
+        row->addWidget(label, 1);
+        row->addWidget(lower);
+        row->addWidget(percent);
+        row->addWidget(higher);
+        return row;
     }
 
     QSettings settings_ = navigationSettings();

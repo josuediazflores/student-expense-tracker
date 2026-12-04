@@ -1,5 +1,6 @@
 #include "BudgetView.h"
 
+#include "AlertBanner.h"
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
 #include "DecisionSheet.h"
@@ -109,6 +110,9 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     });
     header->addWidget(newBudgetAction_);
     header->addWidget(navigation->makeSettingsButton(controller_), 0, Qt::AlignTop);
+    // A new alert percent shows on Home as soon as the sheet closes.
+    connect(navigation->findChild<QDialog *>(QStringLiteral("settingsSheet")), &QDialog::finished, this,
+            [this] { showHome(controller_.screen()); });
     mainLayout->addLayout(header);
     mainLayout->addWidget(feedback_);
     mainLayout->addWidget(tabs_, 1);
@@ -165,6 +169,10 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
         armMidnightPost();
     });
     armMidnightPost();
+}
+
+void BudgetView::setAlertNotifier(std::function<void(const QString &, const QString &)> notifier) {
+    alertBanner_->setNotifier(std::move(notifier));
 }
 
 int BudgetView::postDueSubscriptions() { return controller_.postDueSubscriptions(QDate::currentDate()); }

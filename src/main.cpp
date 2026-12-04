@@ -1,6 +1,7 @@
 #include "BudgetController.h"
 #include "BudgetModel.h"
 #include "BudgetStore.h"
+#include "AlertBanner.h"
 #include "BudgetView.h"
 #include "RoundedPopups.h"
 
@@ -27,6 +28,8 @@ int main(int argc, char *argv[]) {
     BudgetView view(controller);
     controller.setStore(&store);
     controller.setDisplay(&view);
+    // Before the load, so an alert that is already due is announced as the first screen shows.
+    view.setAlertNotifier(systemAlertNotifier(&view));
     // A failed load is shown to the student, and the store then refuses to overwrite the file.
     controller.loadSaved();
     view.show();

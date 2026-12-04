@@ -3,6 +3,7 @@
 // the details.
 #include "BudgetView.h"
 
+#include "AlertBanner.h"
 #include "BudgetPageStack.h"
 #include "BudgetsPage.h"
 #include "ChartCarousel.h"
@@ -53,6 +54,8 @@ QWidget *BudgetView::makeHomePage() {
     auto *page = new QWidget;
     page->setObjectName(QStringLiteral("homePage"));
     auto *layout = makePageLayout(page);
+    alertBanner_ = new AlertBanner;
+    layout->addWidget(alertBanner_);
 
     // The hero: each amount first and large with its muted caption under it. Today's block is
     // the big one; the week's follows, stacked so a 42 pt amount has the card's full width.
@@ -424,6 +427,7 @@ void BudgetView::showHome(const BudgetScreen &screen) {
     showHomeDining(home.dining);
     showHomeGraphs(home, controller_.spendingScreen(SpendingPeriod::Month, home.today, -1, false));
     showHomeLists(home, screen);
+    alertBanner_->showAlerts(controller_.alerts(home.today, alertThresholdPercent()), home.today);
 }
 
 void BudgetView::showHomePace(const PaceGraph &pace, bool dark) {

@@ -55,12 +55,25 @@ void BudgetView::applyAppearance() {
         QToolButton[filterChip="true"]:hover, QToolButton[filterChip="true"]:focus { border-color: @link; }
         QLabel[negative="true"], QLabel[error="true"] { color: @negative; }
         QLabel[warning="true"] { color: @warning; }
-        QLabel#statusBadge {
+        QLabel#statusBadge, QLabel#homeAlertStatus {
             border: 1px solid; border-radius: 9px; padding: 1px 8px; font-size: 11pt; font-weight: 600;
         }
         QLabel#statusBadge[status="onTrack"] { color: @statusOnTrack; border-color: @statusOnTrack; }
-        QLabel#statusBadge[status="watch"] { color: @statusWatch; border-color: @statusWatch; }
-        QLabel#statusBadge[status="over"] { color: @statusOver; border-color: @statusOver; }
+        QLabel#statusBadge[status="watch"], QLabel#homeAlertStatus[status="watch"] {
+            color: @statusWatch; border-color: @statusWatch;
+        }
+        QLabel#statusBadge[status="over"], QLabel#homeAlertStatus[status="over"] {
+            color: @statusOver; border-color: @statusOver;
+        }
+        QLabel#homeAlertStatus[status="bill"] { color: @link; border-color: @link; }
+        QPushButton[roundButton="true"] {
+            background: @fill; color: palette(text); border: 1px solid transparent;
+            border-radius: 22px; padding: 0; font-size: 16pt;
+        }
+        QPushButton[roundButton="true"]:hover { border-color: @grid; }
+        QPushButton[roundButton="true"]:pressed { background: @grid; }
+        QPushButton[roundButton="true"]:focus { border: 2px solid @accent; }
+        QPushButton[roundButton="true"]:disabled { color: @disabled; background: @fill; border-color: transparent; }
         QTabWidget#navigationTabs::pane { background: @canvas; border: none; }
         QTabWidget#navigationTabs::tab-bar { alignment: center; }
         QWidget#periodSegments, QWidget#monthSourceChoices { background: @fill; border-radius: 10px; }

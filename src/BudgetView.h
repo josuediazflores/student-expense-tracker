@@ -13,6 +13,7 @@
 #include <array>
 #include <functional>
 
+class AlertBanner;
 class BudgetPageStack;
 class BudgetsPage;
 class CategoryGlyph;
@@ -71,6 +72,8 @@ public:
     void expectDecision(QWidget *field, std::function<bool(DecisionChoice)> resolve = {});
     // Switches to the Transactions tab and shows it with this filter.
     void openTransactions(const TransactionFilter &filter);
+    // Where Home's alert banner sends a system notification for each new alert; none by default.
+    void setAlertNotifier(std::function<void(const QString &, const QString &)> notifier);
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -187,6 +190,7 @@ private:
     QHBoxLayout *expenseTagsLayout_;
     QStringList pendingExpenseTags_;
     CategoryAutofill expenseAutofill_;
+    AlertBanner *alertBanner_ = nullptr;
     QLabel *heroHeading_;
     QLabel *heroAmount_;
     QLabel *heroDetail_;
