@@ -108,6 +108,8 @@ QPushButton *AskSheet::addChoice(const QString &label, Role role) {
     auto *button = new QPushButton(label, card_);
     button->setObjectName(QStringLiteral("askChoice"));
     button->setMinimumHeight(kMinChoiceHeight);
+    // The macOS style's layout-item margins would otherwise let the 44 px choices overlap.
+    button->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     button->setProperty("primary", role == Role::Primary);
     button->setProperty("destructive", role == Role::Destructive);
     connect(button, &QPushButton::clicked, this, [this, button, role] { choose(button, role); });
@@ -118,6 +120,8 @@ QPushButton *AskSheet::addChoice(const QString &label, Role role) {
 
 void AskSheet::addContent(QWidget *widget) {
     widget->setParent(body_);
+    // Same reason as the choices: lay out by the real rect, not the macOS layout-item margins.
+    widget->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     content_->addWidget(widget);
     positionCard();
 }
