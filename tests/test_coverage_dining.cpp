@@ -44,10 +44,12 @@ DiningQuarterEntry coverageWinter() {
     return e;
 }
 
-// The recent-list row of the entry with this place.
-int coverageRowOf(const BudgetController &controller, const QString &place) {
-    for (const DiningEntryRow &r : controller.diningScreen(kToday).recent)
-        if (r.title == place) return r.row;
+// The shown row of the expense with this name (the row updateExpense and requestDeleteExpense take).
+int coverageRowOf(const BudgetController &controller, const QString &name) {
+    const TransactionsScreen t = controller.transactionsScreen();
+    for (const TransactionMonth &month : t.months)
+        for (const TransactionRow &row : month.rows)
+            if (row.name == name) return row.shownRow;
     return -1;
 }
 }  // namespace
@@ -86,31 +88,36 @@ TEST_CASE("Dining: an edited purchase keeps its new amount, date and place after
     {
         CoverageDiningSession first(tmp.path());
         REQUIRE(first.controller.saveDiningQuarter(coverageWinter()));
-        REQUIRE(first.controller.logDiningPurchase("12.50", QDate(2027, 2, 1), "Benson", false));
-        REQUIRE(first.controller.logDiningPurchase("3.00", QDate(2027, 2, 1), "Cellar", false));
+        REQUIRE(first.controller.addExpense("12.50", QDate(2027, 2, 1), "Dining points", {}, "Benson"));
+        REQUIRE(first.controller.addExpense("3.00", QDate(2027, 2, 1), "Dining points", {}, "Cellar"));
         const int row = coverageRowOf(first.controller, "Benson");
         REQUIRE(row >= 0);
-        REQUIRE(first.controller.updateDiningEntry(row, "20.25", QDate(2027, 2, 2), "Benson Dining", false));
+        REQUIRE(first.controller.updateExpense(row, "20.25", QDate(2027, 2, 2), "Dining points", {},
+                                               "Benson Dining", "", false));
     }
-    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 2);  // no duplicate row
+    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM expenses") == 2);  // no duplicate row
+    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 0);  // no purchase rows
     const BudgetModel reloaded = reopen(tmp.path());
-    REQUIRE(reloaded.diningEntries().size() == 2);
+    REQUIRE(reloaded.expenses().size() == 2);
     bool foundEdited = false;
     bool foundOther = false;
-    for (const DiningEntry &e : reloaded.diningEntries()) {
-        if (e.place == QStringLiteral("Benson Dining")) {
+    for (const Expense &e : reloaded.expenses()) {
+        CHECK(e.category == QStringLiteral("Dining points"));
+        CHECK(e.paidWith == ExpensePayment::DiningPoints);
+        if (e.name == QStringLiteral("Benson Dining")) {
             foundEdited = true;
-            CHECK(e.cents == 2025);
+            CHECK(e.amountCents.toString() == QStringLiteral("2025"));
             CHECK(e.date == QDate(2027, 2, 2));
-        } else if (e.place == QStringLiteral("Cellar")) {
+        } else if (e.name == QStringLiteral("Cellar")) {
             foundOther = true;
-            CHECK(e.cents == 300);
+            CHECK(e.amountCents.toString() == QStringLiteral("300"));
             CHECK(e.date == QDate(2027, 2, 1));
         }
-        CHECK(e.place != QStringLiteral("Benson"));  // the old place name is gone
+        CHECK(e.name != QStringLiteral("Benson"));  // the old place name is gone
     }
     CHECK(foundEdited);
     CHECK(foundOther);
+    CHECK(reloaded.diningEntries().isEmpty());
 }
 
 TEST_CASE("Dining: a deleted purchase stays deleted after the app restarts and the rest is untouched") {
@@ -118,25 +125,41 @@ TEST_CASE("Dining: a deleted purchase stays deleted after the app restarts and t
     {
         CoverageDiningSession first(tmp.path());
         REQUIRE(first.controller.saveDiningQuarter(coverageWinter()));
-        REQUIRE(first.controller.logDiningPurchase("12.50", QDate(2027, 2, 1), "Benson", false));
-        REQUIRE(first.controller.logDiningPurchase("3.00", QDate(2027, 2, 1), "Cellar", false));
+        REQUIRE(first.controller.addExpense("12.50", QDate(2027, 2, 1), "Dining points", {}, "Benson"));
+        REQUIRE(first.controller.addExpense("3.00", QDate(2027, 2, 1), "Dining points", {}, "Cellar"));
         REQUIRE(first.controller.addExpense("5.00", QDate(2027, 2, 1), "Groceries"));
-        REQUIRE(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 2);
+        REQUIRE(rawInt(tmp.path(), "SELECT COUNT(*) FROM expenses") == 3);
 
         const int row = coverageRowOf(first.controller, "Benson");
         REQUIRE(row >= 0);
-        REQUIRE(first.controller.requestDeleteDiningEntry(row));
+        REQUIRE(first.controller.requestDeleteExpense(row));
         REQUIRE(first.controller.resolveDelete(DeleteChoice::Delete));
-        CHECK(first.model.diningEntries().size() == 1);
+        CHECK(first.model.expenses().size() == 2);
     }
-    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 1);
+    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM expenses") == 2);
+    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM dining_entries") == 0);  // no purchase rows
     const BudgetModel reloaded = reopen(tmp.path());
-    REQUIRE(reloaded.diningEntries().size() == 1);
-    CHECK(reloaded.diningEntries().at(0).place == QStringLiteral("Cellar"));
-    CHECK(reloaded.diningEntries().at(0).cents == 300);
+    REQUIRE(reloaded.expenses().size() == 2);
+    bool foundCellar = false;
+    bool foundGroceries = false;
+    for (const Expense &e : reloaded.expenses()) {
+        CHECK(e.name != QStringLiteral("Benson"));
+        if (e.name == QStringLiteral("Cellar")) {
+            foundCellar = true;
+            CHECK(e.amountCents.toString() == QStringLiteral("300"));
+            CHECK(e.date == QDate(2027, 2, 1));
+            CHECK(e.category == QStringLiteral("Dining points"));
+            CHECK(e.paidWith == ExpensePayment::DiningPoints);
+        } else if (e.category == QStringLiteral("Groceries")) {
+            foundGroceries = true;
+            CHECK(e.amountCents.toString() == QStringLiteral("500"));  // $5.00 held as cents
+            CHECK(e.date == QDate(2027, 2, 1));
+            CHECK(e.paidWith == ExpensePayment::Card);
+        }
+    }
+    CHECK(foundCellar);
+    CHECK(foundGroceries);
+    CHECK(reloaded.diningEntries().isEmpty());
     REQUIRE(reloaded.diningQuarters().size() == 1);
     CHECK(reloaded.diningQuarters().at(0).name == QStringLiteral("Winter 2027"));
-    REQUIRE(reloaded.expenses().size() == 1);
-    CHECK(reloaded.expenses().at(0).amountCents.toString() == QStringLiteral("500"));  // $5.00 held as cents
-    CHECK(reloaded.expenses().at(0).category == QStringLiteral("Groceries"));
 }
