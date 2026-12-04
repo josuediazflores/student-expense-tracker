@@ -543,3 +543,91 @@ bool BudgetModel::removeDiningEntry(qsizetype index, QString *error) {
     if (error) error->clear();
     return true;
 }
+
+namespace {
+// The subscription as it is stored (name and category trimmed), or nothing with the reason in
+// *error. skipIndex is the subscription being replaced, if any.
+std::optional<Subscription> checkedSubscription(const Subscription &s,
+                                                const QVector<Subscription> &existing,
+                                                qsizetype skipIndex, QString *error) {
+    auto reject = [error](const QString &message) -> std::optional<Subscription> {
+        if (error) *error = message;
+        return std::nullopt;
+    };
+    Subscription subscription = s;
+    subscription.name = s.name.trimmed();
+    subscription.category = s.category.trimmed();
+    if (subscription.name.isEmpty()) return reject(QStringLiteral("Give the subscription a name."));
+    if (subscription.name.size() > maxSubscriptionNameLength)
+        return reject(QStringLiteral("A name cannot be longer than %1 characters.")
+                          .arg(maxSubscriptionNameLength));
+    if (subscription.amountCents <= 0)
+        return reject(QStringLiteral("Enter an amount more than $0.00."));
+    if (subscription.billingDay < 1 || subscription.billingDay > 31)
+        return reject(QStringLiteral("Pick a day from 1 to 31."));
+    // Every stored amount is positive and they already fit together, so this sum cannot overflow.
+    qint64 otherCents = 0;
+    for (qsizetype i = 0; i < existing.size(); ++i) {
+        if (i == skipIndex) continue;
+        const Subscription &other = existing.at(i);
+        if (other.name.compare(subscription.name, Qt::CaseInsensitive) == 0)
+            return reject(QStringLiteral("You already have a subscription called %1.")
+                              .arg(subscription.name));
+        otherCents += other.amountCents;
+    }
+    if (!subscription.lastChargedMonth.isValid() || subscription.lastChargedMonth.day() != 1)
+        return reject(QStringLiteral("A subscription's last charged month is not valid."));
+    if (subscription.amountCents > std::numeric_limits<qint64>::max() - otherCents)
+        return reject(QStringLiteral("Subscriptions add up to too much."));
+    return subscription;
+}
+}  // namespace
+
+bool BudgetModel::addSubscription(const Subscription &s, QString *error) {
+    const auto checked = checkedSubscription(s, subscriptions_, -1, error);
+    if (!checked) return false;
+    subscriptions_.append(*checked);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::replaceSubscription(qsizetype index, const Subscription &s, QString *error) {
+    if (index < 0 || index >= subscriptions_.size()) {
+        if (error) *error = QStringLiteral("Choose a subscription.");
+        return false;
+    }
+    const auto checked = checkedSubscription(s, subscriptions_, index, error);
+    if (!checked) return false;
+    subscriptions_[index] = *checked;
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::removeSubscription(qsizetype index, QString *error) {
+    if (index < 0 || index >= subscriptions_.size()) {
+        if (error) *error = QStringLiteral("Choose a subscription.");
+        return false;
+    }
+    subscriptions_.remove(index);
+    if (error) error->clear();
+    return true;
+}
+
+bool BudgetModel::chargeSubscription(qsizetype index, QString *error) {
+    if (index < 0 || index >= subscriptions_.size()) {
+        if (error) *error = QStringLiteral("Choose a subscription.");
+        return false;
+    }
+    Subscription &s = subscriptions_[index];
+    if (!writeExpense(expenses_.size(), DecimalCents(s.amountCents).toDollarsString(),
+                      nextSubscriptionCharge(s), s.category, {}, s.name, QString(), error))
+        return false;
+    s.lastChargedMonth = s.lastChargedMonth.addMonths(1);
+    return true;
+}
+
+qint64 BudgetModel::subscriptionsMonthlyCents() const {
+    qint64 total = 0;
+    for (const Subscription &s : subscriptions_) total += s.amountCents;
+    return total;
+}

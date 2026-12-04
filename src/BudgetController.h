@@ -25,7 +25,10 @@ public:
     // Non-owning and nullable. With a store set, every successful action is saved.
     void setStore(BudgetStore *store);
     // Replaces the model with the saved data and shows it, or shows why it could not.
+    // Calls loadSaved(QDate::currentDate()).
     bool loadSaved();
+    // Then posts the subscription charges due on or before today.
+    bool loadSaved(const QDate &today);
     bool exportCsv(const QString &path, QString *error = nullptr) const;
     // Also removes the income plan, so the next launch asks the setup question again.
     // Saves the empty budget before clearing the screen or discarding pending actions.
@@ -140,7 +143,30 @@ public:
     bool setDiningCardHidden(bool hidden);
     bool diningCardHidden() const;
 
+    // Adds every charge due on or before today, once per subscription and month, in one save,
+    // with no budget question. Does nothing while a decision is waiting. Returns how many it
+    // added; a failed save adds none.
+    int postDueSubscriptions(const QDate &today);
+    // The expense sheet with Repeats every month on: saves the expense and a subscription from
+    // it (plus any catch-up charges up to today) in one save, through the same decision path
+    // as addExpense.
+    bool addRepeatingExpense(const QString &amountText, const QDate &date, const QString &category,
+                             const QStringList &tags, const QString &name, const QDate &today);
+    SubscriptionsScreen subscriptionsScreen(const QDate &today) const;
+    // row counts as subscriptionsScreen orders them.
+    std::optional<SubscriptionForm> subscriptionForm(int row) const;
+    // A new one charges first on the billing day's next date counting today, and posts at once
+    // when that is today. An edit keeps the last charged month.
+    bool saveSubscription(const SubscriptionEntry &entry, const QDate &today);
+    // Removes the subscription; its past charges stay in Expenses.
+    bool cancelSubscription(int row);
+    // Cancels the active subscription the shown expense is a charge of.
+    bool cancelSubscriptionForExpense(int shownExpenseRow);
+
 private:
+    // Subscription indices in the order subscriptionsScreen shows them.
+    QVector<qsizetype> shownSubscriptionOrder() const;
+    bool removeSubscriptionAndShow(qsizetype index);
     // A successful action shows successMessage, in error style when it carries a warning.
     bool commitAndShow(bool succeeded, const QString &error, const QString &successMessage,
                        bool successIsWarning = false);

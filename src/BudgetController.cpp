@@ -108,6 +108,28 @@ namespace {
 const QString kDiningPlusExpenseName = QStringLiteral("Dining Plus");
 const QString kMealPlanCategory = QStringLiteral("Meal plan");
 constexpr int kDiningRecentCount = 10;
+const QString kSubscriptionCancelled = QStringLiteral("%1 cancelled. Past charges stay in Expenses.");
+
+// The subscription an expense is a charge of: the one named like it, ignoring case (active names
+// are unique that way), or -1.
+qsizetype subscriptionChargedBy(const BudgetModel &model, const Expense &expense) {
+    if (expense.name.isEmpty()) return -1;
+    for (qsizetype i = 0; i < model.subscriptions().size(); ++i)
+        if (model.subscriptions().at(i).name.compare(expense.name, Qt::CaseInsensitive) == 0) return i;
+    return -1;
+}
+
+// Charges the subscription at index for every month due on or before today. Returns how many
+// charges it added, or nothing with the reason in *error.
+std::optional<int> chargeDue(BudgetModel &model, qsizetype index, const QDate &today,
+                             QString *error) {
+    int added = 0;
+    while (nextSubscriptionCharge(model.subscriptions().at(index)) <= today) {
+        if (!model.chargeSubscription(index, error)) return std::nullopt;
+        ++added;
+    }
+    return added;
+}
 
 // The display's entry types mirror the Model's kinds one to one.
 static_assert(static_cast<int>(DiningEntryType::Purchase) == static_cast<int>(DiningEntryKind::Purchase) &&
@@ -277,7 +299,9 @@ void BudgetController::setDisplay(BudgetDisplay *display) {
 
 void BudgetController::setStore(BudgetStore *store) { store_ = store; }
 
-bool BudgetController::loadSaved() {
+bool BudgetController::loadSaved() { return loadSaved(QDate::currentDate()); }
+
+bool BudgetController::loadSaved(const QDate &today) {
     // The pending indices point into the model this load replaces.
     pending_.reset();
     pendingDelete_.reset();
@@ -293,6 +317,7 @@ bool BudgetController::loadSaved() {
     if (display_) {
         display_->showScreen(screen());
     }
+    postDueSubscriptions(today);
     return true;
 }
 
@@ -583,8 +608,10 @@ std::optional<ExpenseForm> BudgetController::expenseForm(int shownRow) const {
     const auto order = shownExpenseOrder();
     if (shownRow < 0 || shownRow >= order.size()) return std::nullopt;
     const Expense &expense = model_.expenses().at(order.at(shownRow));
+    const qsizetype subscription = subscriptionChargedBy(model_, expense);
     return ExpenseForm{expense.amountCents.toDollarsString(), expense.date, expense.category,
-                       expense.tags, expense.name, expense.note};
+                       expense.tags, expense.name, expense.note,
+                       subscription >= 0 ? model_.subscriptions().at(subscription).name : QString()};
 }
 
 bool BudgetController::updateExpense(int shownRow, const QString &amountText, const QDate &date,
@@ -1871,3 +1898,165 @@ bool BudgetController::setDiningCardHidden(bool hidden) {
 }
 
 bool BudgetController::diningCardHidden() const { return model_.diningCardHidden(); }
+
+int BudgetController::postDueSubscriptions(const QDate &today) {
+    // The waiting question holds a copy of the model; posting now would make its answer stale.
+    if (pendingDecision_) return 0;
+    BudgetModel next = model_;
+    int added = 0;
+    QString error;
+    for (qsizetype i = 0; i < next.subscriptions().size(); ++i) {
+        const std::optional<int> charged = chargeDue(next, i, today, &error);
+        if (!charged) {
+            if (display_) display_->showMessage(error, true);
+            return 0;
+        }
+        added += *charged;
+    }
+    if (added == 0) return 0;
+    // Saved before it is kept, so charges that could not be saved are posted again next time
+    // instead of living only in memory.
+    if (store_ && !store_->save(next, &error)) {
+        if (display_)
+            display_->showMessage(QStringLiteral("Subscription charges were not added: ") + error, true);
+        return 0;
+    }
+    model_ = std::move(next);
+    if (display_) {
+        const Expense &last = model_.expenses().back();
+        display_->showScreen(screen());
+        display_->showMessage(added == 1 ? QStringLiteral("Added your %1 charge for %2.")
+                                               .arg(last.name, weekdayDate(last.date))
+                                         : QStringLiteral("Added %1 subscription charges.").arg(added),
+                              false);
+    }
+    return added;
+}
+
+bool BudgetController::addRepeatingExpense(const QString &amountText, const QDate &date,
+                                           const QString &category, const QStringList &tags,
+                                           const QString &name, const QDate &today) {
+    if (name.trimmed().isEmpty())
+        return commitAndShow(false, QStringLiteral("Name the expense to repeat it every month."), {});
+    QString error;
+    const std::optional<qint64> cents =
+        BudgetModel::parseWholeCents(amountText, QStringLiteral("Amount"), &error);
+    if (!cents) return commitAndShow(false, error, {});
+    BudgetModel next = model_;
+    if (!next.addExpense(amountText, date, category, tags, name, QString(), &error))
+        return commitAndShow(false, error, {});
+    const qsizetype expenseIndex = next.expenses().size() - 1;
+    // The expense is this month's charge, so the subscription starts as charged for its month.
+    Subscription s;
+    s.name = name;
+    s.amountCents = *cents;
+    s.category = category;
+    s.billingDay = date.day();
+    s.lastChargedMonth = QDate(date.year(), date.month(), 1);
+    if (!next.addSubscription(s, &error) ||
+        !chargeDue(next, next.subscriptions().size() - 1, today, &error))
+        return commitAndShow(false, error, {});
+    const QString message = QStringLiteral("Expense saved. %1 now repeats every month.")
+                                .arg(next.subscriptions().constLast().name);
+    return saveExpenseChange(std::move(next), expenseIndex, message);
+}
+
+QVector<qsizetype> BudgetController::shownSubscriptionOrder() const {
+    const QVector<Subscription> &subscriptions = model_.subscriptions();
+    QVector<qsizetype> order(subscriptions.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&subscriptions](qsizetype a, qsizetype b) {
+        const QDate nextA = nextSubscriptionCharge(subscriptions.at(a));
+        const QDate nextB = nextSubscriptionCharge(subscriptions.at(b));
+        if (nextA != nextB) return nextA < nextB;
+        return subscriptions.at(a).name.compare(subscriptions.at(b).name, Qt::CaseInsensitive) < 0;
+    });
+    return order;
+}
+
+SubscriptionsScreen BudgetController::subscriptionsScreen(const QDate &today) const {
+    SubscriptionsScreen screen;
+    for (qsizetype index : shownSubscriptionOrder()) {
+        const Subscription &s = model_.subscriptions().at(index);
+        // A charge still waiting to be posted is due now, so it shows as today.
+        const QDate next = std::max(nextSubscriptionCharge(s), today);
+        const qint64 days = today.daysTo(next);
+        SubscriptionRow row;
+        row.name = s.name;
+        row.amount = formatMoney(DecimalCents(s.amountCents));
+        row.category = s.category.isEmpty() ? QStringLiteral("Uncategorized") : s.category;
+        row.nextCharge = days == 0   ? QStringLiteral("Next charge today")
+                         : days == 1 ? QStringLiteral("Next charge tomorrow")
+                                     : QStringLiteral("Next charge ") + weekdayDate(next);
+        screen.rows.append(row);
+    }
+    if (screen.rows.isEmpty()) return screen;
+    const DecimalCents monthly(model_.subscriptionsMonthlyCents());
+    // Added up in DecimalCents, which does not overflow where twelve qint64 months could.
+    DecimalCents yearly;
+    for (int month = 0; month < 12; ++month) yearly = yearly + monthly;
+    screen.monthlyTotal = formatMoney(monthly) + QStringLiteral(" a month");
+    screen.yearlyTotal = formatMoney(yearly) + QStringLiteral(" a year");
+    return screen;
+}
+
+std::optional<SubscriptionForm> BudgetController::subscriptionForm(int row) const {
+    const QVector<qsizetype> order = shownSubscriptionOrder();
+    if (row < 0 || row >= order.size()) return std::nullopt;
+    const Subscription &s = model_.subscriptions().at(order.at(row));
+    return SubscriptionForm{s.name, plainDollars(s.amountCents), s.category,
+                            QString::number(s.billingDay)};
+}
+
+bool BudgetController::saveSubscription(const SubscriptionEntry &entry, const QDate &today) {
+    QString error;
+    const std::optional<qint64> cents =
+        BudgetModel::parseWholeCents(entry.amountText, QStringLiteral("Amount"), &error);
+    if (!cents) return commitAndShow(false, error, {});
+    Subscription s;
+    s.name = entry.name;
+    s.amountCents = *cents;
+    s.category = entry.category;
+    // Text that is not a number reads as 0, which the Model refuses as a day.
+    s.billingDay = entry.billingDayText.trimmed().toInt();
+    BudgetModel next = model_;
+    if (entry.editing >= 0) {
+        const QVector<qsizetype> order = shownSubscriptionOrder();
+        const qsizetype index = entry.editing < order.size() ? order.at(entry.editing) : -1;
+        if (index >= 0) s.lastChargedMonth = model_.subscriptions().at(index).lastChargedMonth;
+        const bool replaced = next.replaceSubscription(index, s, &error);
+        if (replaced) model_ = std::move(next);
+        return commitAndShow(replaced, error,
+                             replaced ? QStringLiteral("%1 updated.").arg(model_.subscriptions().at(index).name)
+                                      : QString());
+    }
+    s.lastChargedMonth = subscriptionStartMonth(s.billingDay, today);
+    if (!next.addSubscription(s, &error) ||
+        !chargeDue(next, next.subscriptions().size() - 1, today, &error))
+        return commitAndShow(false, error, {});
+    model_ = std::move(next);
+    return commitAndShow(true, {}, QStringLiteral("%1 added.").arg(model_.subscriptions().constLast().name));
+}
+
+bool BudgetController::removeSubscriptionAndShow(qsizetype index) {
+    const QVector<Subscription> &subscriptions = model_.subscriptions();
+    const QString name = index >= 0 && index < subscriptions.size() ? subscriptions.at(index).name
+                                                                    : QString();
+    QString error;
+    const bool removed = model_.removeSubscription(index, &error);
+    return commitAndShow(removed, error, kSubscriptionCancelled.arg(name));
+}
+
+bool BudgetController::cancelSubscription(int row) {
+    const QVector<qsizetype> order = shownSubscriptionOrder();
+    return removeSubscriptionAndShow(row >= 0 && row < order.size() ? order.at(row) : -1);
+}
+
+bool BudgetController::cancelSubscriptionForExpense(int shownExpenseRow) {
+    const QVector<qsizetype> order = shownExpenseOrder();
+    const qsizetype index =
+        shownExpenseRow >= 0 && shownExpenseRow < order.size()
+            ? subscriptionChargedBy(model_, model_.expenses().at(order.at(shownExpenseRow)))
+            : -1;
+    return removeSubscriptionAndShow(index);
+}

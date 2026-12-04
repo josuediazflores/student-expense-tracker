@@ -170,6 +170,31 @@ bool ensureDiningTables(QSqlDatabase &db, QString *error) {
                error);
 }
 
+// Monthly subscriptions, added the same way: no version bump, so older builds can still open
+// and save the file and leave these rows alone. No CHECKs: the Model rejects bad rows on load.
+bool ensureSubscriptionsTable(QSqlDatabase &db, QString *error) {
+    return run(db,
+               QStringLiteral("CREATE TABLE IF NOT EXISTS subscriptions("
+                              "position INTEGER PRIMARY KEY,"
+                              " name TEXT NOT NULL,"
+                              " amount_cents INTEGER NOT NULL,"
+                              " category TEXT NOT NULL DEFAULT '',"
+                              " billing_day INTEGER NOT NULL,"
+                              " last_charged_month TEXT NOT NULL)"),
+               error);
+}
+
+std::optional<bool> hasSubscriptionsTable(QSqlDatabase &db, QString *error) {
+    QSqlQuery query(db);
+    if (!query.exec(QStringLiteral("SELECT COUNT(*) FROM sqlite_master"
+                                   " WHERE type = 'table' AND name = 'subscriptions'")) ||
+        !query.next()) {
+        fail(error, query.lastError().text());
+        return std::nullopt;
+    }
+    return query.value(0).toInt() > 0;
+}
+
 // The first free backup name: the plain one, else one stamped with the time, else that
 // with a counter, so an existing file (even an empty one from a crash) is never replaced.
 QString freeBackupName(const QString &databasePath, int version) {
@@ -632,6 +657,54 @@ bool writeDining(QSqlDatabase &db, const BudgetModel &model, QString *error) {
     return setting.exec() || fail(error, setting.lastError().text());
 }
 
+bool readSubscriptions(QSqlDatabase &db, BudgetModel &model, QString *error) {
+    QSqlQuery query(db);
+    if (!query.exec(QStringLiteral("SELECT name, amount_cents, category, billing_day,"
+                                   " last_charged_month FROM subscriptions ORDER BY position")))
+        return fail(error, query.lastError().text());
+    for (int row = 1; query.next(); ++row) {
+        const QString rejected =
+            QStringLiteral("The saved subscriptions were rejected. Subscription %1: ").arg(row);
+        // A REAL here would be silently truncated by toLongLong, so only integers pass.
+        if (query.value(1).typeId() != QMetaType::LongLong ||
+            query.value(3).typeId() != QMetaType::LongLong)
+            return fail(error, rejected + QStringLiteral("its amount or day is not a whole number."));
+        Subscription s;
+        s.name = query.value(0).toString();
+        s.amountCents = query.value(1).toLongLong();
+        s.category = query.value(2).toString();
+        s.billingDay = query.value(3).toInt();
+        s.lastChargedMonth = parseDate(query.value(4));
+        QString modelError;
+        if (!model.addSubscription(s, &modelError)) return fail(error, rejected + modelError);
+    }
+    return !query.lastError().isValid() || fail(error, query.lastError().text());
+}
+
+bool writeSubscriptions(QSqlDatabase &db, const BudgetModel &model, QString *error) {
+    if (!run(db, QStringLiteral("DELETE FROM subscriptions"), error)) return false;
+    QSqlQuery insert(db);
+    if (!insert.prepare(QStringLiteral(
+            "INSERT INTO subscriptions(position, name, amount_cents, category, billing_day,"
+            " last_charged_month) VALUES(?, ?, ?, ?, ?, ?)")))
+        return fail(error, insert.lastError().text());
+    for (qsizetype i = 0; i < model.subscriptions().size(); ++i) {
+        const Subscription &s = model.subscriptions().at(i);
+        const std::optional<QString> month = dateText(s.lastChargedMonth);
+        if (!month)
+            return fail(error, QStringLiteral("A subscription's month cannot be saved as yyyy-MM-dd."));
+        insert.bindValue(0, static_cast<qint64>(i));
+        insert.bindValue(1, s.name);
+        insert.bindValue(2, s.amountCents);
+        // Qt binds a null QString as SQL NULL, which the NOT NULL column refuses.
+        insert.bindValue(3, s.category.isNull() ? QStringLiteral("") : s.category);
+        insert.bindValue(4, s.billingDay);
+        insert.bindValue(5, *month);
+        if (!insert.exec()) return fail(error, insert.lastError().text());
+    }
+    return true;
+}
+
 // Every save drops the old key: once folded into the plan it would only fold again.
 bool deleteOldMonthlyBudget(QSqlDatabase &db, QString *error) {
     QSqlQuery setting(db);
@@ -691,12 +764,13 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
     std::optional<qint64> oldMonthlyBudget;
     const auto replay = [&] {
         return ensureIncomeTables(db, error) && ensureDiningTables(db, error) &&
-               readBudgets(db, saved, error) &&
+               ensureSubscriptionsTable(db, error) && readBudgets(db, saved, error) &&
                readExpenses(db, saved, error) &&
                readOldMonthlyBudget(db, oldMonthlyBudget, error) &&
                readIncomePlan(db, saved, oldMonthlyBudget, error) &&
                readCategoryRules(db, saved, error) &&
-               readDisabledBuiltInRules(db, saved, error) && readDining(db, saved, error);
+               readDisabledBuiltInRules(db, saved, error) && readDining(db, saved, error) &&
+               readSubscriptions(db, saved, error);
     };
     bool replayed = false;
     if (*version == 0) {
@@ -709,7 +783,11 @@ bool BudgetStore::load(BudgetModel &model, QString *error) {
             return upgradeSchema(db, from, error) && replay();
         });
     } else if (*version == kSchemaVersion) {
-        replayed = replay();
+        // A file saved before subscriptions existed gets the table without a version bump, so
+        // it is copied first, once: the table's presence marks that the copy was made.
+        const std::optional<bool> hasSubscriptions = hasSubscriptionsTable(db, error);
+        if (!hasSubscriptions) return false;
+        replayed = (*hasSubscriptions || backUpBeforeUpgrade(db, kSchemaVersion, error)) && replay();
     } else {
         return fail(error, QStringLiteral("Saved data is from a newer version."));
     }
@@ -734,7 +812,7 @@ bool BudgetStore::save(const BudgetModel &model, QString *error) {
                writeExpenses(db, model.expenses(), error) &&
                writeIncomePlan(db, model.incomePlan(), error) &&
                writeCategoryRules(db, model, error) && writeDining(db, model, error) &&
-               deleteOldMonthlyBudget(db, error);
+               writeSubscriptions(db, model, error) && deleteOldMonthlyBudget(db, error);
     });
     if (saved && error) error->clear();
     return saved;

@@ -3,6 +3,7 @@
 #include "CategoryRules.h"
 #include "DecimalCents.h"
 #include "DiningPoints.h"
+#include "Subscriptions.h"
 
 #include <QDate>
 #include <QString>
@@ -172,6 +173,21 @@ public:
     bool diningCardHidden() const { return diningCardHidden_; }
     void setDiningCardHidden(bool hidden) { diningCardHidden_ = hidden; }
 
+    // Monthly subscriptions in the order added, name and category stored trimmed.
+    const QVector<Subscription> &subscriptions() const { return subscriptions_; }
+    // Rejects an empty name, one over 60 characters, an amount of $0.00 or less, a day outside
+    // 1..31, a name another subscription has (ignoring case), a last charged month that is not
+    // a valid first day, and amounts adding up past qint64.
+    bool addSubscription(const Subscription &s, QString *error = nullptr);
+    // The same rules; its own name doesn't clash.
+    bool replaceSubscription(qsizetype index, const Subscription &s, QString *error = nullptr);
+    // Expenses, including its past charges, stay as they are.
+    bool removeSubscription(qsizetype index, QString *error = nullptr);
+    // Appends the next charge as an expense (name, amount, category, no tags, no note) dated
+    // nextSubscriptionCharge(s), and moves lastChargedMonth one month on. The only way the month moves.
+    bool chargeSubscription(qsizetype index, QString *error = nullptr);
+    qint64 subscriptionsMonthlyCents() const;
+
 private:
     // The rules every budget must pass; otherBudgetsCents is the total it is added to.
     static bool checkBudget(const Budget &budget, qint64 otherBudgetsCents, QString *error);
@@ -188,4 +204,5 @@ private:
     QVector<DiningQuarter> diningQuarters_;
     QVector<DiningEntry> diningEntries_;
     bool diningCardHidden_ = false;
+    QVector<Subscription> subscriptions_;
 };

@@ -204,28 +204,42 @@ PaceGraph paceOf(const BudgetModel &model, const QDate &today) {
     return pace;
 }
 
-// Bills due from today through kUpcomingDays later, soonest first, then the bills with no due day.
+// Bills and subscription charges due from today through kUpcomingDays later, soonest first,
+// then the bills with no due day.
 QVector<UpcomingBillRow> upcomingOf(const BudgetModel &model, const QDate &today) {
     QVector<UpcomingBillRow> dated;
     QVector<UpcomingBillRow> undated;
-    if (!model.incomePlan()) return dated;
-    for (const FixedBill &bill : model.incomePlan()->bills) {
-        UpcomingBillRow row;
-        row.name = bill.name;
-        row.amount = formatMoney(DecimalCents(bill.amountCents));
-        if (!bill.dueDay) {
-            row.due = QStringLiteral("Monthly, no due date set");
-            undated.append(row);
-            continue;
-        }
-        row.dueDate = nextDueDate(*bill.dueDay, today);
+    // Adds a row due on dueDate when it falls inside the window.
+    const auto addDated = [&](UpcomingBillRow row, const QDate &dueDate) {
+        row.dueDate = dueDate;
         const qint64 days = today.daysTo(row.dueDate);
-        if (days > kUpcomingDays) continue;
+        if (days > kUpcomingDays) return;
         row.due = days == 0   ? QStringLiteral("Due today")
                   : days == 1 ? QStringLiteral("Due tomorrow")
                               : QStringLiteral("Due ") +
                                     usEnglish().toString(row.dueDate, QStringLiteral("ddd, MMM d"));
         dated.append(row);
+    };
+    if (model.incomePlan()) {
+        for (const FixedBill &bill : model.incomePlan()->bills) {
+            UpcomingBillRow row;
+            row.name = bill.name;
+            row.amount = formatMoney(DecimalCents(bill.amountCents));
+            if (bill.dueDay) {
+                addDated(row, nextDueDate(*bill.dueDay, today));
+                continue;
+            }
+            row.due = QStringLiteral("Monthly, no due date set");
+            undated.append(row);
+        }
+    }
+    for (const Subscription &s : model.subscriptions()) {
+        UpcomingBillRow row;
+        row.name = s.name;
+        row.amount = formatMoney(DecimalCents(s.amountCents));
+        row.subscription = true;
+        // A charge still waiting to be posted is due now, so it shows as today.
+        addDated(row, std::max(nextSubscriptionCharge(s), today));
     }
     std::stable_sort(dated.begin(), dated.end(), [](const UpcomingBillRow &a, const UpcomingBillRow &b) {
         return a.dueDate < b.dueDate;
@@ -264,6 +278,7 @@ HomeScreen BudgetController::homeScreen(const QDate &today) const {
     home.upcoming = upcomingOf(model_, today);
     home.upcomingDays = kUpcomingDays + 1;
     home.hasBills = model_.incomePlan() && !model_.incomePlan()->bills.isEmpty();
+    home.hasSubscriptions = !model_.subscriptions().isEmpty();
 
     // Recent: the Transactions page's rows, minus anything dated after today.
     TransactionFilter untilToday;

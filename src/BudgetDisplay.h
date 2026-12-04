@@ -57,6 +57,7 @@ struct ExpenseForm {
     QStringList tags;
     QString name;  // empty when the expense has no name
     QString note;
+    QString subscriptionName;  // the active subscription this expense is a charge of; empty when none
 };
 
 struct ExpenseRow {
@@ -402,6 +403,7 @@ struct UpcomingBillRow {
     QString amount;  // "$650.00"
     QString due;     // "Due today", "Due tomorrow", "Due Fri, Dec 5", or "Monthly, no due date set"
     QDate dueDate;   // invalid without a due day
+    bool subscription = false;  // a subscription's next charge rather than a bill
 };
 
 // Home's burn-up graph for the calendar month that holds today.
@@ -523,4 +525,36 @@ struct HomeScreen {
     QVector<TransactionRow> recent;          // at most 5, newest first, none dated after today
     QVector<BudgetMonthRow> closestBudgets;  // at most 3 of this month's, closest to limit first
     DiningCard dining;
+    bool hasSubscriptions = false;
+};
+
+// One active subscription on the Budgets tab's Subscriptions card.
+struct SubscriptionRow {
+    QString name;
+    QString amount;      // "$15.49"
+    QString category;    // "Subscriptions"; "Uncategorized" when empty
+    QString nextCharge;  // "Next charge today" | "Next charge tomorrow" | "Next charge Fri, Dec 5"
+};
+
+struct SubscriptionsScreen {
+    QVector<SubscriptionRow> rows;  // soonest next charge first, then name A–Z
+    QString monthlyTotal;           // "$27.48 a month"; empty without subscriptions
+    QString yearlyTotal;            // "$329.76 a year"; empty without subscriptions
+};
+
+// A subscription's values for the edit sheet.
+struct SubscriptionForm {
+    QString name;
+    QString amount;      // plain dollars such as "15.49"
+    QString category;
+    QString billingDay;  // "5"
+};
+
+// What the subscription sheet sends, exactly as typed. editing is the card's row, else -1.
+struct SubscriptionEntry {
+    int editing = -1;
+    QString name;
+    QString amountText;
+    QString category;
+    QString billingDayText;
 };
