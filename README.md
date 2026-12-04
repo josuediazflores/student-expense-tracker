@@ -95,3 +95,14 @@ The layers follow strict MVC:
 - The controller mediates between them and updates the view through `BudgetDisplay`.
 
 CMake builds the model and controller as libraries that do not link Qt Widgets, and `CheckLayering.cmake` fails the `layering` test if a source file includes a header it should not, such as a Widgets header in the model or `BudgetModel.h` in the view.
+
+## Run the end-to-end tests
+
+The end-to-end tests open the real window on a temporary database and click through the main flows, offscreen.
+
+```sh
+cd build
+ctest -R e2e_tests --output-on-failure
+```
+
+CI runs them with the other tests.

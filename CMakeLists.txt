@@ -103,3 +103,28 @@ target_sources(budget_controller PRIVATE src/HomeScreen.cpp)
 target_sources(budget_model PRIVATE src/Subscriptions.cpp src/CsvImport.cpp)
 target_sources(budget_controller PRIVATE src/BudgetAlerts.cpp)
 target_sources(app PRIVATE src/view/AlertBanner.cpp)
+
+if(BUILD_TESTING)
+    # End-to-end tests open the real main window in-process, so they compile every source of
+    # the app target except main.cpp (which would add a second main()).
+    find_package(Qt6 COMPONENTS Test REQUIRED)
+    file(GLOB E2E_SOURCES CONFIGURE_DEPENDS tests/e2e/*.cpp)
+    if(E2E_SOURCES)
+        add_executable(e2e_tests ${E2E_SOURCES})
+        target_link_libraries(e2e_tests PRIVATE budget_controller budget_charts Qt6::Widgets Qt6::Test)
+        target_include_directories(e2e_tests PRIVATE src src/view tests)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+            target_link_libraries(e2e_tests PRIVATE "${APPKIT_FRAMEWORK}")
+        endif()
+        # Later lines of this file keep adding sources to app, so read its list once the whole
+        # file has been processed.
+        function(e2e_add_app_sources)
+            get_target_property(app_sources app SOURCES)
+            list(FILTER app_sources EXCLUDE REGEX "(^|/)main\\.cpp$")
+            target_sources(e2e_tests PRIVATE ${app_sources})
+        endfunction()
+        cmake_language(DEFER CALL e2e_add_app_sources)
+        add_test(NAME e2e_tests COMMAND e2e_tests)
+        set_tests_properties(e2e_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+endif()
