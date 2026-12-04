@@ -443,6 +443,7 @@ struct DiningChart {
 // Everything the Dining page shows for one day, for the current quarter.
 struct DiningScreen {
     bool hasQuarter = false;
+    QDate start, end;       // the shown quarter's dates; invalid without a quarter
     QString title;          // "Winter 2027 · Preferred"
     QString pointsHeading;  // "Points left · Thu, Dec 3"
     QString pointsLeft;     // "1,204.50"

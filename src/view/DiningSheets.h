@@ -78,6 +78,7 @@ private:
 
     Sheet balance_;
     QLineEdit *balanceAmount_;
+    QDateEdit *balanceDate_;
     QLabel *balanceLogged_;
     WalletPills balanceWallet_;
     QString residentBalance_;

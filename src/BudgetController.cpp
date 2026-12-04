@@ -79,7 +79,8 @@ std::optional<qsizetype> currentDiningQuarter(const QVector<DiningQuarter> &quar
         if (q.end < today && (!ended || q.end > quarters.at(*ended).end)) ended = i;
         if (q.start > today && (!upcoming || q.start < quarters.at(*upcoming).start)) upcoming = i;
     }
-    return ended ? ended : upcoming;
+    // An upcoming quarter beats an ended one, so a student who set up Winter sees it during the break.
+    return upcoming ? upcoming : ended;
 }
 
 BudgetStatus budgetStatusOf(DiningStatus status) {
@@ -1580,6 +1581,8 @@ DiningScreen BudgetController::diningScreen(const QDate &today) const {
     const bool ended = today > q.end;
 
     screen.hasQuarter = true;
+    screen.start = q.start;
+    screen.end = q.end;
     screen.title = q.name + kHeadingSeparator + q.plan;
     screen.pointsHeading = QStringLiteral("Points left") + kHeadingSeparator + weekdayDate(today);
     screen.pointsLeft = points(pace.balanceCents);
@@ -1590,23 +1593,29 @@ DiningScreen BudgetController::diningScreen(const QDate &today) const {
         screen.safePace = QStringLiteral("%1 starts %2.").arg(q.name, weekdayDate(q.start));
     else if (ended)
         screen.safePace = QStringLiteral("%1 ended %2.").arg(q.name, monthDay(q.end));
+    else if (today.daysTo(q.end) + 1 < kDaysPerWeek)
+        screen.safePace = QStringLiteral("That's %1 a day until finals end %2.")
+                              .arg(points(pace.safePerDayCents), monthDay(q.end));
     else
         screen.safePace = QStringLiteral("That's %1 a day, or %2 a week, until finals end %3.")
                               .arg(points(pace.safePerDayCents),
                                    points(pace.safePerDayCents * kDaysPerWeek), monthDay(q.end));
     if (q.setAsideCents > 0)
         screen.setAside = QStringLiteral("%1 kept for later").arg(points(q.setAsideCents));
-    if (started) {
-        screen.yourPace = pace.yourPerDayCents
-                              ? QStringLiteral("You're using %1 a day").arg(points(*pace.yourPerDayCents))
-                              : QStringLiteral("Your pace shows after %1 days.").arg(kDiningPaceWarmupDays);
+    // After the end there is no pace to show: the page keeps the points left, the heads-up and the next quarter.
+    if (!ended) {
+        if (started) {
+            screen.yourPace = pace.yourPerDayCents
+                                  ? QStringLiteral("You're using %1 a day").arg(points(*pace.yourPerDayCents))
+                                  : QStringLiteral("Your pace shows after %1 days.").arg(kDiningPaceWarmupDays);
+        }
+        if (pace.runsOutOn)
+            screen.projection = QStringLiteral("At this pace you'll run out around %1")
+                                    .arg(weekdayDate(*pace.runsOutOn));
+        else if (pace.projectedEndCents)
+            screen.projection = QStringLiteral("At this pace you'll end with %1")
+                                    .arg(pointCount(wholePoints(*pace.projectedEndCents)));
     }
-    if (pace.runsOutOn)
-        screen.projection = QStringLiteral("At this pace you'll run out around %1")
-                                .arg(weekdayDate(*pace.runsOutOn));
-    else if (pace.projectedEndCents)
-        screen.projection = QStringLiteral("At this pace you'll end with %1")
-                                .arg(pointCount(wholePoints(*pace.projectedEndCents)));
 
     const qint64 lost = wholePoints(pace.pointsLostCents);
     if (lost >= 1 && today >= q.end.addDays(1 - kDiningHeadsUpDays)) {

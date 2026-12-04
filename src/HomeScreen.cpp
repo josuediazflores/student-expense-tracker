@@ -47,6 +47,8 @@ DiningCard diningCardOf(const BudgetModel &model, const QDate &today) {
         card.line = QStringLiteral("Starts %1").arg(weekdayDate(q.start));
     else if (today > q.end)
         card.line = QStringLiteral("%1 ended %2").arg(q.name, monthDay(q.end));
+    else if (today.daysTo(q.end) + 1 < kDaysPerWeek)
+        card.line = QStringLiteral("%1 a day until %2").arg(points(pace.safePerDayCents), monthDay(q.end));
     else
         card.line = QStringLiteral("%1 a week until %2")
                         .arg(points(pace.safePerDayCents * kDaysPerWeek), monthDay(q.end));

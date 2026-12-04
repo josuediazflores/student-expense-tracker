@@ -193,11 +193,13 @@ void DiningSheets::showPlans(const DiningSetupForm &form) {
         pill->setChecked(option.plan == form.plan);
         plans_->addButton(pill);
         // Picking a plan fills its points and, when it has one, its term; Custom empties the
-        // points and leaves the typed name and dates alone.
+        // points and leaves the typed name and dates alone. Editing a quarter only ever changes
+        // the points, and Custom keeps the ones typed, so a plan change never moves its dates.
         connect(pill, &QPushButton::clicked, this, [this, option] {
+            const bool editing = setupEditing_ >= 0;
             plan_ = option.plan;
-            points_->setText(option.points);
-            if (option.name.isEmpty()) return;
+            if (!(editing && option.points.isEmpty())) points_->setText(option.points);
+            if (editing || option.name.isEmpty()) return;
             name_->setText(option.name);
             start_->setDate(option.start);
             end_->setDate(option.end);
@@ -235,6 +237,8 @@ QWidget *DiningSheets::makeBalanceForm() {
 
     balanceAmount_ = makeField(QStringLiteral("diningBalanceAmount"), QStringLiteral("0.00"));
     addLabeled(layout, QStringLiteral("What does your wallet say?"), balanceAmount_);
+    balanceDate_ = makeDateField(QStringLiteral("diningBalanceDate"), QDate::currentDate());
+    addLabeled(layout, QStringLiteral("Date"), balanceDate_);
     balanceLogged_ = makeHint({});
     balanceLogged_->setObjectName(QStringLiteral("diningBalanceLogged"));
     layout->addWidget(balanceLogged_);
@@ -248,7 +252,7 @@ QWidget *DiningSheets::makeBalanceForm() {
     layout->addWidget(saveButton);
     const auto saveBalance = [this] {
         save(balance_, balanceAmount_, false, [this] {
-            return controller_.updateDiningBalance(balanceAmount_->text(), QDate::currentDate(),
+            return controller_.updateDiningBalance(balanceAmount_->text(), balanceDate_->date(),
                                                    balanceWallet_.diningPlus->isChecked());
         });
     };
@@ -264,7 +268,10 @@ void DiningSheets::showLoggedBalance() {
 
 void DiningSheets::openBalance(QWidget *source) {
     if (balance_.sheet->isVisible()) return;
-    const DiningScreen screen = controller_.diningScreen(QDate::currentDate());
+    const QDate today = QDate::currentDate();
+    const DiningScreen screen = controller_.diningScreen(today);
+    // After the quarter ended, the wallet reading belongs on its last day.
+    balanceDate_->setDate(screen.hasQuarter && today > screen.end ? screen.end : today);
     residentBalance_ = screen.pointsLeft;
     diningPlusBalance_ = screen.diningPlus;
     balanceAmount_->clear();
