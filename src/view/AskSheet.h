@@ -60,6 +60,7 @@ private:
     void paintCard();
     void coverParentWindow();
     void arrangeChoices();
+    void moveChoices(bool intoScroll);
     void positionCard();
     QRect cardRect() const;
     int cardHeightFor(int width) const;
@@ -70,6 +71,8 @@ private:
     QLabel *title_;
     QLabel *message_;
     QLabel *detail_;
+    QVBoxLayout *cardLayout_;
+    QVBoxLayout *bodyLayout_;
     QVBoxLayout *content_;
     QBoxLayout *choiceLayout_;
     QVector<Choice> choices_;
@@ -84,5 +87,6 @@ private:
     bool animated_ = false;
     bool closing_ = false;
     bool stacked_ = false;
+    bool choicesScroll_ = false;  // the choices sit in the scroll area under the question
     int arrangedChoices_ = 0;
 };

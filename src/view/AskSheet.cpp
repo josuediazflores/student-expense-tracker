@@ -10,6 +10,8 @@
 #include <QPushButton>
 #include <QScrollArea>
 
+#include <algorithm>
+
 namespace {
 constexpr int kInset = 14;           // from the window's sides and bottom
 constexpr int kMaxCardWidth = 460;
@@ -48,9 +50,11 @@ AskSheet::AskSheet(QWidget *parent, const QString &title, const QString &message
     card_->setObjectName(QStringLiteral("askSheetCard"));
     card_->installEventFilter(this);
 
-    // The question scrolls when it is taller than the window, so the choices stay in view.
+    // The question scrolls when it is taller than the window, so the choices stay in view. It
+    // may shrink to nothing: its scroll bars' minimum would otherwise squeeze the choices.
     scroll_ = new QScrollArea(card_);
     scroll_->setObjectName(QStringLiteral("askSheetScroll"));
+    scroll_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
     scroll_->setFrameShape(QFrame::NoFrame);
     scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll_->setWidgetResizable(true);
@@ -64,24 +68,25 @@ AskSheet::AskSheet(QWidget *parent, const QString &title, const QString &message
     title_ = makeText(body_, QStringLiteral("askSheetTitle"), title, 17, QFont::DemiBold);
     message_ = makeText(body_, QStringLiteral("askSheetMessage"), message, 13, QFont::Normal);
     detail_ = makeText(body_, QStringLiteral("askSheetDetail"), detail, 12, QFont::Normal);
-    auto *bodyLayout = new QVBoxLayout(body_);
-    bodyLayout->setContentsMargins(0, 0, 0, 0);
-    bodyLayout->setSpacing(6);
-    bodyLayout->addWidget(title_);
-    bodyLayout->addWidget(message_);
-    bodyLayout->addWidget(detail_);
+    bodyLayout_ = new QVBoxLayout(body_);
+    bodyLayout_->setContentsMargins(0, 0, 0, 0);
+    bodyLayout_->setSpacing(6);
+    bodyLayout_->addWidget(title_);
+    bodyLayout_->addWidget(message_);
+    bodyLayout_->addWidget(detail_);
     content_ = new QVBoxLayout;
     content_->setSpacing(6);
-    bodyLayout->addLayout(content_);
+    bodyLayout_->addLayout(content_);
     scroll_->setWidget(body_);
-    auto *layout = new QVBoxLayout(card_);
-    layout->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
-    layout->setSpacing(0);
-    layout->addWidget(scroll_, 1);
-    layout->addSpacing(kChoiceGap);
+    cardLayout_ = new QVBoxLayout(card_);
+    cardLayout_->setContentsMargins(kMargin, kMargin, kMargin, kMargin);
+    cardLayout_->setSpacing(0);
+    cardLayout_->addWidget(scroll_, 1);
     choiceLayout_ = new QBoxLayout(QBoxLayout::LeftToRight);
+    // The gap above travels with the choices when they move into the scroll area.
+    choiceLayout_->setContentsMargins(0, kChoiceGap, 0, 0);
     choiceLayout_->setSpacing(kChoiceSpacing);
-    layout->addLayout(choiceLayout_);
+    cardLayout_->addLayout(choiceLayout_);
 
     connect(&slide_, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
         progress_ = value.toReal();
@@ -201,11 +206,12 @@ QSize AskSheet::sizeHint() const {
 
 // The card's whole height at this width, with the question unscrolled.
 int AskSheet::cardHeightFor(int width) const {
-    QLayout *body = body_->layout();
     const int bodyWidth = width - 2 * kMargin;
-    const int bodyHeight = body->hasHeightForWidth() ? body->totalHeightForWidth(bodyWidth)
-                                                     : body->totalSizeHint().height();
-    return 2 * kMargin + bodyHeight + kChoiceGap + choiceLayout_->sizeHint().height();
+    const int bodyHeight = bodyLayout_->hasHeightForWidth() ? bodyLayout_->totalHeightForWidth(bodyWidth)
+                                                            : bodyLayout_->totalSizeHint().height();
+    // Choices that scroll are already part of the body.
+    const int choicesHeight = choicesScroll_ ? 0 : choiceLayout_->sizeHint().height();
+    return 2 * kMargin + bodyHeight + choicesHeight;
 }
 
 bool AskSheet::eventFilter(QObject *watched, QEvent *event) {
@@ -304,26 +310,48 @@ void AskSheet::coverParentWindow() {
 }
 
 // Two choices share a row with Cancel on the left; three, or two too wide for one row,
-// stack full width with Cancel last, as an iPhone action sheet does.
+// stack full width with Cancel last, as an iPhone action sheet does. When the window is too
+// short for even the choices alone, they move under the question so the whole card scrolls
+// instead of squeezing them together.
 void AskSheet::arrangeChoices() {
     const int room = qMin(kMaxCardWidth, width() - 2 * kInset) - 2 * kMargin;
     int rowWidth = kChoiceSpacing * (int(choices_.size()) - 1);
     for (const Choice &choice : choices_) rowWidth += choice.button->sizeHint().width();
     const bool stacked = choices_.size() > 2 || rowWidth > room;
-    if (stacked == stacked_ && arrangedChoices_ == choices_.size()) return;
-    stacked_ = stacked;
-    arrangedChoices_ = int(choices_.size());
-    for (const Choice &choice : choices_) choiceLayout_->removeWidget(choice.button);
-    choiceLayout_->setDirection(stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    const auto add = [this](bool cancel) {
-        for (const Choice &choice : choices_)
-            if ((choice.role == Role::Cancel) == cancel) choiceLayout_->addWidget(choice.button, 1);
-    };
-    add(!stacked);
-    add(stacked);
+    const bool restack = stacked != stacked_ || arrangedChoices_ != choices_.size();
+    if (restack) {
+        stacked_ = stacked;
+        arrangedChoices_ = int(choices_.size());
+        for (const Choice &choice : choices_) choiceLayout_->removeWidget(choice.button);
+        choiceLayout_->setDirection(stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        const auto add = [this](bool cancel) {
+            for (const Choice &choice : choices_)
+                if ((choice.role == Role::Cancel) == cancel) choiceLayout_->addWidget(choice.button, 1);
+        };
+        add(!stacked);
+        add(stacked);
+    }
+    const bool scroll = 2 * kMargin + choiceLayout_->sizeHint().height() > height() - 2 * kInset;
+    const bool move = scroll != choicesScroll_;
+    if (move) moveChoices(scroll);
+    if (!restack && !move) return;
     // Tab follows the order the choices are drawn in.
     for (int i = 1; i < choiceLayout_->count(); ++i)
         QWidget::setTabOrder(choiceLayout_->itemAt(i - 1)->widget(), choiceLayout_->itemAt(i)->widget());
+}
+
+// Moving a layout reparents its buttons, which hides them and drops the focus, so both are
+// given back.
+void AskSheet::moveChoices(bool intoScroll) {
+    QWidget *focused = focusWidget();
+    const bool focusedChoice = std::any_of(choices_.cbegin(), choices_.cend(),
+                                           [focused](const Choice &choice) { return choice.button == focused; });
+    (choicesScroll_ ? bodyLayout_ : cardLayout_)->removeItem(choiceLayout_);
+    (intoScroll ? bodyLayout_ : cardLayout_)->addLayout(choiceLayout_);
+    choicesScroll_ = intoScroll;
+    if (!isVisible()) return;
+    for (const Choice &choice : choices_) choice.button->show();
+    if (focusedChoice) focused->setFocus();
 }
 
 void AskSheet::positionCard() {
