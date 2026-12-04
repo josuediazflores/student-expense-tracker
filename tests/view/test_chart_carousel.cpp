@@ -167,6 +167,35 @@ TEST_CASE("Graph card: the shown graph fills the card and the others sit off to 
     CHECK_FALSE(onScreen(0));
 }
 
+TEST_CASE("Graph card: the viewport fits the visible graph after a slide") {
+    ChartCarousel carousel;
+    auto *shortGraph = new QWidget;
+    shortGraph->setMinimumHeight(150);
+    carousel.addChart("short", "Weekly", shortGraph);
+    auto *tallGraph = new QWidget;
+    tallGraph->setMinimumHeight(240);
+    carousel.addChart("tall", "Pace", tallGraph);
+    carousel.resize(390, 300);
+    carousel.show();
+    QApplication::processEvents();
+
+    auto *viewport = carousel.findChild<QWidget *>("chartCarouselViewport");
+    REQUIRE(viewport != nullptr);
+    CHECK(viewport->height() == 150);
+
+    carousel.next();
+    QApplication::processEvents();
+    CHECK(viewport->height() == 240);
+    waitMs(750);
+    CHECK(tallGraph->mapTo(viewport, QPoint()).x() == 0);
+
+    carousel.previous();
+    CHECK(viewport->height() == 240);
+    waitMs(750);
+    CHECK(viewport->height() == 150);
+    CHECK(shortGraph->mapTo(viewport, QPoint()).x() == 0);
+}
+
 TEST_CASE("Graph card: one dot per graph, and a dot jumps to its graph") {
     Card card;
     const auto dots = card.dots();

@@ -99,6 +99,8 @@ class RingChart : public QWidget {
 public:
     explicit RingChart(QWidget *parent = nullptr);
 
+    void setWideBand(bool wide) { wideBand_ = wide; update(); }
+
     // total <= 0 means the slices fill the whole ring.
     void setSlices(const QVector<RingSlice> &slices, double total = 0);
     void setCenter(const QString &label, const QString &amount);
@@ -119,6 +121,7 @@ public:
 
 signals:
     void sliceSelected(int index);
+    void selectionChanged(int index);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -132,6 +135,7 @@ private:
     double ringTotal() const;
     void updateDescription();
 
+    bool wideBand_ = false;
     QVector<RingSlice> slices_;
     double total_ = 0;
     QString centerLabel_;

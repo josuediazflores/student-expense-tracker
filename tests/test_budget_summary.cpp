@@ -315,19 +315,19 @@ TEST_CASE("screen: the title and which month it is") {
     BudgetMonthScreen screen = dec.screen();
     CHECK(screen.year == 2026);
     CHECK(screen.month == 12);
-    CHECK(screen.title == "December 2026 Budget");
+    CHECK(screen.title == "December 2026");
     CHECK(screen.isCurrent);
     CHECK_FALSE(screen.isPast);
     CHECK_FALSE(screen.isFuture);
 
     screen = dec.screen(kToday, 2026, 11);
-    CHECK(screen.title == "November 2026 Budget");
+    CHECK(screen.title == "November 2026");
     CHECK(screen.isPast);
     CHECK_FALSE(screen.isCurrent);
     CHECK_FALSE(screen.isFuture);
 
     screen = dec.screen(kToday, 2027, 1);
-    CHECK(screen.title == "January 2027 Budget");
+    CHECK(screen.title == "January 2027");
     CHECK(screen.isFuture);
     CHECK_FALSE(screen.isCurrent);
     CHECK_FALSE(screen.isPast);
@@ -508,6 +508,8 @@ TEST_CASE("row: a budget under its limit shows what is left") {
     CHECK(row.budgeted == "$300.00");
     CHECK(row.actual == "$120.00");
     CHECK(row.remaining == "$180.00 left");
+    CHECK(row.balanceAmount == "$180.00");
+    CHECK(row.paceLine == "That's $11.25/day for the next 16 days.");
     CHECK(row.covers.isEmpty());
     CHECK(row.spentFraction == doctest::Approx(0.4));
     CHECK(row.status == BudgetStatus::OnTrack);
@@ -519,6 +521,8 @@ TEST_CASE("row: a budget past its limit shows the overage and a full bar") {
     const BudgetMonthRow row = dec.screen().categories.at(0);
     CHECK(row.actual == "$320.00");
     CHECK(row.remaining == "$20.00 over");
+    CHECK(row.balanceAmount == "$20.00");
+    CHECK(row.paceLine == "You're over this budget.");
     CHECK(row.spentFraction == doctest::Approx(1.0));
     CHECK(row.status == BudgetStatus::Over);
 }

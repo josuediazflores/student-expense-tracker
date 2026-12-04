@@ -159,7 +159,6 @@ struct SpendingScreen {
     QString spend;
     QString bills;       // the bills share, only while bills are included
     QString totalSpent;  // spend plus bills
-    QString totalsNote;  // how the totals rows relate, one sentence per fact that applies
     QString net;         // income minus total spent; empty without income
     bool netNegative = false;
     bool hasBills = false;  // an income plan with bills, so the Include bills switch applies
@@ -361,6 +360,8 @@ struct BudgetMonthRow {
     QString budgeted;   // "$300.00"
     QString actual;     // "$120.00": what counts toward this budget today
     QString remaining;  // "$180.00 left" or "$20.00 over"
+    QString balanceAmount;  // the amount alone, for the chart center
+    QString paceLine;
     QString covers;     // "Covers Nov 15 – Jan 14"; empty for a budget of exactly this month
     double spentFraction = 0;  // actual / budgeted, 0 to 1: the bullet bar's length
     double paceFraction = -1;  // today's pace mark, 0 to 1; -1 when the budget is not running today
@@ -371,7 +372,7 @@ struct BudgetMonthRow {
 struct BudgetMonthScreen {
     int year = 0;
     int month = 0;
-    QString title;  // "December 2026 Budget"
+    QString title;  // "December 2026"
     bool isCurrent = false;
     bool isPast = false;
     bool isFuture = false;
@@ -489,7 +490,7 @@ struct DiningScreen {
 // Home's dining points card.
 struct DiningCard {
     enum class State { Hidden, Prompt, Quarter } state = State::Prompt;
-    QString heading;  // "Dining points · Thu, Dec 3"
+    QString heading;  // "Dining points"
     QString amount;   // "1,204.50"
     QString line;     // "218.40 a week until Mar 19"; before the start "Starts Mon, Jan 4"; after the end "Fall 2026 ended Dec 11"
     BudgetStatus status = BudgetStatus::OnTrack;
@@ -535,16 +536,15 @@ struct DiningEntryForm {
 // Everything Home shows, worked out for one day, so the view does no number logic of its own.
 struct HomeScreen {
     QDate today;
-    QString heroHeading, heroAmount;  // "Left to spend today · <date>", or "Remaining budget · <date>"
+    QString heroHeading, heroAmount;  // "Left to spend" or "Remaining budget"
     QString heroDetail;               // "No active budgets today"; empty when a budget is active
     bool heroNegative = false;        // the remaining amount is negative (no active budget)
-    QString weekHeading, weekAmount;  // "Left to spend this week · <dates>"; empty without active budgets
+    QString weekPeriod, weekAmount;  // both empty without active budgets
     WeeklySpending weeks;             // four Sunday–Saturday weeks, this one last
     PaceGraph pace;
     QVector<UpcomingBillRow> upcoming;
     int upcomingDays = 14;  // the window's length, today included
     bool hasBills = false;
-    QVector<TransactionRow> recent;          // at most 5, newest first, none dated after today
     QVector<BudgetMonthRow> closestBudgets;  // at most 3 of this month's, closest to limit first
     DiningCard dining;
     bool hasSubscriptions = false;

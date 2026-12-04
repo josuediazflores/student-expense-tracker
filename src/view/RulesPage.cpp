@@ -128,7 +128,7 @@ RulesPage::RulesPage(BudgetController &controller, BudgetPageStack *pages, QWidg
     contentLayout->setSpacing(14);
     auto *heading = new QVBoxLayout;
     heading->setSpacing(4);
-    heading->addWidget(makeLabel(QStringLiteral("Rules"), 23, true));
+    heading->addWidget(makeLabel(QStringLiteral("Category Rules"), 23, true));
     auto *explain = makeLabel(QStringLiteral("Your rules are checked first. Built-in rules can be "
                                              "turned off."),
                               12, false, true);

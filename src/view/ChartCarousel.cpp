@@ -12,6 +12,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QScrollBar>
 #include <QToolButton>
 #include <QVariantAnimation>
@@ -149,10 +150,10 @@ ChartCarousel::ChartCarousel(QWidget *parent) : QWidget(parent) {
     slide_->setEndValue(1.0);
     connect(slide_, &QVariantAnimation::valueChanged, this, [this] {
         const double t = slide_->currentTime() / 1000.0;
-        strip_->move(springTarget_ + qRound(springOffset(springFrom_, springVelocity_, t)), 0);
+        positionStrip(springTarget_ + qRound(springOffset(springFrom_, springVelocity_, t)));
     });
     connect(slide_, &QVariantAnimation::finished, this,
-            [this] { strip_->move(springTarget_, 0); });
+            [this] { positionStrip(springTarget_); });
 
     auto *footer = new QHBoxLayout;
     footer->setContentsMargins(0, 0, 0, 0);
@@ -184,7 +185,6 @@ int ChartCarousel::addChart(const QString &id, const QString &title, QWidget *ch
     chart->show();
     pages_.append({id, title, chart});
     watch(chart);
-    fitHeight();
     if (current_ < 0) current_ = 0;
     auto *dot = new PageDot(dotsRow_);
     const int index = int(pages_.size()) - 1;
@@ -192,7 +192,9 @@ int ChartCarousel::addChart(const QString &id, const QString &title, QWidget *ch
     connect(dot, &QAbstractButton::clicked, this, [this, dot] { setCurrentIndex(dots_->indexOf(dot)); });
     dots_->addWidget(dot);
     rebuildPicker();
+    fitTitle();
     layoutStrip();
+    moveStripTo(current_, false);
     updateChrome();
     return index;
 }
@@ -218,8 +220,9 @@ void ChartCarousel::removeChart(const QString &id) {
     if (current_ > index || current_ >= pages_.size()) --current_;
     if (current_ < 0 && !pages_.isEmpty()) current_ = 0;
     rebuildPicker();
-    fitHeight();
+    fitTitle();
     layoutStrip();
+    moveStripTo(current_, false);
     updateChrome();
 }
 
@@ -284,8 +287,11 @@ void ChartCarousel::layoutStrip() {
     const int height = viewport_->height();
     strip_->resize(width * qMax(1, int(pages_.size())), height);
     for (int i = 0; i < pages_.size(); ++i) pages_.at(i).chart->setGeometry(i * width, 0, width, height);
-    slide_->stop();
-    strip_->move(-qMax(0, current_) * width, 0);
+}
+
+void ChartCarousel::positionStrip(int x) {
+    strip_->move(x, 0);
+    fitHeight();
 }
 
 void ChartCarousel::moveStripTo(int index, bool animate, double velocity) {
@@ -294,7 +300,7 @@ void ChartCarousel::moveStripTo(int index, bool animate, double velocity) {
     // an arrow mid-slide, a finger catching it) carries on from there without a jump.
     slide_->stop();
     if (!animate || (strip_->x() == target && velocity == 0)) {
-        strip_->move(target, 0);
+        positionStrip(target);
         return;
     }
     springTarget_ = target;
@@ -306,6 +312,7 @@ void ChartCarousel::moveStripTo(int index, bool animate, double velocity) {
                          std::abs(springSpeed(springFrom_, velocity, ms / 1000.0)) > 20))
         ms += 16;
     slide_->setDuration(ms);
+    fitHeight();
     slide_->start();
 }
 
@@ -385,12 +392,24 @@ void ChartCarousel::updateChrome() {
 }
 
 void ChartCarousel::fitHeight() {
-    int tallest = 0;
-    for (const Page &page : pages_)
-        tallest = std::max({tallest, page.chart->sizeHint().height(), page.chart->minimumHeight()});
-    viewport_->setFixedHeight(tallest);
-    // Reserve room for the longest title at this width, so the graphs and dots stay put
-    // when a swipe lands on a title that wraps differently.
+    int height = 0;
+    if (current_ >= 0) {
+        const int width = qMax(1, viewport_->width());
+        const int offset = qBound(0, -strip_->x(), (count() - 1) * width);
+        // Leave room for both the sliding pages and the selected chart.
+        const int first = qMin(current_, offset / width);
+        const int last = qMax(current_, (offset + width - 1) / width);
+        for (int i = first; i <= last; ++i) {
+            const QWidget *chart = pages_.at(i).chart;
+            height = std::max({height, chart->sizeHint().height(), chart->minimumHeight()});
+        }
+    }
+    if (viewport_->minimumHeight() != height || viewport_->maximumHeight() != height)
+        viewport_->setFixedHeight(height);
+}
+
+void ChartCarousel::fitTitle() {
+    // Reserve room for the longest title at this width so it fits on every page.
     int titleHeight = 0;
     for (const Page &page : pages_)
         titleHeight = std::max(titleHeight, title_->fontMetrics()
@@ -452,11 +471,6 @@ void ChartCarousel::wheelEvent(QWheelEvent *event) {
     if (!handleWheel(this, event)) QWidget::wheelEvent(event);
 }
 
-void ChartCarousel::resizeEvent(QResizeEvent *event) {
-    QWidget::resizeEvent(event);
-    layoutStrip();
-}
-
 bool ChartCarousel::eventFilter(QObject *watched, QEvent *event) {
     switch (event->type()) {
     case QEvent::ChildAdded:
@@ -469,8 +483,13 @@ bool ChartCarousel::eventFilter(QObject *watched, QEvent *event) {
             if (page.chart == watched) fitHeight();
         break;
     case QEvent::Resize:
-        if (watched == viewport_) layoutStrip();
-        if (watched == title_) fitHeight();
+        if (watched == viewport_) {
+            layoutStrip();
+            const auto *resize = static_cast<QResizeEvent *>(event);
+            if (resize->oldSize().width() != resize->size().width())
+                moveStripTo(current_, false);
+        }
+        if (watched == title_) fitTitle();
         break;
     case QEvent::Wheel:
         return handleWheel(watched, static_cast<QWheelEvent *>(event));
@@ -530,7 +549,7 @@ bool ChartCarousel::onMove(QObject *watched, QMouseEvent *mouse) {
     double x = dragStartX_ + moved.x();
     if (x > first) x = first + rubberBand(x - first, width);
     if (x < last) x = last - rubberBand(last - x, width);
-    strip_->move(qRound(x), 0);
+    positionStrip(qRound(x));
     return true;
 }
 

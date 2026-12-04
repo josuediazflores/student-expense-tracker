@@ -83,6 +83,12 @@ void BudgetView::applyAppearance() {
         }
         QPushButton[periodSegment="true"]:checked { background: @card; font-weight: 600; }
         QPushButton[periodSegment="true"]:focus { border-color: @link; }
+        QPushButton[periodKey="true"] {
+            border: 1px solid transparent; border-radius: 6px; background: transparent;
+            color: palette(text); text-align: left; padding: 2px 5px; font-size: 12pt;
+        }
+        QPushButton[periodKey="true"]:checked, QPushButton[periodKey="true"]:hover { background: @fill; }
+        QPushButton[periodKey="true"]:focus { border-color: @link; }
         QScrollArea#spendingScroll, QWidget#spendingPage,
         QScrollArea#homeScroll, QScrollArea#budgetsScroll, QWidget#homePage, QWidget#budgetsPage,
         QDialog#settingsSheet { background: @canvas; border: none; }
@@ -250,6 +256,8 @@ void BudgetView::applyAppearance() {
             background: @fill; color: palette(text); border: 1px solid @fill;
             border-radius: 9px; padding: 0 10px;
         }
+        QPushButton#transactionFiltersButton, QPushButton#transactionRulesButton,
+        QPushButton#transactionImportButton { padding: 0 4px; }
         QPushButton:hover { border-color: @grid; }
         QPushButton:focus { border: 2px solid @accent; }
         QPushButton:pressed { background: @grid; }
@@ -269,14 +277,12 @@ void BudgetView::applyAppearance() {
         QPushButton[primary="true"]:pressed { background: @pressed; }
         QPushButton[primary="true"]:focus { border: 2px solid @onAccent; }
         QPushButton:disabled { color: @disabled; background: @fill; border-color: @fill; }
-        QPushButton#recentExpensesAction, QPushButton#budgetOverviewBack,
+        QPushButton#budgetOverviewBack,
         QPushButton[pageBack="true"], QPushButton#cancelExpense {
             min-height: 28px; color: @link; background: none; border: 1px solid transparent; padding: 0 2px;
         }
-        QPushButton#recentExpensesAction:hover,
         QPushButton#budgetOverviewBack:hover, QPushButton[pageBack="true"]:hover,
         QPushButton#cancelExpense:hover { text-decoration: underline; }
-        QPushButton#recentExpensesAction:focus,
         QPushButton#budgetOverviewBack:focus, QPushButton[pageBack="true"]:focus,
         QPushButton#cancelExpense:focus { border-color: @accent; }
         QFrame#settingsDivider { background: @grid; border: none; }

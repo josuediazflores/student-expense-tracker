@@ -385,17 +385,19 @@ private:
         const QFontMetrics metrics(labelFont);
         for (int index = 0; index < count(); ++index) {
             if (index == expenseSlot_) continue;
-            const QRectF pill = QRectF(tabRect(index)).adjusted(2, 4, -2, -4);
+            // Match the outer capsule's curve with an even inset at the end tabs.
+            const QRectF pill = QRectF(tabRect(index)).adjusted(4, 4, -4, -4);
+            const qreal radius = pill.height() / 2;
             const bool selected = index == currentIndex();
             painter.setPen(Qt::NoPen);
             if (selected || index == hovered) {
                 painter.setBrush(selected ? selectedFill_ : hoverFill_);
-                painter.drawRoundedRect(pill, 14, 14);
+                painter.drawRoundedRect(pill, radius, radius);
             }
             if (selected && hasFocus()) {
                 painter.setPen(QPen(selectedInk_, 1.5));
                 painter.setBrush(Qt::NoBrush);
-                painter.drawRoundedRect(pill, 14, 14);
+                painter.drawRoundedRect(pill, radius, radius);
             }
             const QColor ink = selected ? selectedInk_ : ink_;
             const QIcon icon = tabIcon(index);

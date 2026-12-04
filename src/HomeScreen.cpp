@@ -18,16 +18,11 @@ using namespace ControllerFormat;
 namespace {
 // Upcoming shows a bill due today through this many days later.
 constexpr int kUpcomingDays = 13;
-constexpr int kRecentCount = 5;
 constexpr int kClosestBudgetCount = 3;
 
 QLocale usEnglish() { return QLocale(QLocale::English, QLocale::UnitedStates); }
 
 double dollars(const DecimalCents &cents) { return cents.toDollarsString().toDouble(); }
-
-QString dotted(const QString &heading, const QString &detail) {
-    return heading + kHeadingSeparator + detail;
-}
 
 // Hidden once the student turned it off, a set-up prompt with no quarter, else the current one.
 DiningCard diningCardOf(const BudgetModel &model, const QDate &today) {
@@ -41,7 +36,7 @@ DiningCard diningCardOf(const BudgetModel &model, const QDate &today) {
     const DiningQuarter &q = model.diningQuarters().at(*current);
     const DiningPace pace = diningPace(q, model.diningEntries(), today);
     card.state = DiningCard::State::Quarter;
-    card.heading = dotted(QStringLiteral("Dining points"), weekdayDate(today));
+    card.heading = QStringLiteral("Dining points");
     card.amount = points(pace.balanceCents);
     if (today < q.start)
         card.line = QStringLiteral("Starts %1").arg(weekdayDate(q.start));
@@ -249,24 +244,21 @@ QVector<UpcomingBillRow> upcomingOf(const BudgetModel &model, const QDate &today
 }  // namespace
 
 HomeScreen BudgetController::homeScreen(const QDate &today) const {
-    const QLocale locale = usEnglish();
     HomeScreen home;
     home.today = today;
 
     // The hero.
-    const QString dateLabel = locale.toString(today, QStringLiteral("ddd, MMM d"));
     const QDate weekStart = shiftPeriod(SpendingPeriod::Week, today, 0);
     const QDate saturday = weekStart.addDays(6);
     const Allowances allowances = allowancesOf(model_, today, saturday);
     if (allowances.anyActive) {
-        home.heroHeading = dotted(QStringLiteral("Left to spend today"), dateLabel);
+        home.heroHeading = QStringLiteral("Left to spend");
         home.heroAmount = formatMoney(DecimalCents(allowances.todayCents));
-        home.weekHeading =
-            dotted(QStringLiteral("Left to spend this week"), shortPeriod(weekStart, saturday));
+        home.weekPeriod = shortPeriod(weekStart, saturday);
         home.weekAmount = formatMoney(DecimalCents(allowances.weekCents));
     } else {
         const DecimalCents remaining = model_.remainingBudgetCents();
-        home.heroHeading = dotted(QStringLiteral("Remaining budget"), dateLabel);
+        home.heroHeading = QStringLiteral("Remaining budget");
         home.heroAmount = formatMoney(remaining);
         home.heroDetail = QStringLiteral("No active budgets today");
         home.heroNegative = remaining.isNegative();
@@ -279,15 +271,6 @@ HomeScreen BudgetController::homeScreen(const QDate &today) const {
     home.upcomingDays = kUpcomingDays + 1;
     home.hasBills = model_.incomePlan() && !model_.incomePlan()->bills.isEmpty();
     home.hasSubscriptions = !model_.subscriptions().isEmpty();
-
-    // Recent: the Transactions page's rows, minus anything dated after today.
-    TransactionFilter untilToday;
-    untilToday.to = today;
-    for (const TransactionMonth &month : transactionsScreen(untilToday).months) {
-        for (const TransactionRow &row : month.rows) {
-            if (home.recent.size() < kRecentCount) home.recent.append(row);
-        }
-    }
 
     // Closest budgets: Over, then Watch, then On track; the fuller one first inside a status.
     home.closestBudgets = budgetMonthScreen(today.year(), today.month(), today).categories;

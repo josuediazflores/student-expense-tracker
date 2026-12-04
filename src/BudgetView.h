@@ -90,7 +90,6 @@ private:
                                   const QColor &muted);
     // Home's rows. Each is rebuilt with the screen; the budget row is the Budgets tab's own.
     QWidget *makeUpcomingRow(const UpcomingBillRow &bill);
-    QWidget *makeRecentRow(const TransactionRow &row);
     QPushButton *makeHomeBudgetRow(const BudgetMonthRow &row, bool dark, const QColor &track);
     void showHomeGraphs(const HomeScreen &home, const SpendingScreen &month);
     void showHomePace(const PaceGraph &pace, bool dark);
@@ -192,9 +191,11 @@ private:
     CategoryAutofill expenseAutofill_;
     AlertBanner *alertBanner_ = nullptr;
     QLabel *heroHeading_;
+    QLabel *todayHeading_;
     QLabel *heroAmount_;
     QLabel *heroDetail_;
-    QLabel *weekHeading_;
+    QWidget *weekAllowanceRow_;
+    QLabel *weekPeriod_;
     QLabel *weekAmount_;
     QWidget *homeDiningCard_ = nullptr;
     QPushButton *homeDiningQuarter_ = nullptr;
@@ -211,9 +212,6 @@ private:
     QPushButton *addBudgetAction_;
     QVBoxLayout *homeUpcomingRows_;
     QLabel *homeUpcomingEmpty_;
-    QVBoxLayout *homeRecentRows_;
-    QLabel *recentExpensesEmpty_;
-    QPushButton *recentExpensesAction_;
     // The graph card: one graph at a time, swiped sideways, each opening Spending when tapped.
     ChartCarousel *homeGraphs_;
     LineChart *homePace_;
@@ -244,8 +242,8 @@ private:
     QLabel *spendingTitle_ = nullptr;
     QPushButton *spendingEarlier_ = nullptr;
     QPushButton *spendingLater_ = nullptr;
-    BarChart *spendingChart_ = nullptr;
-    QLabel *spendingHint_ = nullptr;
+    RingChart *spendingChart_ = nullptr;
+    QVector<QPushButton *> spendingPeriodKeys_;
     QLabel *spendingTotalsTitle_ = nullptr;
     QLabel *spendingIncomeLabel_ = nullptr;
     QLabel *spendingIncome_ = nullptr;
@@ -257,7 +255,6 @@ private:
     QLabel *spendingBills_ = nullptr;
     QLabel *spendingTotalSpentLabel_ = nullptr;
     QLabel *spendingTotalSpent_ = nullptr;
-    QLabel *spendingTotalsNote_ = nullptr;
     QPushButton *spendingAddIncome_ = nullptr;
     QPushButton *spendingIncludeBills_ = nullptr;
     SpendingCompare spendingCompare_ = SpendingCompare::ThisPeriod;

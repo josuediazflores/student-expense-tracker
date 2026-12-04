@@ -62,10 +62,6 @@ BudgetView::BudgetView(BudgetController &controller, QWidget *parent)
     // Reserve the middle slot for the action so two tabs sit on each side of the +.
     const int expenseSlot = tabs_->addTab(new QWidget, QString());
     tabs_->setTabEnabled(expenseSlot, false);
-    connect(recentExpensesAction_, &QPushButton::clicked, this, [this] {
-        if (controller_.screen().expenses.isEmpty()) openExpenseSheet(recentExpensesAction_);
-        else openTransactions({});
-    });
     budgetsTab_ = tabs_->addTab(makeBudgetsPage(), QIcon::fromTheme(QStringLiteral("wallet.bifold")),
                                 QStringLiteral("Budgets"));
     transactionsPage_ = new TransactionsPage(controller_, pages_, mainPage_, this);

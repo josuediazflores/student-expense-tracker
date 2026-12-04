@@ -637,7 +637,7 @@ TEST_CASE("the Quarter card shows the heading, points, weekly pace and status") 
     lateFall(w.model);
     const DiningCard card = homeOf(w.model, kDec3).dining;
 
-    CHECK(card.heading == "Dining points" + kHeadingSeparator + "Thu, Dec 3");
+    CHECK(card.heading == "Dining points");
     CHECK(card.amount == "417.00");
     CHECK(card.line == "324.31 a week until Dec 11");
     CHECK(card.status == BudgetStatus::OnTrack);
