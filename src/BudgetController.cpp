@@ -78,19 +78,6 @@ QString points(qint64 cents) {
     return formatMoney(DecimalCents(cents)).remove(QLatin1Char('$'));
 }
 
-std::optional<qsizetype> currentDiningQuarter(const QVector<DiningQuarter> &quarters,
-                                              const QDate &today) {
-    std::optional<qsizetype> ended, upcoming;
-    for (qsizetype i = 0; i < quarters.size(); ++i) {
-        const DiningQuarter &q = quarters.at(i);
-        if (q.start <= today && today <= q.end) return i;
-        if (q.end < today && (!ended || q.end > quarters.at(*ended).end)) ended = i;
-        if (q.start > today && (!upcoming || q.start < quarters.at(*upcoming).start)) upcoming = i;
-    }
-    // An upcoming quarter beats an ended one, so a student who set up Winter sees it during the break.
-    return upcoming ? upcoming : ended;
-}
-
 BudgetStatus budgetStatusOf(DiningStatus status) {
     switch (status) {
     case DiningStatus::OnTrack: return BudgetStatus::OnTrack;
@@ -116,27 +103,6 @@ namespace {
 constexpr int kDiningRecentCount = 10;
 const QString kSubscriptionCancelled = QStringLiteral("%1 cancelled. Past charges stay in Expenses.");
 
-// The subscription an expense is a charge of: the one named like it, ignoring case (active names
-// are unique that way), or -1.
-qsizetype subscriptionChargedBy(const BudgetModel &model, const Expense &expense) {
-    if (expense.name.isEmpty()) return -1;
-    for (qsizetype i = 0; i < model.subscriptions().size(); ++i)
-        if (model.subscriptions().at(i).name.compare(expense.name, Qt::CaseInsensitive) == 0) return i;
-    return -1;
-}
-
-// Charges the subscription at index for every month due on or before today. Returns how many
-// charges it added, or nothing with the reason in *error.
-std::optional<int> chargeDue(BudgetModel &model, qsizetype index, const QDate &today,
-                             QString *error) {
-    int added = 0;
-    while (nextSubscriptionCharge(model.subscriptions().at(index)) <= today) {
-        if (!model.chargeSubscription(index, error)) return std::nullopt;
-        ++added;
-    }
-    return added;
-}
-
 static_assert(static_cast<int>(PaidWith::Card) == static_cast<int>(ExpensePayment::Card) &&
               static_cast<int>(PaidWith::DiningPoints) == static_cast<int>(ExpensePayment::DiningPoints) &&
               static_cast<int>(PaidWith::DiningPlus) == static_cast<int>(ExpensePayment::DiningPlus));
@@ -146,68 +112,6 @@ static_assert(static_cast<int>(DiningEntryType::Purchase) == static_cast<int>(Di
               static_cast<int>(DiningEntryType::BalanceUpdate) == static_cast<int>(DiningEntryKind::BalanceUpdate) &&
               static_cast<int>(DiningEntryType::DiningPlusTopUp) == static_cast<int>(DiningEntryKind::DiningPlusTopUp));
 
-// Indices newest date first; on the same date the later entry (higher index) comes first.
-template <typename Item>
-QVector<qsizetype> newestFirst(const QVector<Item> &items) {
-    QVector<qsizetype> order(items.size());
-    std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(), [&items](qsizetype a, qsizetype b) {
-        const QDate &dateA = items.at(a).date;
-        const QDate &dateB = items.at(b).date;
-        return dateA != dateB ? dateA > dateB : a > b;
-    });
-    return order;
-}
-
-// For each dining entry (same index), the card expense its top-up saved in Dining points, or -1.
-QVector<qsizetype> topUpLinks(const BudgetModel &model) {
-    return diningTopUpLinks(model.diningEntries(), model.expenses(), kDiningPointsCategory);
-}
-
-// Rule 2: an expense in Dining points is paid with points, or Dining Plus when chosen; any
-// other is paid by card.
-ExpensePayment paymentFor(const QString &category, bool diningPlus) {
-    if (category.trimmed() != kDiningPointsCategory) return ExpensePayment::Card;
-    return diningPlus ? ExpensePayment::DiningPlus : ExpensePayment::DiningPoints;
-}
-
-// The model's prepaid expenses in expense order: diningLedger() lists one Purchase for each,
-// after the dining entries.
-QVector<qsizetype> prepaidExpenses(const BudgetModel &model) {
-    QVector<qsizetype> indices;
-    for (qsizetype i = 0; i < model.expenses().size(); ++i)
-        if (!countsAsSpending(model.expenses().at(i))) indices.append(i);
-    return indices;
-}
-
-// The quarter holding date, or nothing.
-const DiningQuarter *quarterHolding(const BudgetModel &model, const QDate &date) {
-    for (const DiningQuarter &q : model.diningQuarters())
-        if (q.start <= date && date <= q.end) return &q;
-    return nullptr;
-}
-
-// A wallet's balance at the end of date from these ledger entries: Dining Plus overall, Resident
-// in the quarter holding date (nothing when no quarter holds it).
-std::optional<qint64> balanceAtEndOf(const BudgetModel &model, const QVector<DiningEntry> &ledger,
-                                     bool diningPlus, const QDate &date) {
-    if (diningPlus) return diningPlusBalanceCents(ledger, date);
-    const DiningQuarter *q = quarterHolding(model, date);
-    if (!q) return std::nullopt;
-    return diningBalanceCents(*q, ledger, date);
-}
-
-// Why an entry on this date is refused, or empty when it may be saved. Dining Plus never
-// expires, so only Resident entries need a quarter.
-QString diningDateProblem(const BudgetModel &model, bool diningPlus, const QDate &date) {
-    if (diningPlus) return QString();
-    if (model.diningQuarters().isEmpty()) return QStringLiteral("Set up your quarter first.");
-    if (quarterHolding(model, date)) return QString();
-    return QStringLiteral("That date is outside your quarter.");
-}
-
-qint64 wholePoints(qint64 cents) { return qRound64(static_cast<double>(cents) / 100.0); }
-
 const QString kEditFromExpense = QStringLiteral("Edit this purchase from its expense.");
 
 // What a saved prepaid expense leaves: " 2,517.00 points left." or " 45.00 left in Dining
@@ -216,27 +120,28 @@ QString balanceSentence(const BudgetModel &model, qsizetype index) {
     const Expense &expense = model.expenses().at(index);
     if (countsAsSpending(expense)) return QString();
     const bool diningPlus = expense.paidWith == ExpensePayment::DiningPlus;
-    const std::optional<qint64> balance =
-        balanceAtEndOf(model, model.diningLedger(), diningPlus, expense.date);
+    const std::optional<qint64> balance = diningWalletBalanceCents(
+        model.diningQuarters(), model.diningLedger(),
+        diningPlus ? DiningWallet::DiningPlus : DiningWallet::Resident, expense.date);
     if (!balance) return QString();
     return diningPlus ? QStringLiteral(" %1 left in Dining Plus.").arg(points(*balance))
                       : QStringLiteral(" %1 points left.").arg(points(*balance));
 }
 
 // The adjustment that makes a wallet's balance at the end of date read the typed points,
-// measured on these ledger entries. A Resident one needs a quarter holding date.
+// measured on these ledger entries. The date is checked before the text, so a bad date shows
+// its error first.
 std::optional<DiningEntry> balanceAdjustment(const BudgetModel &model,
                                              const QVector<DiningEntry> &ledger,
                                              const QString &pointsText, const QDate &date,
                                              bool diningPlus, QString *error) {
-    *error = diningDateProblem(model, diningPlus, date);
+    const DiningWallet wallet = diningPlus ? DiningWallet::DiningPlus : DiningWallet::Resident;
+    *error = diningDateProblem(model.diningQuarters(), wallet, date);
     if (!error->isEmpty()) return std::nullopt;
     const std::optional<qint64> typed =
         BudgetModel::parseWholeCents(pointsText, QStringLiteral("Points"), error);
     if (!typed) return std::nullopt;
-    const qint64 before = *balanceAtEndOf(model, ledger, diningPlus, date);
-    return DiningEntry{diningPlus ? DiningWallet::DiningPlus : DiningWallet::Resident,
-                       DiningEntryKind::Adjustment, date, *typed - before, QString()};
+    return diningBalanceAdjustment(model.diningQuarters(), ledger, wallet, date, *typed, error);
 }
 
 // "152 points", "1 point".
@@ -253,13 +158,6 @@ ExpenseRow formatExpense(const Expense &expense) {
     return {formatDate(expense.date), formatMoney(expense.amountCents),
             expense.category.isEmpty() ? QStringLiteral("Uncategorized") : expense.category,
             expense.tags, expense.date, expense.amountCents.toDollarsString(), expense.name};
-}
-
-int spendingPercent(const DecimalCents &spent, qint64 limit) {
-    if (spent == 0) return 0;
-    if (spent >= DecimalCents(limit)) return 100;
-    // Only the progress bar uses an approximation. Amounts and overspending stay exact.
-    return qMin(99, static_cast<int>(100.0 * spent.toString().toDouble() / limit));
 }
 
 QString csvCategory(QString category) {
@@ -282,9 +180,6 @@ QString csvTags(const QStringList &tags) {
     }
     return escaped.isEmpty() ? QString() : csvCategory(escaped.join(QStringLiteral("; ")));
 }
-
-// A budget at or past this share of its amount is near its limit.
-constexpr int kNearLimitPercent = 80;
 
 QString perDay(qint64 cents) {
     return QStringLiteral("%1/day").arg(formatMoney(DecimalCents(cents)));
@@ -666,7 +561,7 @@ bool BudgetController::addExpense(const QString &amountText, const QDate &date,
     QString error;
     BudgetModel next = model_;
     if (!next.addExpense(amountText, date, category, tags, name, QString(), &error) ||
-        !next.setExpensePayment(next.expenses().size() - 1, paymentFor(category, diningPlus),
+        !next.setExpensePayment(next.expenses().size() - 1, expensePaymentFor(category, diningPlus),
                                 &error))
         return commitAndShow(false, error, {});
     const qsizetype index = next.expenses().size() - 1;
@@ -685,7 +580,7 @@ std::optional<ExpenseForm> BudgetController::expenseForm(int shownRow) const {
     const auto order = shownExpenseOrder();
     if (shownRow < 0 || shownRow >= order.size()) return std::nullopt;
     const Expense &expense = model_.expenses().at(order.at(shownRow));
-    const qsizetype subscription = subscriptionChargedBy(model_, expense);
+    const qsizetype subscription = subscriptionNamed(model_.subscriptions(), expense.name);
     return ExpenseForm{expense.amountCents.toDollarsString(), expense.date, expense.category,
                        expense.tags, expense.name, expense.note,
                        subscription >= 0 ? model_.subscriptions().at(subscription).name : QString(),
@@ -727,7 +622,7 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     const auto order = shownExpenseOrder();
     const qsizetype index = shownRow >= 0 && shownRow < order.size() ? order.at(shownRow) : -1;
     // The Add money expense keeps its card payment while it stays linked to its top-up.
-    const bool addMoneyExpense = topUpLinks(model_).contains(index);
+    const bool addMoneyExpense = model_.topUpLinks().contains(index);
     // An edit that keeps a card expense's category keeps it card (a note, name or tag edit never
     // moves money); a prepaid expense may still switch wallet.
     const bool inRange = index >= 0 && index < model_.expenses().size();
@@ -741,9 +636,9 @@ bool BudgetController::updateExpense(int shownRow, const QString &amountText, co
     if (!next.setExpensePayment(index, ExpensePayment::Card, &error) ||
         !next.replaceExpense(index, amountText, date, category, tags, name, note, &error))
         return commitAndShow(false, error, {});
-    const ExpensePayment paidWith = keepsCard || (addMoneyExpense && topUpLinks(next).contains(index))
+    const ExpensePayment paidWith = keepsCard || (addMoneyExpense && next.topUpLinks().contains(index))
                                         ? ExpensePayment::Card
-                                        : paymentFor(category, diningPlus);
+                                        : expensePaymentFor(category, diningPlus);
     if (!next.setExpensePayment(index, paidWith, &error)) return commitAndShow(false, error, {});
     const QString message = QStringLiteral("Expense updated.") + balanceSentence(next, index);
     return saveExpenseChange(std::move(next), index, message);
@@ -858,7 +753,7 @@ bool BudgetController::requestDeleteExpense(int shownRow) {
 
     const qsizetype index = order.at(shownRow);
     const PendingDelete candidate = *deleteCandidate(PendingDelete::Kind::Expense, index);
-    const qsizetype linkedEntry = topUpLinks(model_).indexOf(index);
+    const qsizetype linkedEntry = model_.topUpLinks().indexOf(index);
     if (linkedEntry >= 0) {
         return askDelete(candidate,
                          {QStringLiteral("This expense added %1 to Dining Plus. Take it off your "
@@ -884,7 +779,7 @@ bool BudgetController::requestDeleteDiningEntry(int row) {
     if (index >= model_.diningEntries().size())
         return commitAndShow(false, kEditFromExpense, QString());
     const PendingDelete candidate = *deleteCandidate(PendingDelete::Kind::DiningEntry, index);
-    if (topUpLinks(model_).at(index) >= 0) {
+    if (model_.topUpLinks().at(index) >= 0) {
         return askDelete(candidate,
                          {QStringLiteral("This top-up also saved a %1 Dining Plus expense in "
                                          "Dining points. Delete that expense too?")
@@ -919,7 +814,7 @@ bool BudgetController::resolveDelete(DeleteChoice choice) {
     }
     // The link is found again in the current model; entries and expenses are separate lists,
     // so removing one never moves the other.
-    const QVector<qsizetype> links = topUpLinks(model_);
+    const QVector<qsizetype> links = model_.topUpLinks();
     const bool isExpense = pending->kind == PendingDelete::Kind::Expense;
     const qsizetype linked = choice != DeleteChoice::DeleteBoth ? -1
                              : isExpense                        ? links.indexOf(pending->index)
@@ -1008,15 +903,15 @@ bool BudgetController::resolveDecision(DecisionChoice choice) {
     return commitAndShow(true, {}, decision->savedMessage);
 }
 
-// On success, saves the change, then shows the new screen and a confirmation, or the save
-// error. A failed save does not undo the change, so the action still succeeds. On failure,
-// nothing is saved and only the error is shown.
 void BudgetController::endPendingQuestions() {
     pending_.reset();
     pendingDelete_.reset();
     pendingDecision_.reset();
 }
 
+// On success, saves the change, then shows the new screen and a confirmation, or the save
+// error. A failed save does not undo the change, so the action still succeeds. On failure,
+// nothing is saved and only the error is shown.
 bool BudgetController::commitAndShow(bool succeeded, const QString &error,
                                      const QString &successMessage, bool successIsWarning) {
     // Every action ends here, and any action ends a pending question.
@@ -1034,6 +929,7 @@ bool BudgetController::commitAndShow(bool succeeded, const QString &error,
         else
             display_->showMessage(QStringLiteral("Your change was not saved: ") + saveError, true);
     }
+    // True even when the save failed: the change stays in the model and on screen, and the student is told it was not saved.
     return true;
 }
 
@@ -1500,7 +1396,7 @@ bool BudgetController::addRule(const QString &matchText, const QString &category
         if (!ruleMatches(expense.name, rule.matchText) ||
             expense.category.compare(rule.category, Qt::CaseInsensitive) == 0)
             continue;
-        const bool addMoneyExpense = topUpLinks(model_).contains(i);
+        const bool addMoneyExpense = model_.topUpLinks().contains(i);
         if (!model_.replaceExpense(i, expense.amountCents.toDollarsString(), expense.date,
                                    rule.category, expense.tags, expense.name, expense.note,
                                    &error))
@@ -1508,7 +1404,7 @@ bool BudgetController::addRule(const QString &matchText, const QString &category
         // As in updateExpense: Dining points means points, any other category means card, and
         // the Add money expense stays card. An amount with a fraction of a cent can't be points,
         // so the model refuses and that expense stays on the card.
-        if (!addMoneyExpense) model_.setExpensePayment(i, paymentFor(rule.category, false));
+        if (!addMoneyExpense) model_.setExpensePayment(i, expensePaymentFor(rule.category, false));
         ++moved;
     }
     return commitAndShow(true, {},
@@ -1551,12 +1447,6 @@ bool BudgetController::offersRuleFor(int shownRow) const {
 }
 
 namespace {
-// The share of `limit` that `spent` is, 0 to 1; 0 for a limit of nothing, so a bar never divides by zero.
-double spentShare(const DecimalCents &spent, qint64 limit) {
-    if (limit <= 0) return 0;
-    return std::min(1.0, spent.toString().toDouble() / limit);
-}
-
 // "Covers Nov 15 – Jan 14"; both years only when they differ.
 QString coversText(const Budget &budget) {
     const bool sameYear = budget.startDate.year() == budget.endDate.year();
@@ -1872,7 +1762,7 @@ DiningScreen BudgetController::diningScreen(const QDate &today) const {
         for (qsizetype i = 0; i < entries.size(); ++i) unlogged[i] += inQuarter.at(i);
     }
     const QVector<qsizetype> order = shownDiningOrder();
-    const QVector<qsizetype> prepaid = prepaidExpenses(model_);
+    const QVector<qsizetype> prepaid = model_.prepaidExpenseIndices();
     const QVector<qsizetype> expenseOrder = shownExpenseOrder();
     const qsizetype entryCount = model_.diningEntries().size();
     for (int row = 0; row < order.size() && row < kDiningRecentCount; ++row) {
@@ -1891,8 +1781,8 @@ DiningScreen BudgetController::diningScreen(const QDate &today) const {
         case DiningEntryKind::BalanceUpdate:  // converted on load, so never in the ledger
         case DiningEntryKind::Adjustment: {
             shown.title = QStringLiteral("Balance update");
-            const std::optional<qint64> balance = balanceAtEndOf(
-                model_, entries, entry.wallet == DiningWallet::DiningPlus, entry.date);
+            const std::optional<qint64> balance =
+                diningWalletBalanceCents(quarters, entries, entry.wallet, entry.date);
             if (balance) shown.amount = QStringLiteral("= ") + points(*balance);
             break;
         }
@@ -2113,8 +2003,8 @@ std::optional<DiningEntryForm> BudgetController::diningEntryForm(int row) const 
         return DiningEntryForm{row, static_cast<DiningEntryType>(entry.kind), diningPlus,
                                plainDollars(entry.cents), entry.date, entry.place};
     // An adjustment is edited as the balance it gives at the end of its date.
-    const std::optional<qint64> balance =
-        balanceAtEndOf(model_, model_.diningLedger(), diningPlus, entry.date);
+    const std::optional<qint64> balance = diningWalletBalanceCents(
+        model_.diningQuarters(), model_.diningLedger(), entry.wallet, entry.date);
     return DiningEntryForm{row, DiningEntryType::BalanceUpdate, diningPlus,
                            balance ? plainDollars(*balance) : QString(), entry.date, QString()};
 }
@@ -2146,7 +2036,7 @@ bool BudgetController::updateDiningEntry(int row, const QString &amountText, con
         return commitAndShow(false, error, QString());
     const QString message = QStringLiteral("Entry updated.");
     // A top-up's expense moves with it, through the expense path so a budget it takes over asks.
-    const qsizetype linked = topUpLinks(model_).at(index);
+    const qsizetype linked = model_.topUpLinks().at(index);
     if (linked < 0) return saveOrAsk(std::move(next), std::nullopt, message);
     const Expense &expense = model_.expenses().at(linked);
     if (!next.replaceExpense(linked, plainDollars(entry->cents), date, expense.category, expense.tags,
@@ -2166,16 +2056,13 @@ int BudgetController::postDueSubscriptions(const QDate &today) {
     // The waiting question holds a copy of the model; posting now would make its answer stale.
     if (pendingDecision_) return 0;
     BudgetModel next = model_;
-    int added = 0;
     QString error;
-    for (qsizetype i = 0; i < next.subscriptions().size(); ++i) {
-        const std::optional<int> charged = chargeDue(next, i, today, &error);
-        if (!charged) {
-            if (display_) display_->showMessage(error, true);
-            return 0;
-        }
-        added += *charged;
+    const std::optional<int> charged = next.chargeDueSubscriptions(today, &error);
+    if (!charged) {
+        if (display_) display_->showMessage(error, true);
+        return 0;
     }
+    const int added = *charged;
     if (added == 0) return 0;
     // Saved before it is kept, so charges that could not be saved are posted again next time
     // instead of living only in memory.
@@ -2201,7 +2088,7 @@ bool BudgetController::addRepeatingExpense(const QString &amountText, const QDat
                                            const QString &name, const QDate &today) {
     if (name.trimmed().isEmpty())
         return commitAndShow(false, QStringLiteral("Name the expense to repeat it every month."), {});
-    if (paymentFor(category, false) != ExpensePayment::Card)
+    if (expensePaymentFor(category, false) != ExpensePayment::Card)
         return commitAndShow(false, QStringLiteral("Dining points expenses can't repeat."), {});
     QString error;
     const std::optional<qint64> cents =
@@ -2219,7 +2106,7 @@ bool BudgetController::addRepeatingExpense(const QString &amountText, const QDat
     s.billingDay = date.day();
     s.lastChargedMonth = QDate(date.year(), date.month(), 1);
     if (!next.addSubscription(s, &error) ||
-        !chargeDue(next, next.subscriptions().size() - 1, today, &error))
+        !next.chargeDueSubscription(next.subscriptions().size() - 1, today, &error))
         return commitAndShow(false, error, {});
     const QString message = QStringLiteral("Expense saved. %1 now repeats every month.")
                                 .arg(next.subscriptions().constLast().name);
@@ -2291,7 +2178,7 @@ bool BudgetController::saveSubscription(const SubscriptionEntry &entry, const QD
         if (index >= 0) s.lastChargedMonth = model_.subscriptions().at(index).lastChargedMonth;
         const bool replaced = next.replaceSubscription(index, s, &error);
         // A new day can make a charge due now; it posts in this save, never through a decision.
-        if (replaced && !chargeDue(next, index, today, &error)) return commitAndShow(false, error, {});
+        if (replaced && !next.chargeDueSubscription(index, today, &error)) return commitAndShow(false, error, {});
         if (replaced) model_ = std::move(next);
         return commitAndShow(replaced, error,
                              replaced ? QStringLiteral("%1 updated.").arg(model_.subscriptions().at(index).name)
@@ -2299,7 +2186,7 @@ bool BudgetController::saveSubscription(const SubscriptionEntry &entry, const QD
     }
     s.lastChargedMonth = subscriptionStartMonth(s.billingDay, today);
     if (!next.addSubscription(s, &error)) return commitAndShow(false, error, {});
-    const std::optional<int> charged = chargeDue(next, next.subscriptions().size() - 1, today, &error);
+    const std::optional<int> charged = next.chargeDueSubscription(next.subscriptions().size() - 1, today, &error);
     if (!charged) return commitAndShow(false, error, {});
     model_ = std::move(next);
     const QString name = model_.subscriptions().constLast().name;
@@ -2327,7 +2214,8 @@ bool BudgetController::cancelSubscriptionForExpense(int shownExpenseRow) {
     const QVector<qsizetype> order = shownExpenseOrder();
     const qsizetype index =
         shownExpenseRow >= 0 && shownExpenseRow < order.size()
-            ? subscriptionChargedBy(model_, model_.expenses().at(order.at(shownExpenseRow)))
+            ? subscriptionNamed(model_.subscriptions(),
+                              model_.expenses().at(order.at(shownExpenseRow)).name)
             : -1;
     return removeSubscriptionAndShow(index);
 }
@@ -2697,8 +2585,9 @@ AdvisorInput BudgetController::spendingPlanInput(const QDate &today) const {
     input.subscriptionsCents = model_.subscriptionsMonthlyCents();
 
     // The three full calendar months before today's month.
+    constexpr int kAverageMonths = 3;
     const QDate thisMonth(today.year(), today.month(), 1);
-    const QDate averageStart = thisMonth.addMonths(-3);
+    const QDate averageStart = thisMonth.addMonths(-kAverageMonths);
     const QDate averageEnd = thisMonth.addDays(-1);
     for (const QString &name : ruleCategories()) {
         AdvisorCategory category;
@@ -2706,17 +2595,16 @@ AdvisorInput BudgetController::spendingPlanInput(const QDate &today) const {
         const qsizetype budget = exactBudgetIndex(model_, name, period.start, period.end);
         if (budget >= 0) category.budgetCents = model_.budgets().at(budget).amountCents;
         category.spentCents = categorySpentCents(model_, name, period.start, period.end);
-        category.averageCents = categorySpentCents(model_, name, averageStart, averageEnd) / 3;
+        category.averageCents =
+            categorySpentCents(model_, name, averageStart, averageEnd) / kAverageMonths;
         input.categories.append(category);
     }
 
-    for (const DiningQuarter &quarter : model_.diningQuarters()) {
-        if (today < quarter.start || today > quarter.end) continue;
-        const DiningPace pace = diningPace(quarter, model_.diningEntries(), today);
+    if (const DiningQuarter *quarter = diningQuarterHolding(model_.diningQuarters(), today)) {
+        const DiningPace pace = diningPace(*quarter, model_.diningLedger(), today);
         input.hasDining = true;
         input.diningPointsLeft = double(pace.balanceCents) / 100.0;
         input.diningPacePointsLeft = double(pace.scuLineCents) / 100.0;
-        break;
     }
     return input;
 }

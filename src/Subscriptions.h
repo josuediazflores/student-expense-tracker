@@ -17,6 +17,9 @@ struct Subscription {
     QDate lastChargedMonth;  // valid, day 1: the latest month already charged (or skipped at the start)
 };
 
+// The subscription an expense of this name is a charge of: the one named like it, ignoring case
+// (active names are unique that way), or -1 for no match or an empty name.
+qsizetype subscriptionNamed(const QVector<Subscription> &subscriptions, const QString &name);
 // billingDay in year/month, or the month's last day when the month is shorter.
 QDate subscriptionChargeDate(int billingDay, int year, int month);
 // The charge date in the month after lastChargedMonth (may be before today when posting is behind).
