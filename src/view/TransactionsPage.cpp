@@ -6,6 +6,7 @@
 #include "RulesPage.h"
 #include "SpendingWidgets.h"
 #include "TransactionDetailPage.h"
+#include <QToolBar>
 
 namespace {
 // The category's icon, tinted its color, on a light wash of that color. Without an icon (an
@@ -81,6 +82,17 @@ QStringList checkedValues(const QList<QCheckBox *> &checks) {
         if (check->isChecked()) values.append(check->property("filterValue").toString());
     return values;
 }
+
+QString dateFilterLabel(const QDate &from, const QDate &to) {
+    const auto dateText = [](const QDate &date) { return date.toString(kDateFormat); };
+    if (!to.isValid()) return QObject::tr("From %1").arg(dateText(from));
+    if (!from.isValid()) return QObject::tr("Through %1").arg(dateText(to));
+    if (from == to) return dateText(from);
+    if (from.day() == 1 && to == from.addMonths(1).addDays(-1))
+        return from.toString(QStringLiteral("MMMM yyyy"));
+    const QString start = from.year() == to.year() ? from.toString(QStringLiteral("MMM d")) : dateText(from);
+    return QObject::tr("%1 to %2").arg(start, dateText(to));
+}
 }  // namespace
 
 TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack *pages,
@@ -114,6 +126,14 @@ TransactionsPage::TransactionsPage(BudgetController &controller, BudgetPageStack
     rulesButton_->setMinimumHeight(44);
     header->addWidget(rulesButton_);
     layout->addLayout(header);
+
+    filterChips_ = new QToolBar;
+    filterChips_->setObjectName(QStringLiteral("activeTransactionFilters"));
+    filterChips_->setAccessibleName(tr("Active filters"));
+    filterChips_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    filterChips_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    filterChips_->hide();
+    layout->addWidget(filterChips_);
 
     feedback_ = makeFeedbackLabel(QStringLiteral("transactionsFeedback"));
     layout->addWidget(feedback_);
@@ -230,7 +250,55 @@ void TransactionsPage::openWith(const TransactionFilter &filter) {
         search_->setText(filter.query);
     }
     clearMessage();
+    refreshFilterChips();
     refreshList();
+}
+
+void TransactionsPage::refreshFilterChips() {
+    for (QAction *action : filterChips_->actions()) {
+        filterChips_->removeAction(action);
+        action->deleteLater();
+    }
+    const auto addChip = [this](const QString &label, const QString &description,
+                                std::function<void(TransactionFilter &)> remove) {
+        QString text = label;
+        text.replace(QLatin1Char('&'), QStringLiteral("&&"));
+        auto *action = filterChips_->addAction(text + QStringLiteral("  ×"));
+        action->setToolTip(description);
+        auto *button = filterChips_->widgetForAction(action);
+        button->setProperty("filterChip", true);
+        button->setFocusPolicy(Qt::StrongFocus);
+        button->setAccessibleName(description);
+        button->setCursor(Qt::PointingHandCursor);
+        connect(action, &QAction::triggered, this, [this, remove] {
+            TransactionFilter next = filter_;
+            remove(next);
+            openWith(next);
+            filtersButton_->setFocus();
+        });
+    };
+    for (const QString &category : filter_.categories)
+        addChip(category, tr("Remove category filter: %1").arg(category),
+                [category](TransactionFilter &f) { f.categories.removeAll(category); });
+    for (const QString &tag : filter_.tags)
+        addChip(QStringLiteral("#") + tag, tr("Remove tag filter: %1").arg(tag),
+                [tag](TransactionFilter &f) { f.tags.removeAll(tag); });
+    if (filter_.from.isValid() || filter_.to.isValid()) {
+        const QString label = dateFilterLabel(filter_.from, filter_.to);
+        addChip(label, tr("Remove date filter: %1").arg(label),
+                [](TransactionFilter &f) { f.from = {}; f.to = {}; });
+    }
+    const QString min = filter_.minAmount.trimmed();
+    const QString max = filter_.maxAmount.trimmed();
+    if (!min.isEmpty() || !max.isEmpty()) {
+        QString label;
+        if (min.isEmpty()) label = tr("Up to $%1").arg(max);
+        else if (max.isEmpty()) label = tr("From $%1").arg(min);
+        else label = tr("$%1 to $%2").arg(min, max);
+        addChip(label, tr("Remove amount filter: %1").arg(label),
+                [](TransactionFilter &f) { f.minAmount.clear(); f.maxAmount.clear(); });
+    }
+    filterChips_->setVisible(!filterChips_->actions().isEmpty());
 }
 
 void TransactionsPage::clearMessage() { setInlineMessage(feedback_, {}, false); }
@@ -294,9 +362,15 @@ QWidget *TransactionsPage::makeRow(const TransactionRow &row) {
     titleFont.setPointSize(12);
     title->setFont(titleFont);
     text->addWidget(title);
-    auto *date = makeLabel(row.date, 11, false, true);
-    date->setTextFormat(Qt::PlainText);
-    text->addWidget(date);
+    const QString subtitle = row.name.isEmpty() ? row.date :
+        QStringLiteral("%1 · %2").arg(row.category, row.dateValue.toString(QStringLiteral("MMM d")));
+    auto *metadata = new ElidedLabel(subtitle);
+    QFont metadataFont = metadata->font();
+    metadataFont.setPointSize(11);
+    metadata->setFont(metadataFont);
+    metadata->setProperty("muted", true);
+    metadata->setToolTip(subtitle);
+    text->addWidget(metadata);
     line->addLayout(text, 1);
     auto *amount = makeLabel(row.amount, 12, true);
     amount->setTextFormat(Qt::PlainText);
@@ -458,22 +532,13 @@ void TransactionsPage::applyFilterForm() {
         filterSheet_->positionPanel();
         return;
     }
-    filter_ = filter;
-    clearMessage();
-    refreshList();
+    openWith(filter);
     filterSheet_->dismiss();
 }
 
 void TransactionsPage::clearFilters(bool clearSearch) {
     TransactionFilter cleared;
-    if (clearSearch) {
-        const QSignalBlocker blocker(search_);
-        search_->clear();
-    } else {
-        cleared.query = filter_.query;
-    }
-    filter_ = cleared;
-    clearMessage();
-    refreshList();
+    if (!clearSearch) cleared.query = filter_.query;
+    openWith(cleared);
     filterSheet_->dismiss();
 }

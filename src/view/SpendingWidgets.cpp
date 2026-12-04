@@ -19,8 +19,8 @@
 #include <cstdlib>
 
 namespace {
-constexpr int kBarHeight = 8;
-constexpr int kRowSpacing = 10;
+constexpr int kBarHeight = 5;
+constexpr int kRowSpacing = 2;
 // A pause this long starts a new trackpad gesture; macOS keeps sending momentum events
 // after the fingers lift, so a gesture can't be ended by its phase alone.
 constexpr quint64 kWheelGapMs = 200;
@@ -76,34 +76,35 @@ protected:
 
 QWidget *makeRow(const CategoryBarRow &row, QWidget *parent) {
     auto *widget = new BarRow(parent);
+    widget->setMinimumHeight(44);
     widget->setAccessibleName(
         QStringLiteral("%1, %2, %3").arg(row.label, row.amount, row.detail));
     auto *column = new QVBoxLayout(widget);
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(4);
+    column->setContentsMargins(2, 5, 2, 5);
+    column->setSpacing(5);
 
     auto *top = new QHBoxLayout;
     top->setSpacing(8);
     auto *name = new ElidedLabel(row.label, widget);
+    name->setMaximumWidth(name->sizeHint().width());
+    name->setToolTip(row.label);
+    auto *detail = new QLabel(row.detail, widget);
+    detail->setTextFormat(Qt::PlainText);
+    detail->setProperty("muted", true);
+    QFont detailFont = detail->font();
+    detailFont.setPointSize(11);
+    detail->setFont(detailFont);
     auto *amount = new QLabel(row.amount, widget);
     amount->setTextFormat(Qt::PlainText);
     QFont bold = amount->font();
     bold.setBold(true);
     amount->setFont(bold);
     top->addWidget(name, 1);
+    top->addWidget(detail);
+    top->addStretch();
     top->addWidget(amount, 0, Qt::AlignRight);
     column->addLayout(top);
-
-    auto *bottom = new QHBoxLayout;
-    bottom->setSpacing(8);
-    auto *detail = new QLabel(row.detail, widget);
-    detail->setTextFormat(Qt::PlainText);
-    QPalette muted = detail->palette();
-    muted.setColor(QPalette::WindowText, muted.color(QPalette::PlaceholderText));
-    detail->setPalette(muted);
-    bottom->addWidget(new BarTrack(row.fraction, row.color, widget), 1);
-    bottom->addWidget(detail, 0);
-    column->addLayout(bottom);
+    column->addWidget(new BarTrack(row.fraction, row.color, widget));
     if (row.activatable) {
         widget->setCursor(Qt::PointingHandCursor);
         widget->setFocusPolicy(Qt::StrongFocus);
@@ -139,12 +140,19 @@ CategoryBars::CategoryBars(QWidget *parent) : QWidget(parent) {
     connect(showAll_, &QPushButton::clicked, this, [this] { setExpanded(!expanded_); });
 }
 
-void CategoryBars::setRows(const QVector<CategoryBarRow> &rows) {
+void CategoryBars::setRows(const QVector<CategoryBarRow> &rows, const QString &purchaseAction) {
     qDeleteAll(rows_);
     rows_.clear();
     for (const CategoryBarRow &row : rows) {
         QWidget *widget = makeRow(row, this);
-        if (row.activatable) widget->installEventFilter(this);
+        if (row.activatable) {
+            widget->installEventFilter(this);
+            if (!purchaseAction.isEmpty()) {
+                const QString description = tr("%1 for %2").arg(purchaseAction, row.label);
+                widget->setAccessibleDescription(description);
+                widget->setToolTip(description);
+            }
+        }
         layout_->insertWidget(int(rows_.size()), widget);
         rows_.append(widget);
     }

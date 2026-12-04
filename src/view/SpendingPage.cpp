@@ -5,15 +5,12 @@
 #include "SpendingWidgets.h"
 #include "Theme.h"
 
-#include <QActionGroup>
 #include <QButtonGroup>
-#include <QMenu>
-#include <QToolButton>
 
 namespace {
 constexpr int kRingParts = 5;
 
-// In SpendingCompare's order, so an action's index is its enum value.
+// The picker's indices match SpendingCompare.
 const QStringList kCompareNames{QStringLiteral("This period"), QStringLiteral("Average"),
                                 QStringLiteral("vs. average"), QStringLiteral("vs. last period")};
 }  // namespace
@@ -203,41 +200,26 @@ QWidget *BudgetView::makeSpendingPage() {
     auto *breakdownHeader = new QHBoxLayout;
     breakdownHeader->addWidget(makeLabel(QStringLiteral("Breakdown"), 17, true));
     breakdownHeader->addStretch();
-    spendingCompareButton_ = new QToolButton;
-    spendingCompareButton_->setObjectName(QStringLiteral("spendingCompare"));
-    spendingCompareButton_->setPopupMode(QToolButton::InstantPopup);
-    auto *compareMenu = new QMenu(spendingCompareButton_);
-    auto *compareChoices = new QActionGroup(compareMenu);
-    compareChoices->setExclusive(true);
-    for (int i = 0; i < kCompareNames.size(); ++i) {
-        QAction *action = compareMenu->addAction(kCompareNames.at(i));
-        action->setCheckable(true);
-        action->setChecked(SpendingCompare(i) == spendingCompare_);
-        compareChoices->addAction(action);
-    }
-    spendingCompareButton_->setMenu(compareMenu);
-    connect(compareChoices, &QActionGroup::triggered, this, [this, compareMenu, showFreshView](QAction *action) {
-        spendingCompare_ = SpendingCompare(compareMenu->actions().indexOf(action));
+    spendingComparePicker_ = new QComboBox;
+    spendingComparePicker_->setObjectName(QStringLiteral("spendingCompare"));
+    spendingComparePicker_->setAccessibleName(QStringLiteral("Spending comparison"));
+    spendingComparePicker_->setMinimumHeight(28);
+    spendingComparePicker_->addItems(kCompareNames);
+    connect(spendingComparePicker_, &QComboBox::activated, this, [this, showFreshView](int index) {
+        spendingCompare_ = SpendingCompare(index);
         showFreshView();
     });
-    breakdownHeader->addWidget(spendingCompareButton_);
+    breakdownHeader->addWidget(spendingComparePicker_);
     breakdown->addLayout(breakdownHeader);
-    // Its own row: title, compare button and checkbox together are wider than a 375 px card.
-    auto *breakdownOptions = new QHBoxLayout;
-    spendingIncludeBills_ = new QCheckBox(QStringLiteral("Include bills"));
-    spendingIncludeBills_->setChecked(true);
-    connect(spendingIncludeBills_, &QCheckBox::toggled, this, [showFreshView] {
-        showFreshView();
-    });
-    breakdownOptions->addWidget(spendingIncludeBills_);
-    breakdownOptions->addStretch();
-    spendingRingToggle_ = new QPushButton;
-    spendingRingToggle_->setObjectName(QStringLiteral("spendingRingToggle"));
-    spendingRingToggle_->setProperty("pageBack", true);
-    spendingRingToggle_->setCheckable(true);
-    connect(spendingRingToggle_, &QPushButton::toggled, this, [this] { refreshSpending(); });
-    breakdownOptions->addWidget(spendingRingToggle_);
-    breakdown->addLayout(breakdownOptions);
+    auto *summary = new QVBoxLayout;
+    summary->setSpacing(1);
+    spendingBreakdownLabel_ = makeLabel({}, 12, false, true);
+    spendingBreakdownLabel_->setWordWrap(true);
+    spendingBreakdownAmount_ = makeLabel({}, 27, true);
+    spendingBreakdownAmount_->setWordWrap(true);
+    summary->addWidget(spendingBreakdownLabel_);
+    summary->addWidget(spendingBreakdownAmount_);
+    breakdown->addLayout(summary);
     spendingCompareNote_ = makeLabel(QString(), 12, false, true);
     spendingCompareNote_->setTextFormat(Qt::PlainText);
     spendingCompareNote_->setWordWrap(true);
@@ -246,6 +228,10 @@ QWidget *BudgetView::makeSpendingPage() {
     spendingCompareTotal_->setTextFormat(Qt::PlainText);
     spendingCompareTotal_->setWordWrap(true);
     breakdown->addWidget(spendingCompareTotal_);
+    spendingPeriodPurchases_ = makeButton({});
+    spendingPeriodPurchases_->setObjectName(QStringLiteral("spendingPeriodPurchases"));
+    spendingPeriodPurchases_->setProperty("pageBack", true);
+    breakdown->addWidget(spendingPeriodPurchases_, 0, Qt::AlignLeft);
     spendingRing_ = new RingChart;
     spendingRing_->setAccessibleName(QStringLiteral("Spending by category"));
     spendingRing_->setMinimumHeight(200);
@@ -255,23 +241,41 @@ QWidget *BudgetView::makeSpendingPage() {
     breakdown->addWidget(spendingBars_);
     // A category row opens Transactions for that category over what the breakdown shows:
     // the selected bar, or the whole period.
-    connect(spendingBars_, &CategoryBars::rowActivated, this, [this](int index) {
+    const auto openPurchases = [this](const QString &category) {
+        TransactionFilter filter;
+        if (!category.isEmpty()) filter.categories = {category};
+        filter.from = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 0);
+        filter.to = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 1).addDays(-1);
+        if (spendingSelected_ >= 0)
+            std::tie(filter.from, filter.to) =
+                spendingBarRange(controller_, spendingPeriod_, filter.from, filter.to, spendingSelected_);
+        openTransactions(filter);
+    };
+    connect(spendingPeriodPurchases_, &QPushButton::clicked, this, [openPurchases] { openPurchases({}); });
+    connect(spendingBars_, &CategoryBars::rowActivated, this, [this, openPurchases](int index) {
         const SpendingScreen screen = controller_.spendingScreen(
             spendingPeriod_, spendingAnchor_, spendingSelected_, spendingIncludeBills_->isChecked(),
             spendingCompare_);
-        if (index < 0 || index >= screen.slices.size() || screen.slices.at(index).isBills) return;
-        TransactionFilter filter;
-        filter.categories = {screen.slices.at(index).category};
-        filter.from = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 0);
-        filter.to = controller_.shiftSpendingPeriod(spendingPeriod_, spendingAnchor_, 1).addDays(-1);
-        if (screen.selected >= 0)
-            std::tie(filter.from, filter.to) =
-                spendingBarRange(controller_, spendingPeriod_, filter.from, filter.to, screen.selected);
-        openTransactions(filter);
+        if (index >= 0 && index < screen.slices.size() && !screen.slices.at(index).isBills)
+            openPurchases(screen.slices.at(index).category);
     });
     spendingEmpty_ = makeLabel(QString(), 12, false, true);
     spendingEmpty_->setWordWrap(true);
     breakdown->addWidget(spendingEmpty_);
+    auto *options = new QHBoxLayout;
+    spendingRingToggle_ = new QPushButton;
+    spendingRingToggle_->setObjectName(QStringLiteral("spendingRingToggle"));
+    spendingRingToggle_->setProperty("pageBack", true);
+    spendingRingToggle_->setIcon(QIcon::fromTheme(QStringLiteral("chart.pie")));
+    spendingRingToggle_->setCheckable(true);
+    connect(spendingRingToggle_, &QPushButton::toggled, this, [this] { refreshSpending(); });
+    options->addWidget(spendingRingToggle_, 0, Qt::AlignLeft);
+    options->addStretch();
+    spendingIncludeBills_ = new QCheckBox(QStringLiteral("Include bills"));
+    spendingIncludeBills_->setChecked(true);
+    connect(spendingIncludeBills_, &QCheckBox::toggled, this, showFreshView);
+    options->addWidget(spendingIncludeBills_);
+    breakdown->addLayout(options);
     layout->addWidget(breakdownCard);
     layout->addStretch(1);
     scroll->setWidget(page);
@@ -320,19 +324,29 @@ void BudgetView::refreshSpending() {
 
 void BudgetView::refreshSpendingBreakdown(const SpendingScreen &screen, bool dark, const QColor &grid,
                                           const QColor &muted) {
-    const QString choice = kCompareNames.at(int(screen.compare));
-    spendingCompareButton_->setText(choice + QStringLiteral(" ▾"));
-    spendingCompareButton_->setAccessibleName(QStringLiteral("Compare: %1").arg(choice));
-    spendingCompareButton_->menu()->actions().at(int(screen.compare))->setChecked(true);
-    spendingCompareButton_->setEnabled(screen.compareAvailable);
-    spendingCompareButton_->setToolTip(screen.compareAvailable
+    spendingComparePicker_->setCurrentIndex(int(screen.compare));
+    spendingComparePicker_->setEnabled(screen.compareAvailable);
+    spendingComparePicker_->setToolTip(screen.compareAvailable
                                            ? QString()
                                            : QStringLiteral("Tap the bar again to compare whole periods"));
     // With not enough history the note is the page's message instead, below.
-    spendingCompareNote_->setText(screen.compareNote);
+    const bool average = screen.compare == SpendingCompare::Average && !screen.notEnoughHistory;
+    QString purchaseAction;
+    if (average) {
+        const QString destination = screen.period == SpendingPeriod::Month
+            ? tr("%1 purchases").arg(screen.anchor.toString(QStringLiteral("MMMM")))
+            : tr("purchases for %1").arg(screen.title);
+        purchaseAction = tr("View %1").arg(destination);
+        spendingPeriodPurchases_->setText(tr("View all %1").arg(destination));
+        spendingPeriodPurchases_->setAccessibleDescription(tr("All categories for %1").arg(screen.title));
+    }
+    spendingPeriodPurchases_->setVisible(average);
+    spendingCompareNote_->setText(average
+        ? tr("%1. Select a category to see its purchases for %2.").arg(screen.compareNote, screen.title)
+        : screen.compareNote);
     spendingCompareNote_->setVisible(!screen.compareNote.isEmpty() && !screen.notEnoughHistory);
     spendingCompareTotal_->setText(screen.compareTotal);
-    spendingCompareTotal_->setVisible(!screen.compareTotal.isEmpty());
+    spendingCompareTotal_->setVisible(!screen.compareTotal.isEmpty() && screen.compare != SpendingCompare::Average);
 
     // The ring has no way to show a change, so only the two plain splits can use it.
     const bool plainSplit = screen.compare == SpendingCompare::ThisPeriod ||
@@ -343,12 +357,15 @@ void BudgetView::refreshSpendingBreakdown(const SpendingScreen &screen, bool dar
     const bool showRing = ringFits && spendingRingToggle_->isChecked();
     // The text says what a press does: the checked state has no style of its own. The choice
     // is kept while the ring isn't allowed, so it comes back with the next allowed view.
-    const QString ringText = spendingRingToggle_->isChecked() ? QStringLiteral("Hide ring")
-                                                              : QStringLiteral("Show ring");
+    const QString ringText = showRing ? QStringLiteral("Hide ring chart") : QStringLiteral("Show ring chart");
     spendingRingToggle_->setText(ringText);
     spendingRingToggle_->setAccessibleName(ringText);
     // The ring is a summary above the bars; the bars are what name each category.
     const bool showBars = !screen.slices.isEmpty() && !screen.notEnoughHistory;
+    spendingBreakdownLabel_->setText(screen.breakdownLabel);
+    spendingBreakdownAmount_->setText(screen.breakdownTotal);
+    spendingBreakdownLabel_->setVisible(showBars && !showRing);
+    spendingBreakdownAmount_->setVisible(showBars && !showRing);
 
     const RingParts ring = spendingRingParts(screen.slices, dark);
     spendingRing_->setSlices(ring.slices);
@@ -362,7 +379,7 @@ void BudgetView::refreshSpendingBreakdown(const SpendingScreen &screen, bool dar
         rows.append({slice.category, slice.amount, slice.change.isEmpty() ? slice.percent : slice.change,
                      slice.fraction, spendingCategoryColor(slice, dark), !slice.isBills});
     }
-    spendingBars_->setRows(rows);
+    spendingBars_->setRows(rows, purchaseAction);
     spendingBars_->setVisible(showBars);
 
     spendingEmpty_->setText(screen.notEnoughHistory

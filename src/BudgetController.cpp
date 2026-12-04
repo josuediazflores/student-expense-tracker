@@ -801,13 +801,13 @@ QString periodUnit(SpendingPeriod period, int count) {
 
 double dollarsAsDouble(const DecimalCents &cents) { return cents.toDollarsString().toDouble(); }
 
-// Slices for the rows, with their shares of the rows' total and bars against the largest.
+// Use the same total for the percentage labels and the length of each category bar.
 QVector<SpendingSlice> sliceRows(const QVector<CategorySpend> &rows) {
     QVector<DecimalCents> amounts;
-    double largest = 0;
+    double total = 0;
     for (const CategorySpend &entry : rows) {
         amounts.append(entry.spend);
-        largest = qMax(largest, dollarsAsDouble(entry.spend));
+        total += dollarsAsDouble(entry.spend);
     }
     const QVector<int> percents = roundedPercents(amounts);
     QVector<SpendingSlice> slices;
@@ -816,7 +816,7 @@ QVector<SpendingSlice> sliceRows(const QVector<CategorySpend> &rows) {
         const double value = dollarsAsDouble(entry.spend);
         slices.append({entry.category, formatMoney(entry.spend),
                        QStringLiteral("%1%").arg(percents.at(i)), value, entry.isBills, QString(),
-                       largest > 0 ? value / largest : 0.0});
+                       total > 0 ? value / total : 0.0});
     }
     return slices;
 }

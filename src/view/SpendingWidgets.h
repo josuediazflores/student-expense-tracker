@@ -20,7 +20,7 @@ class QVBoxLayout;
 struct CategoryBarRow {
     QString label;      // the category name, shown on the left
     QString amount;     // formatted, shown on the right
-    QString detail;     // beside the bar, for example "42%" or "+$12.00 more"
+    QString detail;     // beside the category, for example "42%" or "+$12.00 more"
     double fraction = 0;  // bar length as a share of the full width, 0 to 1
     QColor color;
     bool activatable = true;  // a tap or Enter on the row sends rowActivated
@@ -42,7 +42,7 @@ class CategoryBars : public QWidget {
 public:
     explicit CategoryBars(QWidget *parent = nullptr);
 
-    void setRows(const QVector<CategoryBarRow> &rows);
+    void setRows(const QVector<CategoryBarRow> &rows, const QString &purchaseAction = {});
     int rowCount() const { return int(rows_.size()); }
     int visibleRowCount() const;
     bool expanded() const { return expanded_; }

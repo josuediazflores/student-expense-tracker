@@ -45,6 +45,12 @@ void BudgetView::applyAppearance() {
         QPushButton[weekButton="true"]:focus { border-color: @link; }
         QPushButton[weekButton="true"]:pressed { background: @grid; }
         QLabel[muted="true"] { color: @muted; }
+        QToolBar#activeTransactionFilters { background: transparent; border: none; spacing: 6px; padding: 0; }
+        QToolButton[filterChip="true"] {
+            background: @tagFill; color: @tagInk; border: 1px solid @grid;
+            border-radius: 11px; padding: 4px 9px; min-height: 18px; font-size: 11pt;
+        }
+        QToolButton[filterChip="true"]:hover, QToolButton[filterChip="true"]:focus { border-color: @link; }
         QLabel[negative="true"], QLabel[error="true"] { color: @negative; }
         QLabel[warning="true"] { color: @warning; }
         QLabel#statusBadge {
