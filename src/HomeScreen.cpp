@@ -39,7 +39,7 @@ DiningCard diningCardOf(const BudgetModel &model, const QDate &today) {
     const std::optional<qsizetype> current = currentDiningQuarter(model.diningQuarters(), today);
     if (!current) return card;
     const DiningQuarter &q = model.diningQuarters().at(*current);
-    const DiningPace pace = diningPace(q, model.diningEntries(), today);
+    const DiningPace pace = diningPace(q, model.diningLedger(), today);
     card.state = DiningCard::State::Quarter;
     card.heading = dotted(QStringLiteral("Dining points"), weekdayDate(today));
     card.amount = points(pace.balanceCents);
@@ -130,8 +130,8 @@ RunningTotals runningTotals(const QVector<Expense> &expenses, const QDate &first
     QVector<DecimalCents> daily(lastDay);
     RunningTotals result;
     for (const Expense &expense : expenses) {
-        if (expense.date.year() != first.year() || expense.date.month() != first.month() ||
-            expense.date.day() > lastDay)
+        if (!countsAsSpending(expense) || expense.date.year() != first.year() ||
+            expense.date.month() != first.month() || expense.date.day() > lastDay)
             continue;
         daily[expense.date.day() - 1] = daily[expense.date.day() - 1] + expense.amountCents;
         result.anyExpense = true;

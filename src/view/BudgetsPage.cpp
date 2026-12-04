@@ -6,6 +6,7 @@
 #include "BudgetsPage.h"
 #include "Charts.h"
 #include "MonthSetupSheet.h"
+#include "SpendingPlanSheet.h"
 #include "SpendingWidgets.h"
 #include "SubscriptionSheet.h"
 #include "Theme.h"
@@ -174,7 +175,8 @@ QWidget *BudgetView::makeBudgetsPage() {
 }
 
 BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions actions)
-    : controller_(controller), actions_(std::move(actions)) {
+    : controller_(controller), actions_(std::move(actions)),
+      planClient_(std::make_unique<AnthropicClient>()), planKeys_(std::make_unique<ApiKeyStore>()) {
     setObjectName(QStringLiteral("budgetsPage"));
     const QDate today = QDate::currentDate();
     month_ = QDate(today.year(), today.month(), 1);
@@ -215,6 +217,13 @@ BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions action
 
     layout->addWidget(makeSummaryCard());
     layout->addWidget(makePlanCard());
+    auto *plan = makeButton(QStringLiteral("Get a spending plan"));
+    plan->setObjectName(QStringLiteral("budgetSpendingPlan"));
+    plan->setAccessibleName(QStringLiteral("Get a spending plan from Claude"));
+    plan->setIcon(QIcon::fromTheme(QStringLiteral("sparkles")));
+    plan->setMinimumHeight(44);
+    connect(plan, &QPushButton::clicked, this, [this] { openSpendingPlan(); });
+    layout->addWidget(plan);
     layout->addWidget(makeSubscriptionsCard());
     layout->addWidget(makeCategoriesCard());
     auto *add = makeButton(QStringLiteral("Add budget"), true);
@@ -224,6 +233,19 @@ BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions action
     connect(add, &QPushButton::clicked, this, [this] { actions_.addBudget(); });
     layout->addWidget(add);
     layout->addStretch();
+}
+
+void BudgetsPage::openSpendingPlan() {
+    SpendingPlanSheetHooks hooks;
+    hooks.input = [this] { return controller_.spendingPlanInput(QDate::currentDate()); };
+    hooks.apply = [this](const SpendingPlan &plan) {
+        const int set = controller_.applySpendingPlan(plan, QDate::currentDate());
+        refresh();
+        return set;
+    };
+    SpendingPlanSheet sheet(window(), *planClient_, *planKeys_, std::move(hooks));
+    sheet.setDark(appearanceIsDark());
+    sheet.exec();
 }
 
 void BudgetsPage::moveMonth(int moves) {

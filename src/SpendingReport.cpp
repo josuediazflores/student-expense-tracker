@@ -19,7 +19,8 @@ QDate quarterStart(const QDate &day) { return QDate(day.year(), (day.month() - 1
 DecimalCents spendBetween(const QVector<Expense> &expenses, const QDate &start, const QDate &end) {
     DecimalCents total;
     for (const Expense &expense : expenses)
-        if (expense.date >= start && expense.date <= end) total = total + expense.amountCents;
+        if (countsAsSpending(expense) && expense.date >= start && expense.date <= end)
+            total = total + expense.amountCents;
     return total;
 }
 
@@ -106,7 +107,7 @@ QVector<CategorySpend> spendByCategory(const BudgetModel &model, const QDate &st
                                        const QDate &end, bool includeBills) {
     QVector<CategorySpend> totals;
     for (const Expense &expense : model.expenses()) {
-        if (expense.date < start || expense.date > end) continue;
+        if (!countsAsSpending(expense) || expense.date < start || expense.date > end) continue;
         const QString name = expense.category.isEmpty() ? kUncategorized : expense.category;
         addTo(totals, {name, expense.amountCents});
     }
@@ -182,9 +183,11 @@ SpendingAverage averageSpending(const BudgetModel &model, PeriodKind kind, const
                                 bool includeBills) {
     constexpr int kMostPeriods = 6;
     SpendingAverage average;
-    if (model.expenses().isEmpty()) return average;
-    QDate earliest = model.expenses().first().date;
-    for (const Expense &expense : model.expenses()) earliest = std::min(earliest, expense.date);
+    QDate earliest;
+    for (const Expense &expense : model.expenses())
+        if (countsAsSpending(expense) && (!earliest.isValid() || expense.date < earliest))
+            earliest = expense.date;
+    if (!earliest.isValid()) return average;
 
     QVector<CategorySpend> sums;
     DecimalCents totalOfPeriods;

@@ -17,6 +17,8 @@ struct DiningPageActions {
     std::function<void(QWidget *source)> logPurchase;
     std::function<void(QWidget *source)> addMoney;
     std::function<void(QWidget *source, int row)> openEntry;
+    // A purchase row opens its expense, by the row Transactions shows it at.
+    std::function<void(int expenseRow)> openExpense;
 };
 
 class DiningPage : public QWidget {

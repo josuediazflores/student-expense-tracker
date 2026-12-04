@@ -23,7 +23,7 @@ const QString kNewer = QStringLiteral("Saved data is from a newer version.");
 const QString kBlocked =
     QStringLiteral("Saved data could not be loaded, so changes are not being saved.");
 const QString kQuestion = QStringLiteral(
-    "You already have a Meal plan budget of $250.00 for Nov 1, 2026 to Dec 1, 2026.");
+    "You already have a Dining points budget of $250.00 for Nov 1, 2026 to Dec 1, 2026.");
 const QDate kNov1(2026, 11, 1);
 const QDate kNov15(2026, 11, 15);
 const QDate kDec1(2026, 12, 1);
@@ -228,7 +228,7 @@ TEST_CASE("a version 1 file with duplicate budgets loads with both rows and an u
     CHECK(error.isEmpty());
     REQUIRE(model.budgets().size() == 2);
     for (const Budget &budget : model.budgets()) {
-        CHECK(budget.category == QStringLiteral("Meal plan"));
+        CHECK(budget.category == QStringLiteral("Dining points"));  // Meal plan, renamed on load
         CHECK(budget.amountCents == 25000);
         CHECK(budget.startDate == kNov1);
         CHECK(budget.endDate == kDec1);
@@ -240,7 +240,7 @@ TEST_CASE("a version 1 file with duplicate budgets loads with both rows and an u
     CHECK(model.expenses().at(0).category.isEmpty());
 }
 
-TEST_CASE("loading a version 1 file upgrades it to 4, changes no row, and keeps a version 1 backup") {
+TEST_CASE("loading a version 1 file upgrades it to 4, changes no row but the Meal plan rename, and keeps a version 1 backup") {
     TempDir tmp;
     REQUIRE(writeV1(tmp.path()));
     const QVector<QVariantList> budgetsBefore = rawRows(tmp.path(), kBudgetRows);
@@ -253,8 +253,12 @@ TEST_CASE("loading a version 1 file upgrades it to 4, changes no row, and keeps 
     REQUIRE(store.load(model));
 
     CHECK(userVersion(tmp.path()) == 4);
-    CHECK(rawRows(tmp.path(), kBudgetRows) == budgetsBefore);
+    // The two Meal plan budgets are now Dining points; every other value is as it was.
+    QVector<QVariantList> budgetsAfterRename = budgetsBefore;
+    for (QVariantList &row : budgetsAfterRename) row[1] = QStringLiteral("Dining points");
+    CHECK(rawRows(tmp.path(), kBudgetRows) == budgetsAfterRename);
     CHECK(rawRows(tmp.path(), kExpenseRows) == expensesBefore);
+    CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM budgets WHERE category = 'Meal plan'") == 0);
     CHECK(rawInt(tmp.path(), "SELECT COUNT(*) FROM expenses WHERE category = ''") == 1);
 
     REQUIRE(QFile::exists(backupPath(tmp.path())));
@@ -474,7 +478,7 @@ TEST_CASE("an upgraded file and a new file have the same expenses table shape") 
     const QVector<QVariantList> freshShape = rawRows(fresh.path(), "PRAGMA table_info(expenses)");
 
     CHECK(upgradedShape == freshShape);
-    REQUIRE(freshShape.size() == 7);
+    REQUIRE(freshShape.size() == 8);  // paid_with is the last column, added by the dining log
     // Columns are cid, name, type, notnull, dflt_value, pk; name and note are last.
     CHECK(freshShape.at(3).at(1).toString() == QStringLiteral("category"));
     CHECK(freshShape.at(3).at(2).toString() == QStringLiteral("TEXT"));
@@ -491,6 +495,10 @@ TEST_CASE("an upgraded file and a new file have the same expenses table shape") 
     }
     CHECK(freshShape.at(5).at(1).toString() == QStringLiteral("name"));
     CHECK(freshShape.at(6).at(1).toString() == QStringLiteral("note"));
+    CHECK(freshShape.at(7).at(1).toString() == QStringLiteral("paid_with"));
+    CHECK(freshShape.at(7).at(2).toString() == QStringLiteral("TEXT"));
+    CHECK(freshShape.at(7).at(3).toInt() == 1);
+    CHECK(freshShape.at(7).at(4).toString() == QStringLiteral("'card'"));
 }
 
 TEST_CASE("a version 5 file fails to load with the newer-version message and is left alone") {
@@ -538,7 +546,8 @@ TEST_CASE("the controller opens a version 1 file with duplicates and shows both 
 TEST_CASE("on a file that already holds duplicates, a new duplicate asks and Update replaces the first row") {
     App app(true);
 
-    CHECK_FALSE(app.controller.createBudget("Meal plan", "300.00", kNov15, kDec15));
+    // The file's Meal plan budgets were renamed on load, so the clash is with Dining points.
+    CHECK_FALSE(app.controller.createBudget("Dining points", "300.00", kNov15, kDec15));
     REQUIRE(app.display.conflicts.size() == 1);
     CHECK(app.display.conflicts.at(0) == kQuestion);
     CHECK(app.controller.resolveBudgetConflict(ConflictChoice::UpdateExisting));

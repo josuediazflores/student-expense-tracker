@@ -19,7 +19,8 @@ public:
                           BudgetView *sheetHost, RulesPage *rules,
                           std::function<QWidget *(int shownRow)> listFocus);
 
-    void open(const TransactionRow &row);
+    // Back returns to the Transactions list, or to returnTo when another page opened this one.
+    void open(const TransactionRow &row, QWidget *returnTo = nullptr);
     // The screen was refreshed. Unless this page's own save did it, a delete or another
     // change may have moved the rows, so the page goes back to the list.
     void screenChanged();
@@ -54,6 +55,7 @@ private:
     BudgetView *view_;
     BudgetPageStack *pages_;
     QWidget *mainPage_;
+    QWidget *returnPage_;
     RulesPage *rules_;
     std::function<QWidget *(int shownRow)> listFocus_;
     int row_ = -1;
@@ -82,6 +84,9 @@ private:
     ExpenseSheet *editSheet_;
     QLineEdit *editAmount_;
     QDateEdit *editDate_;
+    QWidget *editWallet_;  // Points · Dining Plus, for a Dining points expense
+    QPushButton *editWalletPoints_;
+    QPushButton *editWalletPlus_;
     QLabel *editFeedback_;
 
     ExpenseSheet *offerSheet_;

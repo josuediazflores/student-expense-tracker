@@ -109,8 +109,8 @@ TEST_CASE("Category rules: the built-in table, in order, and every category is a
         {"Lucky", "Groceries"},             {"Smart & Final", "Groceries"},
         {"99 Ranch", "Groceries"},          {"Sprouts", "Groceries"},
         {"Grocery Outlet", "Groceries"},
-        {"Benson", "Meal plan"},            {"SCU Dining", "Meal plan"},
-        {"Cellar Market", "Meal plan"},
+        // Benson, SCU Dining, Cellar Market and the other SCU dining places are Dining points
+        // rules; they are checked in test_dining_venue_rules.cpp and left out of this table.
         {"Uber", "Transport"},              {"Lyft", "Transport"},
         {"Shell", "Transport"},             {"Chevron", "Transport"},
         {"Caltrain", "Transport"},          {"VTA", "Transport"},
@@ -146,7 +146,9 @@ TEST_CASE("Category rules: the built-in table, in order, and every category is a
         {"Supercuts", "Health & wellness"}, {"Ulta", "Health & wellness"},
         {"Sephora", "Health & wellness"},
     };
-    const auto &built = builtInCategoryRules();
+    QVector<CategoryRule> built;  // every built-in except the Dining points ones, in order
+    for (const CategoryRule &r : builtInCategoryRules())
+        if (r.category != QStringLiteral("Dining points")) built.append(r);
     REQUIRE(built.size() == expected.size());
     for (int i = 0; i < expected.size(); ++i) {
         INFO("rule " << i << ": " << expected.at(i).matchText.toStdString());
@@ -160,11 +162,16 @@ TEST_CASE("Category rules: the built-in table, in order, and every category is a
     CHECK(builtInIndex("UberEats") < builtInIndex("Uber"));
     CHECK(builtInIndex("Amazon Prime") < builtInIndex("Amazon"));
     CHECK(builtInIndex("Starbucks") < builtInIndex("Target"));
-    for (const CategoryRule &r : built) CHECK(ruleCategories().contains(r.category));
+    for (const CategoryRule &r : builtInCategoryRules()) CHECK(ruleCategories().contains(r.category));
+    for (const char *text : {"Benson", "SCU Dining", "Cellar Market"}) {
+        INFO(text);
+        REQUIRE(builtInIndex(text) >= 0);
+        CHECK(builtInCategoryRules().at(builtInIndex(text)).category == QStringLiteral("Dining points"));
+    }
 }
 
 TEST_CASE("Category rules: the categories a rule may name, in picker order") {
-    const QStringList expected{"Meal plan",       "Groceries",     "Dining out",
+    const QStringList expected{"Dining points",   "Groceries",     "Dining out",
                                "Rent & utilities", "Transport",    "Travel",
                                "School supplies", "Shopping",      "Subscriptions",
                                "Entertainment",   "Health & wellness", "Other"};
@@ -203,19 +210,19 @@ TEST_CASE("Category rules: a hand pick after a suggestion also wins") {
     CategoryAutofill autofill;
     autofill.reset("Other");
     autofill.nameChanged(std::optional<QString>("Groceries"));
-    autofill.pick("Meal plan");
-    CHECK(autofill.nameChanged(std::optional<QString>("Dining out")) == QStringLiteral("Meal plan"));
+    autofill.pick("Dining points");
+    CHECK(autofill.nameChanged(std::optional<QString>("Dining out")) == QStringLiteral("Dining points"));
 }
 
 TEST_CASE("Category rules: resetting autofill clears the hand pick") {
     CategoryAutofill autofill;
     autofill.reset("Other");
     autofill.pick("Transport");
-    autofill.reset("Meal plan");
+    autofill.reset("Dining points");
     CHECK_FALSE(autofill.pickedByHand());
-    CHECK(autofill.category() == QStringLiteral("Meal plan"));
+    CHECK(autofill.category() == QStringLiteral("Dining points"));
     CHECK(autofill.nameChanged(std::optional<QString>("Groceries")) == QStringLiteral("Groceries"));
-    CHECK(autofill.nameChanged(std::nullopt) == QStringLiteral("Meal plan"));
+    CHECK(autofill.nameChanged(std::nullopt) == QStringLiteral("Dining points"));
 }
 
 TEST_CASE("Category rules: the model adds, updates, moves, and removes rules in order") {
@@ -342,7 +349,7 @@ TEST_CASE("Category rules: rules and turned-off built-ins survive saving and rel
         REQUIRE(store.load(model));
         REQUIRE(model.addRule(rule("walmart", "Other")));
         REQUIRE(model.addRule(rule("Boba   Guys", "Dining out")));
-        REQUIRE(model.addRule(rule("lyft", "Meal plan")));
+        REQUIRE(model.addRule(rule("lyft", "Dining points")));
         REQUIRE(model.moveRule(2, 0));
         REQUIRE(model.setBuiltInRuleEnabled("Target", false));
         REQUIRE(model.setBuiltInRuleEnabled("Uber Eats", false));
@@ -353,7 +360,7 @@ TEST_CASE("Category rules: rules and turned-off built-ins survive saving and rel
     REQUIRE(store.load(model));
     REQUIRE(model.rules().size() == 3);
     CHECK(model.rules().at(0).matchText == QStringLiteral("lyft"));
-    CHECK(model.rules().at(0).category == QStringLiteral("Meal plan"));
+    CHECK(model.rules().at(0).category == QStringLiteral("Dining points"));
     CHECK(model.rules().at(1).matchText == QStringLiteral("walmart"));
     CHECK(model.rules().at(1).category == QStringLiteral("Other"));
     CHECK(model.rules().at(2).matchText == QStringLiteral("Boba Guys"));

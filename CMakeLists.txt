@@ -10,7 +10,7 @@ set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
 # Qt6::Sql gives you QSqlDatabase/QSqlQuery, backed by SQLite.
-find_package(Qt6 COMPONENTS Core Widgets Sql REQUIRED)
+find_package(Qt6 COMPONENTS Core Widgets Sql Network REQUIRED)
 
 # Each MVC layer is its own target, so a Model or Controller that touches a
 # Widgets symbol fails to link instead of quietly depending on the GUI.
@@ -103,6 +103,26 @@ target_sources(budget_controller PRIVATE src/HomeScreen.cpp)
 target_sources(budget_model PRIVATE src/Subscriptions.cpp src/CsvImport.cpp)
 target_sources(budget_controller PRIVATE src/BudgetAlerts.cpp)
 target_sources(app PRIVATE src/view/AlertBanner.cpp)
+# The AI spending plan: the request and reply rules, and the Claude API client. Only this
+# library and plaid_client link Qt6::Network.
+add_library(budget_ai STATIC src/SpendingAdvisor.cpp src/AnthropicClient.cpp)
+target_include_directories(budget_ai PUBLIC src)
+target_link_libraries(budget_ai PUBLIC Qt6::Core Qt6::Network)
+target_link_libraries(budget_controller PUBLIC budget_ai)
+target_link_libraries(budget_charts PUBLIC budget_ai)
+target_sources(budget_charts PRIVATE src/view/SpendingPlanSheet.cpp)
+
+# Bank import through the Plaid sandbox. plaid_client is the only target that uses the network.
+add_library(plaid_client STATIC src/PlaidClient.cpp)
+target_include_directories(plaid_client PUBLIC src)
+target_link_libraries(plaid_client PUBLIC Qt6::Core Qt6::Network)
+target_sources(budget_model PRIVATE src/PlaidImport.cpp)
+target_sources(budget_charts PRIVATE src/view/PlaidSheets.cpp)
+target_link_libraries(app PRIVATE plaid_client)
+if(BUILD_TESTING)
+    target_link_libraries(test_build PRIVATE plaid_client)
+    target_link_libraries(view_tests PRIVATE plaid_client budget_controller)
+endif()
 
 if(BUILD_TESTING)
     # End-to-end tests open the real main window in-process, so they compile every source of
@@ -116,12 +136,16 @@ if(BUILD_TESTING)
         if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
             target_link_libraries(e2e_tests PRIVATE "${APPKIT_FRAMEWORK}")
         endif()
-        # Later lines of this file keep adding sources to app, so read its list once the whole
-        # file has been processed.
+        # Later lines of this file keep adding sources and libraries to app, so copy both once
+        # the whole file has been processed.
         function(e2e_add_app_sources)
             get_target_property(app_sources app SOURCES)
             list(FILTER app_sources EXCLUDE REGEX "(^|/)main\\.cpp$")
             target_sources(e2e_tests PRIVATE ${app_sources})
+            get_target_property(app_libs app LINK_LIBRARIES)
+            if(app_libs)
+                target_link_libraries(e2e_tests PRIVATE ${app_libs})
+            endif()
         endfunction()
         cmake_language(DEFER CALL e2e_add_app_sources)
         add_test(NAME e2e_tests COMMAND e2e_tests)

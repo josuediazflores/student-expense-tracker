@@ -4,6 +4,7 @@
 // Categories cards and Add budget at the bottom. The overview and editor pages stay in BudgetsPage.cpp's
 // BudgetView methods; this page asks the window to open them.
 
+#include "AnthropicClient.h"
 #include "Theme.h"
 
 class RingChart;
@@ -30,6 +31,8 @@ public:
 
 private:
     void moveMonth(int moves);
+    // The AI spending plan sheet, over the whole window; Apply sets this period's budgets.
+    void openSpendingPlan();
     QWidget *makeSummaryCard();
     QWidget *makePlanCard();
     QWidget *makeSubscriptionsCard();
@@ -41,6 +44,8 @@ private:
 
     BudgetController &controller_;
     BudgetsPageActions actions_;
+    std::unique_ptr<AnthropicClient> planClient_;
+    std::unique_ptr<ApiKeyStore> planKeys_;
     QDate month_;  // the first day of the shown month
     QDate currentMonth_;  // the first day of today's month at the last refresh
     QComboBox *icons_;  // never shown: the picker the glyph icons come from

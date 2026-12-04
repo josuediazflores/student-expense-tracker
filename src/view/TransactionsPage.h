@@ -3,7 +3,10 @@
 // The Transactions tab: every expense by month, with search and a filter sheet. Tapping one
 // opens its detail page; the header opens the Rules page and the CSV import.
 
+#include "PlaidClient.h"
 #include "Theme.h"
+
+#include <optional>
 
 class BudgetPageStack;
 class ExpenseSheet;
@@ -112,7 +115,14 @@ private:
     void applyFilterForm();
     void clearFilters(bool clearSearch);
     ImportSheet *makeImportForm();
+    // The Import button: a CSV file, the Plaid sandbox bank, or forgetting the bank or keys.
+    void chooseImport();
     void chooseImportFile();
+    // Asks for keys when none are known, then fetches what is new from the bank.
+    void importFromBank();
+    void showBankImport(const PlaidFetch &fetched);
+    // The import sheet over the list, or the preview's whole-file error on the page.
+    void openImportSheet(const ImportPreview &preview);
     // The one summary after an import, with Undo import while the import can still be undone.
     void showImportSummary(const ImportResult &result);
     QWidget *makeMonthCard(const TransactionMonth &month);
@@ -154,4 +164,13 @@ private:
 
     ExpenseSheet *importSheet_;
     ImportSheet *importForm_;
+
+    QSettings plaidSettings_ = navigationSettings();
+    NetworkPlaidTransport plaidTransport_;
+    PlaidClient plaidClient_{plaidTransport_, plaidSettings_};
+    // The bank's cursor after the shown preview, saved once its rows are imported.
+    QString bankCursor_;
+    // The saved cursor from before the last kept bank import, so Undo import can put it back.
+    // Empty after any later import.
+    std::optional<QString> cursorBeforeBankImport_;
 };
