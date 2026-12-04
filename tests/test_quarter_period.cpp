@@ -11,6 +11,7 @@
 #include "BudgetDisplay.h"
 #include "BudgetModel.h"
 #include "BudgetSummary.h"
+#include "persistence_test_support.h"
 
 #include <QDate>
 #include <QString>
@@ -811,6 +812,57 @@ TEST_CASE("Home in quarter mode after the known quarters keeps today's behaviour
     CHECK(a.heroDetail == b.heroDetail);
     CHECK(a.weekHeading == b.weekHeading);
     CHECK(a.weekAmount == b.weekAmount);
+}
+
+// ---- review fixes: custom dates in the preview, and quarter save skips the monthly question ----
+
+TEST_CASE("previewQuarter with custom dates names the weeks and the first week's start") {
+    // No calendar quarter holds Jun 12, 2027. Sun Jun 13 to Sat Sep 25 touches Jun 15 to Sep 20:
+    // 15 weeks (Jun 13 + 15 * 7 days = Sep 26).
+    App app;
+    const QuarterPreview preview =
+        app.controller.previewQuarter("3000", {}, d(2027, 6, 15), d(2027, 9, 20), d(2027, 6, 12));
+    CHECK(preview.line == "$3,000.00 to spread over 15 weeks from Jun 15");
+    CHECK_FALSE(preview.negative);
+}
+
+TEST_CASE("previewQuarter with custom dates that ended before today says to pick dates with today") {
+    App app;
+    const QuarterPreview preview =
+        app.controller.previewQuarter("3000", {}, d(2027, 6, 11), d(2027, 9, 20), d(2027, 9, 25));
+    CHECK(preview.line == "These dates ended Sep 20. Pick dates that include today.");
+    CHECK(preview.negative);
+}
+
+TEST_CASE("quarter save with a bill in quarter mode saves right away without a budgets-no-longer-fit question") {
+    // saveMonthPlan asks about the real current month, so the budgets sit in it. Custom dates
+    // around today keep the quarter known whatever day the test runs. $1,000.00 monthly money
+    // less a $200.00 bill and $900.00 of budgets would be -$100.00 in Monthly mode, but quarter
+    // mode budgets by quarter, so nothing is asked.
+    const QDate today = QDate::currentDate();
+    const QDate monthStart(today.year(), today.month(), 1);
+    const QDate monthEnd = monthStart.addMonths(1).addDays(-1);
+    persistence_test::FakeDisplay display;
+    App app;
+    app.controller.setDisplay(&display);
+    setBills(app.model, 100000);
+    QString error;
+    REQUIRE_MESSAGE(app.model.addBudget({"Food", 60000, monthStart, monthEnd}, &error), error.toStdString());
+    REQUIRE_MESSAGE(app.model.addBudget({"Fun", 30000, monthStart, monthEnd}, &error), error.toStdString());
+    setPeriod(app.model, BudgetPeriodKind::Quarter, std::nullopt, today.addDays(-30), today.addDays(60));
+    REQUIRE(app.controller.budgetPeriod() == BudgetPeriodKind::Quarter);
+    display.decisions.clear();
+
+    MonthPlanEntry entry;
+    entry.moneyText = "1000";
+    entry.bills = {{"Phone", "200", ""}};
+    entry.quarter = QuarterPlanEntry{"3000", QDate(), QDate()};
+
+    CHECK(app.controller.saveMonthPlan(entry));
+    CHECK(display.decisions.empty());
+    REQUIRE(app.model.incomePlan().has_value());
+    CHECK(app.model.incomePlan()->billsCents() == 20000);
+    CHECK(app.model.periodPlan().quarterMoneyCents == std::optional<qint64>(300000));
 }
 
 }  // TEST_SUITE
