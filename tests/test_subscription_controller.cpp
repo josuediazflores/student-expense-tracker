@@ -481,6 +481,33 @@ TEST_CASE("editing a subscription changes its name, amount and day and keeps the
     CHECK(w.lastMessage() == S("Netflix Premium updated."));
 }
 
+TEST_CASE("adding a subscription whose day is today says today's charge is in Expenses") {
+    Wired w;
+    REQUIRE(w.controller.saveSubscription(entry("Netflix", "15.49", "Subscriptions", "3"), kDec3));
+
+    CHECK(w.lastMessage() == S("Netflix added. Today's $15.49 charge is in Expenses."));
+    CHECK_FALSE(w.lastWasError());
+}
+
+TEST_CASE("idempotent: editing a subscription so a charge is due posts it in the same save, once") {
+    Wired w;
+    w.add(sub("Netflix", 1549, "Subscriptions", 25, kNov1));  // last charged in November, due Dec 25
+
+    REQUIRE(w.controller.saveSubscription(entry("Netflix Premium", "19.99", "Subscriptions", "5", 0), kDec10));
+
+    REQUIRE(w.expenseCount() == 1);
+    CHECK(w.model.expenses().at(0).date == kDec5);
+    CHECK(w.model.expenses().at(0).name == S("Netflix Premium"));
+    CHECK(w.model.expenses().at(0).amountCents == 1999);
+    REQUIRE(w.subCount() == 1);
+    CHECK(w.model.subscriptions().at(0).lastChargedMonth == kDec1);
+    const QStringList afterEdit = snapshot(w.model);
+
+    CHECK(w.controller.postDueSubscriptions(kDec10) == 0);
+
+    CHECK(snapshot(w.model) == afterEdit);
+}
+
 TEST_CASE("saving a subscription is refused with the plan's text for each bad input, and changes nothing") {
     Wired w;
     w.add(sub("Netflix", 1549, "Subscriptions", 5, kNov1));
