@@ -20,7 +20,7 @@ namespace {
 QDate d(int year, int month, int day) { return QDate(year, month, day); }
 
 DecimalCents dollars(const char *decimal) {
-    const std::optional<DecimalCents> parsed = DecimalCents::fromDecimal(QString::fromLatin1(decimal));
+    const std::optional<DecimalCents> parsed = DecimalCents::fromDollars(QString::fromLatin1(decimal));
     REQUIRE(parsed.has_value());
     return *parsed;
 }

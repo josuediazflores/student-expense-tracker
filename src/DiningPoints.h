@@ -79,3 +79,27 @@ bool diningQuarterCarriesOver(const DiningQuarter &q);
 // The carried points a quarter starting on newStart gets from previous: min(100 points, max(0, previous's balance at its end))
 // when previous carries over and newStart is 1..30 days after previous.end; otherwise empty.
 std::optional<qint64> diningCarryOverCents(const DiningQuarter &previous, const QVector<DiningEntry> &entries, const QDate &newStart);
+// The quarter holding date, or nothing.
+const DiningQuarter *diningQuarterHolding(const QVector<DiningQuarter> &quarters, const QDate &date);
+// A wallet's balance at the end of date from these ledger entries: Dining Plus overall, Resident
+// in the quarter holding date (nothing when no quarter holds it).
+std::optional<qint64> diningWalletBalanceCents(const QVector<DiningQuarter> &quarters,
+                                               const QVector<DiningEntry> &ledger,
+                                               DiningWallet wallet, const QDate &date);
+// Why an entry on this date is refused, or empty when it may be saved. Dining Plus never
+// expires, so only Resident entries need a quarter.
+QString diningDateProblem(const QVector<DiningQuarter> &quarters, DiningWallet wallet,
+                          const QDate &date);
+// Cents as whole points, rounded to the nearest point.
+qint64 wholePoints(qint64 cents);
+// The adjustment that makes a wallet's balance at the end of date read typedCents, measured on
+// these ledger entries. Empty, with the reason in *error, when diningDateProblem refuses the date.
+std::optional<DiningEntry> diningBalanceAdjustment(const QVector<DiningQuarter> &quarters,
+                                                   const QVector<DiningEntry> &ledger,
+                                                   DiningWallet wallet, const QDate &date,
+                                                   qint64 typedCents, QString *error);
+// The quarter the Dining page and Home card show: the one whose dates hold today, else the
+// latest one that ended before today, else the earliest one that starts after today; empty
+// with no quarters.
+std::optional<qsizetype> currentDiningQuarter(const QVector<DiningQuarter> &quarters,
+                                              const QDate &today);

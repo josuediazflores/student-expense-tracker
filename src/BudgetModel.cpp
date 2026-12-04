@@ -1,4 +1,5 @@
 #include "BudgetModel.h"
+#include "CategoryRules.h"
 #include "DiningPresets.h"
 #include "ExpenseTagRules.h"
 
@@ -433,6 +434,23 @@ QVector<qsizetype> diningTopUpLinks(const QVector<DiningEntry> &entries,
     return links;
 }
 
+ExpensePayment expensePaymentFor(const QString &category, bool diningPlus) {
+    if (category.trimmed() != kDiningPointsCategory) return ExpensePayment::Card;
+    return diningPlus ? ExpensePayment::DiningPlus : ExpensePayment::DiningPoints;
+}
+
+int spendingPercent(const DecimalCents &spent, qint64 limitCents) {
+    if (spent == 0) return 0;
+    if (spent >= DecimalCents(limitCents)) return 100;
+    // Only the progress bar uses an approximation. Amounts and overspending stay exact.
+    return qMin(99, static_cast<int>(100.0 * spent.toString().toDouble() / limitCents));
+}
+
+double spentShare(const DecimalCents &spent, qint64 limitCents) {
+    if (limitCents <= 0) return 0;
+    return std::min(1.0, spent.toString().toDouble() / limitCents);
+}
+
 bool BudgetModel::setExpensePayment(qsizetype index, ExpensePayment paidWith, QString *error) {
     if (index < 0 || index >= expenses_.size()) {
         if (error) *error = QStringLiteral("Choose an expense to edit.");
@@ -629,6 +647,17 @@ QVector<DiningEntry> BudgetModel::diningLedger() const {
     return ledger;
 }
 
+QVector<qsizetype> BudgetModel::topUpLinks() const {
+    return diningTopUpLinks(diningEntries_, expenses_, kDiningPointsCategory);
+}
+
+QVector<qsizetype> BudgetModel::prepaidExpenseIndices() const {
+    QVector<qsizetype> indices;
+    for (qsizetype i = 0; i < expenses_.size(); ++i)
+        if (!countsAsSpending(expenses_.at(i))) indices.append(i);
+    return indices;
+}
+
 bool BudgetModel::removeDiningEntry(qsizetype index, QString *error) {
     if (index < 0 || index >= diningEntries_.size()) {
         if (error) *error = QStringLiteral("Choose a dining entry.");
@@ -719,6 +748,26 @@ bool BudgetModel::chargeSubscription(qsizetype index, QString *error) {
         return false;
     s.lastChargedMonth = s.lastChargedMonth.addMonths(1);
     return true;
+}
+
+std::optional<int> BudgetModel::chargeDueSubscription(qsizetype index, const QDate &today,
+                                                      QString *error) {
+    int added = 0;
+    while (nextSubscriptionCharge(subscriptions_.at(index)) <= today) {
+        if (!chargeSubscription(index, error)) return std::nullopt;
+        ++added;
+    }
+    return added;
+}
+
+std::optional<int> BudgetModel::chargeDueSubscriptions(const QDate &today, QString *error) {
+    int added = 0;
+    for (qsizetype i = 0; i < subscriptions_.size(); ++i) {
+        const std::optional<int> charged = chargeDueSubscription(i, today, error);
+        if (!charged) return std::nullopt;
+        added += *charged;
+    }
+    return added;
 }
 
 qint64 BudgetModel::subscriptionsMonthlyCents() const {

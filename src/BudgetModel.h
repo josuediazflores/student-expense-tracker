@@ -11,7 +11,9 @@
 #include <QStringList>
 #include <QVector>
 
+#include <algorithm>
 #include <cstddef>
+#include <numeric>
 #include <optional>
 #include <type_traits>
 
@@ -54,7 +56,7 @@ struct BudgetPeriodPlan {
 };
 
 // How an expense was paid. Points and Dining Plus are prepaid: they move a dining balance and
-// never count as spending. The model stays category-agnostic; the controller picks the payment.
+// never count as spending. An Expense only records its payment; expensePaymentFor picks it.
 enum class ExpensePayment { Card, DiningPoints, DiningPlus };
 
 struct Expense {
@@ -77,6 +79,31 @@ inline const QString kDiningPlusExpenseName = QStringLiteral("Dining Plus");
 // exact amount; identical pairs link in order, the n-th such top-up with the n-th such expense.
 QVector<qsizetype> diningTopUpLinks(const QVector<DiningEntry> &entries,
                                     const QVector<Expense> &expenses, const QString &category);
+
+// An expense in Dining points is paid with points, or Dining Plus when chosen; any other is
+// paid by card.
+ExpensePayment expensePaymentFor(const QString &category, bool diningPlus);
+
+// A budget at or past this share of its amount is near its limit.
+constexpr int kNearLimitPercent = 80;
+// How full a budget's progress bar is, 0 to 100: only 0 spent is 0, and only a spent amount at or
+// over the limit is 100.
+int spendingPercent(const DecimalCents &spent, qint64 limitCents);
+// The share of limitCents that spent is, 0 to 1; 0 for a limit of nothing, so a bar never divides by zero.
+double spentShare(const DecimalCents &spent, qint64 limitCents);
+
+// Indices newest date first; on the same date the later entry (higher index) comes first.
+template <typename Item>
+QVector<qsizetype> newestFirst(const QVector<Item> &items) {
+    QVector<qsizetype> order(items.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&items](qsizetype a, qsizetype b) {
+        const QDate &dateA = items.at(a).date;
+        const QDate &dateB = items.at(b).date;
+        return dateA != dateB ? dateA > dateB : a > b;
+    });
+    return order;
+}
 
 constexpr qsizetype maxExpenseNameLength = 60;
 constexpr qsizetype maxExpenseNoteLength = 500;
@@ -213,6 +240,11 @@ public:
     bool addDiningEntry(const DiningEntry &e, QString *error = nullptr);
     bool replaceDiningEntry(qsizetype index, const DiningEntry &e, QString *error = nullptr);
     bool removeDiningEntry(qsizetype index, QString *error = nullptr);
+    // For each dining entry (same index), the card expense its top-up saved in Dining points, or -1.
+    QVector<qsizetype> topUpLinks() const;
+    // The prepaid expenses' indices in expense order: diningLedger() lists one Purchase for each,
+    // after the dining entries.
+    QVector<qsizetype> prepaidExpenseIndices() const;
     bool diningCardHidden() const { return diningCardHidden_; }
     void setDiningCardHidden(bool hidden) { diningCardHidden_ = hidden; }
 
@@ -229,6 +261,13 @@ public:
     // Appends the next charge as an expense (name, amount, category, no tags, no note) dated
     // nextSubscriptionCharge(s), and moves lastChargedMonth one month on. The only way the month moves.
     bool chargeSubscription(qsizetype index, QString *error = nullptr);
+    // Charges the subscription at index for every month due on or before today. Returns how many
+    // charges it added, or nothing with the reason in *error.
+    std::optional<int> chargeDueSubscription(qsizetype index, const QDate &today,
+                                             QString *error = nullptr);
+    // chargeDueSubscription for every subscription in order: the charges added in all, or nothing
+    // with the reason in *error at the first failure (earlier subscriptions stay charged).
+    std::optional<int> chargeDueSubscriptions(const QDate &today, QString *error = nullptr);
     qint64 subscriptionsMonthlyCents() const;
 
 private:

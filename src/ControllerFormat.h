@@ -12,7 +12,6 @@
 #include <QString>
 #include <QVector>
 
-#include <optional>
 
 namespace ControllerFormat {
 
@@ -56,11 +55,6 @@ QString monthDay(const QDate &date);     // "Dec 3"
 // Dining points read like money without the $: "1,204.50", "-12.50".
 QString points(qint64 cents);
 
-// The quarter the Dining page and Home card show: the one whose dates hold today, else the
-// latest one that ended before today, else the earliest one that starts after today; empty
-// with no quarters.
-std::optional<qsizetype> currentDiningQuarter(const QVector<DiningQuarter> &quarters,
-                                              const QDate &today);
 BudgetStatus budgetStatusOf(DiningStatus status);
 QString statusText(BudgetStatus status);  // "On track", "Watch", "Over"
 

@@ -204,14 +204,20 @@ TEST_CASE("model rules chargeDueSubscriptions returns zero with no subscriptions
 
 TEST_CASE("model rules chargeDueSubscriptions stops with nothing and the reason at the first failure") {
     BudgetModel model;
-    add(model, sub(QStringLiteral("Big"), std::numeric_limits<qint64>::max() - 10, 5, d(2026, 9, 1)));
+    // Spending already sits 7 cents under the qint64 limit, so the first charge (15.49) cannot fit.
+    QString setupError;
+    REQUIRE_MESSAGE(model.addExpense(QStringLiteral("92233720368547758.00"), d(2026, 8, 1), &setupError),
+                    setupError.toStdString());
     add(model, sub(QStringLiteral("Netflix"), 1549, 5, d(2026, 9, 1)));
+    add(model, sub(QStringLiteral("Spotify"), 1549, 5, d(2026, 9, 1)));
 
     QString error;
     const std::optional<int> added = model.chargeDueSubscriptions(d(2026, 12, 3), &error);
 
     CHECK_FALSE(added.has_value());
     CHECK(error == QStringLiteral("Total spending is too large."));
-    // It stopped: the subscription after the failing one was never charged.
+    // It stopped: nothing was charged, and the subscription after the failing one was never tried.
+    CHECK(model.expenses().size() == 1);
+    CHECK(model.subscriptions().at(0).lastChargedMonth == d(2026, 9, 1));
     CHECK(model.subscriptions().at(1).lastChargedMonth == d(2026, 9, 1));
 }

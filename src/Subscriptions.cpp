@@ -4,6 +4,13 @@ namespace {
 QDate firstOfMonth(const QDate &date) { return QDate(date.year(), date.month(), 1); }
 }  // namespace
 
+qsizetype subscriptionNamed(const QVector<Subscription> &subscriptions, const QString &name) {
+    if (name.isEmpty()) return -1;
+    for (qsizetype i = 0; i < subscriptions.size(); ++i)
+        if (subscriptions.at(i).name.compare(name, Qt::CaseInsensitive) == 0) return i;
+    return -1;
+}
+
 QDate subscriptionChargeDate(int billingDay, int year, int month) {
     const QDate first(year, month, 1);
     return QDate(year, month, qMin(billingDay, first.daysInMonth()));
