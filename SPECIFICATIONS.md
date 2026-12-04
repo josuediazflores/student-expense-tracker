@@ -114,20 +114,23 @@ Home also calculates a spending allowance for each active budget. It subtracts m
 
 The app reads `budget.sqlite` from the per-user application data folder on startup and saves changes in a single SQLite transaction. It holds a lock on the file while open. A failed load prevents subsequent saves from overwriting unreadable data. If a save fails, the app reports the error and the last committed data stays on disk.
 
-The [ER diagram](docs/diagrams/er-diagram.pdf) shows the four tables defined in [BudgetStore.cpp](src/BudgetStore.cpp). The schema declares no foreign keys. The app matches purchases to budgets by category and date, and reads the fixed bills as one list for the current monthly plan.
-
-The diagram uses entity-specific labels for the primary keys. `budget_id`, `expense_id`, and `fixed_bill_id` each correspond to the `position` column in their respective tables. A record’s position can change when an earlier item is deleted. `income_plan_id` corresponds to `income_plan.id`, which always equals `1` for a saved plan.
+The [ER diagram](docs/diagrams/er-diagram.pdf) shows all nine tables defined in [BudgetStore.cpp](src/BudgetStore.cpp), with every column's type, `NOT NULL`, default and `CHECK` as SQLite stores them. The schema declares no foreign keys. The diagram's dashed lines R1 to R6 are the links the app makes by matching values, such as purchases to budgets by category and date, and its legend explains each one.
 
 | Table | SQLite columns | How the app uses the records |
 | --- | --- | --- |
 | `budgets` | `position INTEGER PRIMARY KEY`, `category TEXT`, `amount_cents INTEGER`, `start_date TEXT`, `end_date TEXT` | Each budget has a nonempty category, a whole-cent amount, and an inclusive date range. |
-| `expenses` | `position INTEGER PRIMARY KEY`, `amount_dollars TEXT`, `date TEXT`, `category TEXT`, `tags TEXT` | Dollar text preserves fractional cents. An empty category means Uncategorized. Tags are a JSON array of strings with a default of `[]`. |
+| `expenses` | `position INTEGER PRIMARY KEY`, `amount_dollars TEXT`, `date TEXT`, `category TEXT`, `tags TEXT`, `name TEXT`, `note TEXT` | Dollar text preserves fractional cents. An empty category means Uncategorized. Tags are a JSON array of strings with a default of `[]`. |
+| `category_rules` | `position INTEGER PRIMARY KEY`, `match_text TEXT`, `category TEXT` | The student's own rules, in the order they set. A rule suggests its category when an expense name contains its text. |
+| `app_settings` | `key TEXT PRIMARY KEY`, `value TEXT` | Saved settings as text, such as the budget period, the monthly budget, the quarter money and switched-off built-in rules. |
 | `income_plan` | `id INTEGER PRIMARY KEY`, `monthly_income_cents INTEGER` | The only permitted ID is `1`. An absent row means setup is unanswered. A saved row with `NULL` income means the student entered no regular income. |
-| `fixed_bills` | `position INTEGER PRIMARY KEY`, `name TEXT`, `amount_cents INTEGER` | Each row records one recurring monthly bill in whole cents. Its position preserves entry order. |
+| `fixed_bills` | `position INTEGER PRIMARY KEY`, `name TEXT`, `amount_cents INTEGER`, `due_day INTEGER` | Each row records one recurring monthly bill in whole cents. Its position preserves entry order. `due_day` is `NULL` for a bill saved before due days existed. |
+| `dining_quarters` | `position INTEGER PRIMARY KEY`, `name TEXT`, `plan TEXT`, `start_date TEXT`, `end_date TEXT`, `starting_cents INTEGER`, `carried_cents INTEGER`, `set_aside_cents INTEGER` | One row per dining quarter, with its meal plan, starting and carried points, and the points set aside for the Cellar Market. |
+| `dining_entries` | `position INTEGER PRIMARY KEY`, `wallet TEXT`, `kind TEXT`, `entry_date TEXT`, `cents INTEGER`, `place TEXT` | Dining purchases, Dining Plus top-ups and balance updates. `wallet` is `resident` or `dining_plus`; `kind` is `purchase`, `balance_update` or `dining_plus_top_up`. |
+| `subscriptions` | `position INTEGER PRIMARY KEY`, `name TEXT`, `amount_cents INTEGER`, `category TEXT`, `billing_day INTEGER`, `last_charged_month TEXT` | Monthly subscriptions. The app logs each month's charge as an expense and records the month in `last_charged_month`. |
 
-All non-key columns are required except `monthly_income_cents`. Dates are stored as `yyyy-MM-dd`. On save, the store numbers budgets, expenses, and bills from zero within their respective lists. When the student skips setup, it saves the plan row with `NULL` income and an empty bill list.
+All non-key columns are required except `monthly_income_cents` and `due_day`. Dates are stored as `yyyy-MM-dd`. On save, the store numbers the rows of each list from zero, so a record's position can change when an earlier item is deleted. When the student skips setup, it saves the plan row with `NULL` income and an empty bill list.
 
-The current `PRAGMA user_version` is **3**. Before upgrading a version 1 or 2 file, the app makes a backup named `budget.sqlite.v1-backup.sqlite` or `budget.sqlite.v2-backup.sqlite`. If the name already exists, it chooses a timestamped name. The version 1 upgrade adds expense category and tags. The version 2 upgrade adds tags. Each upgrade commits only after all saved records load successfully. The store creates the two income and bill tables if needed when opening the database, without changing version 3.
+The current `PRAGMA user_version` is **4**. Before upgrading a version 1, 2 or 3 file, the app makes a backup named like `budget.sqlite.v3-backup.sqlite`. If the name already exists, it chooses a timestamped name. The upgrades add expense category, then tags, then name, note, `category_rules` and `app_settings`. Each upgrade commits only after all saved records load successfully. The store creates the income, bill, dining and subscription tables if needed when opening the database, without changing the version.
 
 ## Testing
 

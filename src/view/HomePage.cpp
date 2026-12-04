@@ -78,7 +78,9 @@ QWidget *BudgetView::makeHomePage() {
     balance->addWidget(heroAmount_);
     balance->addWidget(heroHeading_);
     balance->addWidget(heroDetail_);
-    balance->addSpacing(14);
+    // The gap above the week block is the amount's own top margin, so it goes away with the block
+    // when there is no week to show.
+    weekAmount_->setContentsMargins(0, 14, 0, 0);
     balance->addWidget(weekAmount_);
     balance->addWidget(weekHeading_);
     layout->addWidget(balanceCard);

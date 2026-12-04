@@ -71,10 +71,23 @@ const QVector<Example> &examples() {
         {"99 Ranch Market", "99 Ranch", "Groceries"},
         {"Sprouts Farmers Market", "Sprouts", "Groceries"},
         {"Grocery Outlet", "Grocery Outlet", "Groceries"},
-        // 4. Meal plan
-        {"Benson Memorial Center", "Benson", "Meal plan"},
-        {"SCU Dining plan", "SCU Dining", "Meal plan"},
-        {"Cellar Market", "Cellar Market", "Meal plan"},
+        // 4. Dining points
+        {"Benson Memorial Center", "Benson", "Dining points"},
+        {"SCU Dining plan", "SCU Dining", "Dining points"},
+        {"Cellar Market", "Cellar Market", "Dining points"},
+        {"La Parilla burrito", "La Parilla", "Dining points"},
+        {"Trattoria pasta night", "Trattoria", "Dining points"},
+        {"The Slice pizza", "The Slice", "Dining points"},
+        {"Global Grill lunch", "Global Grill", "Dining points"},
+        {"Spice Market bowl", "Spice Market", "Dining points"},
+        {"Fire Grill dinner", "Fire Grill", "Dining points"},
+        {"Poke & Sushi bowl", "Poke & Sushi", "Dining points"},
+        {"Poke and Sushi bowl", "Poke and Sushi", "Dining points"},
+        {"Chef's Table dinner", "Chef's Table", "Dining points"},
+        {"Simply Oasis lunch", "Simply Oasis", "Dining points"},
+        {"Stacks Deli sandwich", "Stacks Deli", "Dining points"},
+        {"Soup/Salad Bar lunch", "Soup/Salad Bar", "Dining points"},
+        {"Mission Bakery and Cafe", "Mission Bakery", "Dining points"},
         // 5. Transport
         {"Uber ride", "Uber", "Transport"},
         {"Uber trip", "Uber", "Transport"},
@@ -162,7 +175,7 @@ QString firstBuiltInMatch(const QString &name) {
 }  // namespace
 
 TEST_CASE("Student categories: the picker list is the 12 plan categories, in order") {
-    const QStringList expected{"Meal plan",       "Groceries",     "Dining out",
+    const QStringList expected{"Dining points",   "Groceries",     "Dining out",
                                "Rent & utilities", "Transport",    "Travel",
                                "School supplies", "Shopping",      "Subscriptions",
                                "Entertainment",   "Health & wellness", "Other"};
@@ -360,7 +373,7 @@ TEST_CASE("Student categories: the controller suggests the new categories") {
     CHECK(controller.suggestCategory("PG&E") == QStringLiteral("Rent & utilities"));
     CHECK(controller.suggestCategory("AMC Theatres") == QStringLiteral("Entertainment"));
     CHECK(controller.suggestCategory("Cowell Center copay") == QStringLiteral("Health & wellness"));
-    CHECK(controller.suggestCategory("Cellar Market") == QStringLiteral("Meal plan"));
+    CHECK(controller.suggestCategory("Cellar Market") == QStringLiteral("Dining points"));
     CHECK(controller.suggestCategory("Targeted ads").isEmpty());
     CHECK(controller.suggestCategory("Shellfish").isEmpty());
 }

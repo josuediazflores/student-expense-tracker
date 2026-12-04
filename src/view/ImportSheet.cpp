@@ -401,6 +401,10 @@ void ImportSheet::fillList() {
     rowsScroll_->setMinimumHeight(
         count > 0 ? qMin(count, kRowsShown) * rows_->itemAt(0)->widget()->sizeHint().height() : 0);
     rowsScroll_->setVisible(count > 0);
+    // PlaidImport::formatName; the view does not include Model headers.
+    const bool fromBank = preview_.formatName == QLatin1String("Plaid sandbox");
+    empty_->setText(fromBank ? QStringLiteral("There is nothing new to add from your bank.")
+                             : QStringLiteral("There is nothing new to add from this file."));
     empty_->setVisible(count == 0);
     confirm_->setText(QStringLiteral("Import %1").arg(countText(count, "expense", "expenses")));
     confirm_->setEnabled(count > 0);

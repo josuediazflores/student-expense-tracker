@@ -2,13 +2,17 @@
 #include "BudgetView.h"
 
 #include "BudgetPageStack.h"
+#include "BudgetPeriod.h"
 #include "BudgetsPage.h"
 #include "Charts.h"
 #include "MonthSetupSheet.h"
+#include "SpendingPlanSheet.h"
 #include "SpendingWidgets.h"
 #include "SubscriptionSheet.h"
 #include "Theme.h"
 #include "TransactionsPage.h"
+
+#include <QButtonGroup>
 
 QWidget *BudgetView::makeBudgetOverviewPage() {
     auto *page = new QWidget;
@@ -162,7 +166,7 @@ QWidget *BudgetView::makeBudgetsPage() {
         {[this](int row, QPushButton *source) { openBudgetOverview(row, source, true); },
          [this] { openBudgetEditor(-1); },
          [this](QWidget *source, const QDate &month) {
-             monthSetup_->open(source, false, nullptr, month);
+             monthSetup_->openQuarterPlan(source, month);
          },
          [this](int row, QWidget *source) { subscriptionSheet_->openEdit(source, row); },
          [this](QWidget *source) { subscriptionSheet_->openAdd(source); }});
@@ -171,7 +175,8 @@ QWidget *BudgetView::makeBudgetsPage() {
 }
 
 BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions actions)
-    : controller_(controller), actions_(std::move(actions)) {
+    : controller_(controller), actions_(std::move(actions)),
+      planClient_(std::make_unique<AnthropicClient>()), planKeys_(std::make_unique<ApiKeyStore>()) {
     setObjectName(QStringLiteral("budgetsPage"));
     const QDate today = QDate::currentDate();
     month_ = QDate(today.year(), today.month(), 1);
@@ -212,6 +217,13 @@ BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions action
 
     layout->addWidget(makeSummaryCard());
     layout->addWidget(makePlanCard());
+    auto *plan = makeButton(QStringLiteral("Get a spending plan"));
+    plan->setObjectName(QStringLiteral("budgetSpendingPlan"));
+    plan->setAccessibleName(QStringLiteral("Get a spending plan from Claude"));
+    plan->setIcon(QIcon::fromTheme(QStringLiteral("sparkles")));
+    plan->setMinimumHeight(44);
+    connect(plan, &QPushButton::clicked, this, [this] { openSpendingPlan(); });
+    layout->addWidget(plan);
     layout->addWidget(makeSubscriptionsCard());
     layout->addWidget(makeCategoriesCard());
     auto *add = makeButton(QStringLiteral("Add budget"), true);
@@ -221,6 +233,19 @@ BudgetsPage::BudgetsPage(BudgetController &controller, BudgetsPageActions action
     connect(add, &QPushButton::clicked, this, [this] { actions_.addBudget(); });
     layout->addWidget(add);
     layout->addStretch();
+}
+
+void BudgetsPage::openSpendingPlan() {
+    SpendingPlanSheetHooks hooks;
+    hooks.input = [this] { return controller_.spendingPlanInput(QDate::currentDate()); };
+    hooks.apply = [this](const SpendingPlan &plan) {
+        const int set = controller_.applySpendingPlan(plan, QDate::currentDate());
+        refresh();
+        return set;
+    };
+    SpendingPlanSheet sheet(window(), *planClient_, *planKeys_, std::move(hooks));
+    sheet.setDark(appearanceIsDark());
+    sheet.exec();
 }
 
 void BudgetsPage::moveMonth(int moves) {
@@ -319,8 +344,38 @@ QWidget *BudgetsPage::makeSummaryCard() {
 QWidget *BudgetsPage::makePlanCard() {
     auto *card = new QWidget;
     auto *layout = makeCardLayout(card, QStringLiteral("monthlyPlanCard"));
+
+    // Monthly · This quarter, styled like the Spending page's period segments.
+    auto *segments = new QWidget;
+    segments->setObjectName(QStringLiteral("budgetPeriodSegments"));
+    auto *segmentRow = new QHBoxLayout(segments);
+    segmentRow->setContentsMargins(3, 3, 3, 3);
+    segmentRow->setSpacing(2);
+    planPeriods_ = new QButtonGroup(segments);
+    const struct {
+        BudgetPeriodKind kind;
+        const char *objectName, *text, *accessibleName;
+    } choices[] = {{BudgetPeriodKind::Monthly, "budgetPeriodMonthly", "Monthly", "Budget by month"},
+                   {BudgetPeriodKind::Quarter, "budgetPeriodQuarter", "This quarter", "Budget by quarter"}};
+    for (const auto &choice : choices) {
+        auto *button = new QPushButton(QString::fromLatin1(choice.text));
+        button->setObjectName(QString::fromLatin1(choice.objectName));
+        button->setProperty("periodSegment", true);
+        button->setCheckable(true);
+        button->setAccessibleName(QString::fromLatin1(choice.accessibleName));
+        planPeriods_->addButton(button, int(choice.kind));
+        segmentRow->addWidget(button, 1);
+    }
+    connect(planPeriods_, &QButtonGroup::idClicked, this, [this](int id) {
+        // A failed save leaves the period as it was, so the segments go back to match it.
+        if (!controller_.setBudgetPeriod(BudgetPeriodKind(id))) refresh();
+    });
+    layout->addWidget(segments);
+
     auto *heading = new QHBoxLayout;
-    heading->addWidget(makeLabel(QStringLiteral("Monthly money"), 17, true), 1);
+    planHeading_ = makeLabel(QString(), 17, true);
+    planHeading_->setObjectName(QStringLiteral("monthlyPlanHeading"));
+    heading->addWidget(planHeading_, 1);
     planEdit_ = new QPushButton;
     planEdit_->setObjectName(QStringLiteral("monthlyPlanEdit"));
     planEdit_->setProperty("pageBack", true);
@@ -330,20 +385,47 @@ QWidget *BudgetsPage::makePlanCard() {
     layout->addLayout(heading);
 
     planPrompt_ = new QWidget;
+    planPrompt_->setObjectName(QStringLiteral("monthlyPlanPrompt"));
     auto *prompt = new QVBoxLayout(planPrompt_);
     prompt->setContentsMargins(0, 0, 0, 0);
     prompt->setSpacing(2);
-    prompt->addWidget(makeLabel(QStringLiteral("Add your monthly money"), 13, true));
-    auto *hint = makeLabel(QStringLiteral("Your income, your allowance, or the most you want to "
-                                          "spend this month. Bills and budgets come out of it."),
-                           12, false, true);
-    hint->setWordWrap(true);
-    prompt->addWidget(hint);
+    planPromptTitle_ = makeLabel(QString(), 13, true);
+    planPromptTitle_->setObjectName(QStringLiteral("monthlyPlanPromptTitle"));
+    prompt->addWidget(planPromptTitle_);
+    planPromptHint_ = makeLabel(QString(), 12, false, true);
+    planPromptHint_->setObjectName(QStringLiteral("monthlyPlanPromptHint"));
+    planPromptHint_->setWordWrap(true);
+    prompt->addWidget(planPromptHint_);
     layout->addWidget(planPrompt_);
 
+    // Quarter mode: which quarter, then this week's figure big with its label under it.
+    quarterWeek_ = new QWidget;
+    quarterWeek_->setObjectName(QStringLiteral("budgetQuarterWeek"));
+    auto *week = new QVBoxLayout(quarterWeek_);
+    week->setContentsMargins(0, 0, 0, 0);
+    week->setSpacing(2);
+    quarterTitle_ = makeLabel(QString(), 12, false, true);
+    quarterTitle_->setObjectName(QStringLiteral("budgetQuarterTitle"));
+    quarterTitle_->setTextFormat(Qt::PlainText);
+    quarterTitle_->setWordWrap(true);
+    week->addWidget(quarterTitle_);
+    weekLeft_ = makeLabel(QString(), 26, true);
+    weekLeft_->setObjectName(QStringLiteral("budgetWeekLeft"));
+    weekLeft_->setTextFormat(Qt::PlainText);
+    week->addWidget(weekLeft_);
+    weekLeftLabel_ = makeLabel(QString(), 12, false, true);
+    weekLeftLabel_->setObjectName(QStringLiteral("budgetWeekLeftLabel"));
+    weekLeftLabel_->setTextFormat(Qt::PlainText);
+    weekLeftLabel_->setWordWrap(true);
+    week->addWidget(weekLeftLabel_);
+    layout->addWidget(quarterWeek_);
+
     auto *grid = makeAmountGrid();
-    addAmountRow(grid, 0, QStringLiteral("Monthly money"), &planMoneyLabel_, &planMoney_);
-    addAmountRow(grid, 1, QStringLiteral("Fixed bills"), &planBillsLabel_, &planBills_);
+    addAmountRow(grid, 0, QString(), &planMoneyLabel_, &planMoney_);
+    addAmountRow(grid, 1, QString(), &planBillsLabel_, &planBills_);
+    addAmountRow(grid, 2, QStringLiteral("Left this quarter"), &quarterLeftLabel_, &quarterLeft_);
+    planMoneyLabel_->setObjectName(QStringLiteral("monthlyPlanMoneyLabel"));
+    quarterLeft_->setObjectName(QStringLiteral("budgetQuarterLeft"));
     layout->addLayout(grid);
     return card;
 }
@@ -442,17 +524,48 @@ void BudgetsPage::fillSummary(const BudgetMonthScreen &screen, bool dark, const 
 }
 
 void BudgetsPage::fillPlan(const BudgetMonthScreen &screen) {
-    planEdit_->setText(screen.hasPlan ? QStringLiteral("Edit") : QStringLiteral("Set up"));
-    planEdit_->setAccessibleName(screen.hasPlan ? QStringLiteral("Edit monthly plan")
-                                                : QStringLiteral("Set up your month"));
-    planPrompt_->setVisible(screen.monthlyMoney.isEmpty());
+    const bool quarter = screen.quarterMode;
+    planPeriods_->button(int(quarter ? BudgetPeriodKind::Quarter : BudgetPeriodKind::Monthly))
+        ->setChecked(true);
+    const QString moneyName = quarter ? QStringLiteral("Quarter money") : QStringLiteral("Monthly money");
+    planHeading_->setText(moneyName);
+    // The prompt says "Choose Set up", so the button reads Set up while the prompt shows.
+    const bool hasPlan = quarter ? !screen.quarterMoney.isEmpty() && screen.quarterPrompt.isEmpty()
+                                 : screen.hasPlan;
+    planEdit_->setText(hasPlan ? QStringLiteral("Edit") : QStringLiteral("Set up"));
+    if (quarter)
+        planEdit_->setAccessibleName(hasPlan ? QStringLiteral("Edit quarter plan")
+                                             : QStringLiteral("Set up your quarter"));
+    else
+        planEdit_->setAccessibleName(hasPlan ? QStringLiteral("Edit monthly plan")
+                                             : QStringLiteral("Set up your month"));
+    const QString prompt = quarter ? screen.quarterPrompt
+                                   : (screen.monthlyMoney.isEmpty() ? QStringLiteral("Add your monthly money")
+                                                                    : QString());
+    planPromptTitle_->setText(prompt);
+    planPromptHint_->setText(quarter ? screen.quarterPromptHint
+                                     : QStringLiteral("Your income, your allowance, or the most you want to "
+                                                      "spend this month. Bills and budgets come out of it."));
+    planPrompt_->setVisible(!prompt.isEmpty());
+
+    quarterWeek_->setVisible(quarter && !screen.weekLeft.isEmpty());
+    quarterTitle_->setText(screen.quarterTitle);
+    quarterTitle_->setVisible(!screen.quarterTitle.isEmpty());
+    weekLeft_->setText(screen.weekLeft);
+    setNegative(weekLeft_, screen.weekLeftNegative);
+    weekLeftLabel_->setText(screen.weekLeftLabel);
+
     const auto showRow = [](QLabel *label, QLabel *amount, const QString &text) {
         amount->setText(text);
         label->setVisible(!text.isEmpty());
         amount->setVisible(!text.isEmpty());
     };
-    showRow(planMoneyLabel_, planMoney_, screen.monthlyMoney);
-    showRow(planBillsLabel_, planBills_, screen.fixedBills);
+    planMoneyLabel_->setText(moneyName);
+    planBillsLabel_->setText(quarter ? QStringLiteral("Bills this quarter") : QStringLiteral("Fixed bills"));
+    showRow(planMoneyLabel_, planMoney_, quarter ? screen.quarterMoney : screen.monthlyMoney);
+    showRow(planBillsLabel_, planBills_, quarter ? screen.quarterBills : screen.fixedBills);
+    showRow(quarterLeftLabel_, quarterLeft_, quarter ? screen.quarterLeft : QString());
+    setNegative(quarterLeft_, screen.quarterLeftNegative);
 }
 
 void BudgetsPage::fillSubscriptions() {

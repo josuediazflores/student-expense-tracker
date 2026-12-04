@@ -28,16 +28,30 @@ bool countsForResident(const DiningQuarter &q, const DiningEntry &e) {
 }
 
 // Applies one counted Resident entry to the balance and returns the unlogged purchase it
-// implies: what a balance update finds missing below the logged balance, else 0.
+// implies: what a balance update or adjustment finds missing below the logged balance, else 0.
 qint64 applyResident(const DiningEntry &e, qint64 &balance) {
-    if (e.kind == DiningEntryKind::Purchase) {
-        balance -= e.cents;
-    } else if (e.kind == DiningEntryKind::BalanceUpdate) {
+    switch (e.kind) {
+    case DiningEntryKind::Purchase: balance -= e.cents; break;
+    case DiningEntryKind::BalanceUpdate: {
         const qint64 unlogged = std::max<qint64>(0, balance - e.cents);
         balance = e.cents;
         return unlogged;
     }
+    case DiningEntryKind::Adjustment:
+        balance += e.cents;
+        return std::max<qint64>(0, -e.cents);
+    case DiningEntryKind::DiningPlusTopUp: break;
+    }
     return 0;
+}
+
+void applyDiningPlus(const DiningEntry &e, qint64 &balance) {
+    switch (e.kind) {
+    case DiningEntryKind::DiningPlusTopUp:
+    case DiningEntryKind::Adjustment: balance += e.cents; break;
+    case DiningEntryKind::Purchase: balance -= e.cents; break;
+    case DiningEntryKind::BalanceUpdate: balance = e.cents; break;
+    }
 }
 
 qint64 openingCents(const DiningQuarter &q) { return q.startingCents + q.carriedCents; }
@@ -67,14 +81,37 @@ qint64 diningPlusBalanceCents(const QVector<DiningEntry> &entries, const QDate &
     qint64 balance = 0;
     for (qsizetype index : applyOrder(entries)) {
         const DiningEntry &e = entries.at(index);
-        if (e.wallet != DiningWallet::DiningPlus || e.date > asOf) continue;
-        switch (e.kind) {
-        case DiningEntryKind::DiningPlusTopUp: balance += e.cents; break;
-        case DiningEntryKind::Purchase: balance -= e.cents; break;
-        case DiningEntryKind::BalanceUpdate: balance = e.cents; break;
-        }
+        if (e.wallet == DiningWallet::DiningPlus && e.date <= asOf) applyDiningPlus(e, balance);
     }
     return balance;
+}
+
+QVector<DiningEntry> diningUpdatesAsAdjustments(const QVector<DiningQuarter> &quarters,
+                                                const QVector<DiningEntry> &entries) {
+    QVector<DiningEntry> out = entries;
+    QVector<qint64> residentBalances;  // one running balance per quarter
+    for (const DiningQuarter &q : quarters) residentBalances.append(openingCents(q));
+    qint64 plusBalance = 0;
+    for (qsizetype index : applyOrder(entries)) {
+        const DiningEntry &e = entries.at(index);
+        qint64 *balance = nullptr;
+        if (e.wallet == DiningWallet::DiningPlus) {
+            balance = &plusBalance;
+        } else {
+            for (qsizetype i = 0; i < quarters.size() && !balance; ++i)
+                if (countsForResident(quarters.at(i), e)) balance = &residentBalances[i];
+        }
+        if (e.kind == DiningEntryKind::BalanceUpdate) {
+            DiningEntry &adjustment = out[index];
+            adjustment.kind = DiningEntryKind::Adjustment;
+            adjustment.place.clear();
+            adjustment.cents = balance ? e.cents - *balance : 0;
+        }
+        if (!balance) continue;
+        if (e.wallet == DiningWallet::DiningPlus) applyDiningPlus(e, *balance);
+        else applyResident(e, *balance);
+    }
+    return out;
 }
 
 std::optional<QString> diningCarryOverInto(const DiningQuarter &q) {

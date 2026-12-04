@@ -14,6 +14,10 @@ bool isDecimalDollars(const QString &text) {
 }
 
 // Same category (trimmed, any case) on at least one shared day; both end dates count.
+const QString kWholeCentsMessage = QStringLiteral("Dining points use whole cents, like 12.50.");
+
+bool isWholeCents(const DecimalCents &cents) { return !cents.toString().contains(QLatin1Char('.')); }
+
 bool overlaps(const Budget &a, const Budget &b) {
     return a.category.trimmed().compare(b.category.trimmed(), Qt::CaseInsensitive) == 0 &&
            a.startDate <= b.endDate && b.startDate <= a.endDate;
@@ -227,6 +231,28 @@ bool BudgetModel::setIncomePlan(const IncomePlan &plan, QString *error) {
     return true;
 }
 
+bool BudgetModel::setPeriodPlan(const BudgetPeriodPlan &plan, QString *error) {
+    auto reject = [error](const QString &message) {
+        if (error) *error = message;
+        return false;
+    };
+    constexpr qint64 kLongestCustomDays = 366;
+    if (plan.quarterMoneyCents && *plan.quarterMoneyCents < 0)
+        return reject(QStringLiteral("Quarter money cannot be negative."));
+    // An invalid QDate is also null, so a bad date reads as a missing one here.
+    if (plan.customStart.isValid() != plan.customEnd.isValid())
+        return reject(QStringLiteral("Give both a valid start date and a valid end date."));
+    if (plan.customStart.isValid()) {
+        if (plan.customEnd < plan.customStart)
+            return reject(QStringLiteral("The end date cannot be before the start date."));
+        if (plan.customStart.daysTo(plan.customEnd) + 1 > kLongestCustomDays)
+            return reject(QStringLiteral("Your dates can span at most %1 days.").arg(kLongestCustomDays));
+    }
+    periodPlan_ = plan;
+    if (error) error->clear();
+    return true;
+}
+
 bool BudgetModel::addExpense(const QString &amountDollars, QString *error) {
     return addExpense(amountDollars, QDate::currentDate(), error);
 }
@@ -321,9 +347,17 @@ bool BudgetModel::writeExpense(qsizetype index, const QString &amountDollars, co
         return false;
     }
     const bool append = index == expenses_.size();
-    const DecimalCents otherSpending = append ? spendingCents_
-                                              : spendingCents_ - expenses_.at(index).amountCents;
-    const DecimalCents updatedSpending = otherSpending + *cents;
+    const ExpensePayment paidWith = append ? ExpensePayment::Card : expenses_.at(index).paidWith;
+    if (paidWith != ExpensePayment::Card && !isWholeCents(*cents)) {
+        if (error) *error = kWholeCentsMessage;
+        return false;
+    }
+    const bool counts = paidWith == ExpensePayment::Card;
+    const DecimalCents otherSpending =
+        append || !countsAsSpending(expenses_.at(index))
+            ? spendingCents_
+            : spendingCents_ - expenses_.at(index).amountCents;
+    const DecimalCents updatedSpending = counts ? otherSpending + *cents : otherSpending;
     if (DecimalCents(std::numeric_limits<qint64>::max()) < updatedSpending) {
         if (error) *error = QStringLiteral("Total spending is too large.");
         return false;
@@ -355,7 +389,8 @@ bool BudgetModel::writeExpense(qsizetype index, const QString &amountDollars, co
         if (error) *error = QStringLiteral("A note cannot be longer than 500 characters.");
         return false;
     }
-    Expense expense{*cents, date, category.trimmed(), normalizedTags, trimmedName, trimmedNote};
+    Expense expense{*cents,      date,        category.trimmed(), normalizedTags,
+                    trimmedName, trimmedNote, paidWith};
     if (append) expenses_.append(expense);
     else expenses_[index] = expense;
     spendingCents_ = updatedSpending;
@@ -368,8 +403,52 @@ bool BudgetModel::removeExpense(qsizetype index, QString *error) {
         if (error) *error = QStringLiteral("Choose an expense to delete.");
         return false;
     }
-    spendingCents_ = spendingCents_ - expenses_.at(index).amountCents;
+    if (countsAsSpending(expenses_.at(index)))
+        spendingCents_ = spendingCents_ - expenses_.at(index).amountCents;
     expenses_.remove(index);
+    if (error) error->clear();
+    return true;
+}
+
+bool countsAsSpending(const Expense &expense) { return expense.paidWith == ExpensePayment::Card; }
+
+QVector<qsizetype> diningTopUpLinks(const QVector<DiningEntry> &entries,
+                                    const QVector<Expense> &expenses, const QString &category) {
+    QVector<qsizetype> links(entries.size(), -1);
+    QVector<bool> taken(expenses.size(), false);
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        const DiningEntry &entry = entries.at(i);
+        if (entry.kind != DiningEntryKind::DiningPlusTopUp) continue;
+        for (qsizetype j = 0; j < expenses.size(); ++j) {
+            const Expense &expense = expenses.at(j);
+            if (!taken.at(j) && countsAsSpending(expense) && expense.name == kDiningPlusExpenseName &&
+                expense.category == category && expense.date == entry.date &&
+                expense.amountCents == DecimalCents(entry.cents)) {
+                links[i] = j;
+                taken[j] = true;
+                break;
+            }
+        }
+    }
+    return links;
+}
+
+bool BudgetModel::setExpensePayment(qsizetype index, ExpensePayment paidWith, QString *error) {
+    if (index < 0 || index >= expenses_.size()) {
+        if (error) *error = QStringLiteral("Choose an expense to edit.");
+        return false;
+    }
+    Expense &expense = expenses_[index];
+    if (paidWith != ExpensePayment::Card && !isWholeCents(expense.amountCents)) {
+        if (error) *error = kWholeCentsMessage;
+        return false;
+    }
+    const bool countedBefore = countsAsSpending(expense);
+    expense.paidWith = paidWith;
+    if (countedBefore && !countsAsSpending(expense))
+        spendingCents_ = spendingCents_ - expense.amountCents;
+    else if (!countedBefore && countsAsSpending(expense))
+        spendingCents_ = spendingCents_ + expense.amountCents;
     if (error) error->clear();
     return true;
 }
@@ -478,13 +557,15 @@ std::optional<DiningEntry> checkedEntry(const DiningEntry &e, QString *error) {
         if (error) *error = message;
         return std::nullopt;
     };
+    if (e.kind == DiningEntryKind::Purchase || e.kind == DiningEntryKind::BalanceUpdate)
+        return reject(QStringLiteral("Log points purchases as expenses paid with Dining points."));
     DiningEntry entry = e;
     entry.place = e.place.trimmed();
     if (!entry.date.isValid()) return reject(QStringLiteral("Choose a date."));
-    if (entry.cents < 0) return reject(QStringLiteral("The amount cannot be negative."));
-    // A balance of 0 is real; a purchase or top-up of 0 changes nothing.
-    if (entry.cents == 0 && entry.kind != DiningEntryKind::BalanceUpdate)
-        return reject(QStringLiteral("Enter an amount above 0."));
+    // An adjustment is a signed change and may be 0; a top-up of 0 or less changes nothing.
+    if (entry.kind == DiningEntryKind::DiningPlusTopUp && entry.cents <= 0)
+        return reject(entry.cents < 0 ? QStringLiteral("The amount cannot be negative.")
+                                      : QStringLiteral("Enter an amount above 0."));
     if (entry.kind == DiningEntryKind::DiningPlusTopUp && entry.wallet != DiningWallet::DiningPlus)
         return reject(QStringLiteral("Money can only be added to Dining Plus."));
     if (entry.place.size() > maxDiningPlaceLength)
@@ -532,6 +613,20 @@ bool BudgetModel::replaceDiningEntry(qsizetype index, const DiningEntry &e, QStr
     diningEntries_[index] = *checked;
     if (error) error->clear();
     return true;
+}
+
+QVector<DiningEntry> BudgetModel::diningLedger() const {
+    QVector<DiningEntry> ledger = diningEntries_;
+    for (const Expense &expense : expenses_) {
+        if (countsAsSpending(expense)) continue;
+        const DiningWallet wallet = expense.paidWith == ExpensePayment::DiningPlus
+                                        ? DiningWallet::DiningPlus
+                                        : DiningWallet::Resident;
+        // Prepaid amounts are whole cents (setExpensePayment and writeExpense refuse others).
+        ledger.append(DiningEntry{wallet, DiningEntryKind::Purchase, expense.date,
+                                  expense.amountCents.toString().toLongLong(), expense.name});
+    }
+    return ledger;
 }
 
 bool BudgetModel::removeDiningEntry(qsizetype index, QString *error) {

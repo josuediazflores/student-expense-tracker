@@ -51,6 +51,10 @@ struct BillRow {
 // The longest expense name a form accepts. The controller checks it matches the Model's limit.
 constexpr int kExpenseNameMaxLength = 60;
 
+// How an expense was paid; mirrors the Model's ExpensePayment, which this header may not
+// include. An expense in Dining points is paid with points or Dining Plus; any other is Card.
+enum class PaidWith { Card, DiningPoints, DiningPlus };
+
 struct ExpenseForm {
     QString amount;  // plain dollar text, including any fractional cents
     QDate date;
@@ -59,6 +63,7 @@ struct ExpenseForm {
     QString name;  // empty when the expense has no name
     QString note;
     QString subscriptionName;  // the active subscription this expense is a charge of; empty when none
+    PaidWith paidWith = PaidWith::Card;
 };
 
 struct ExpenseRow {
@@ -386,7 +391,8 @@ struct BudgetMonthScreen {
     double spentFraction = 0;  // spent / budgeted, 0 to 1: the ring's slice
     bool overBudget = false;   // spent is more than budgeted
     BudgetStatus status = BudgetStatus::OnTrack;
-    // Monthly money minus bills minus budgeted. Each is empty without monthly money.
+    // Monthly money minus bills minus budgeted. Each is empty without monthly money, and in
+    // quarter mode.
     QString leftToBudget;      // "$50.00" or "-$40.00"
     QString leftToBudgetLine;  // "$50.00 left to budget" or "$40.00 over your monthly money"
     bool leftToBudgetNegative = false;
@@ -396,6 +402,19 @@ struct BudgetMonthScreen {
     QString monthlyMoney;  // "$1,200.00"
     QString fixedBills;    // "$650.00"; empty without bills
 
+    // The money card in quarter mode, as of today for every month shown. Empty in Monthly mode.
+    bool quarterMode = false;   // the student budgets by quarter
+    QString quarterTitle;       // "Fall 2026 · Sep 21 to Jan 3"; "Your dates · Jun 11 to Sep 20"; empty when no quarter holds today
+    QString quarterMoney;       // "$3,000.00"; empty without an amount
+    QString quarterBills;       // "$3,190.00"; empty without bills or without a quarter
+    QString quarterLeft;        // left for the quarter, "$1,250.00" or "-$40.00"; empty without the week figures
+    bool quarterLeftNegative = false;
+    QString weekLeft;           // "$171.42" or "-$12.00"; empty without quarter money or a quarter
+    QString weekLeftLabel;      // "Left to spend this week · Week 1 of 16"
+    bool weekLeftNegative = false;
+    QString quarterPrompt;      // "Add your quarter money" | "Set your quarter dates"; empty when neither is needed
+    QString quarterPromptHint;  // the hint under the prompt
+
     // Categories card.
     QVector<BudgetMonthRow> categories;  // in the order the budgets were added
 };
@@ -404,12 +423,35 @@ struct BudgetMonthScreen {
 struct MonthPlanForm {
     QString monthlyMoney;  // plain dollars such as "1200.00"; empty when none was given
     QVector<BillEntry> bills;
+    // The quarter fields, as of the day the sheet opens.
+    bool quarter = false;          // the sheet opens in quarter mode
+    QString quarterMoney;          // plain dollars "3000.00"; empty when none
+    QString quarterHelp;           // the helper under the quarter money
+    QString quarterTitle;          // as on the card; empty when dates are needed
+    bool needsDates = false;       // no calendar quarter holds today: show Starts and Ends
+    QDate customStart, customEnd;  // the saved custom dates, or null
+};
+
+// The quarter part of the sheet, exactly as typed. Dates are null unless the form needed them.
+struct QuarterPlanEntry {
+    QString moneyText;  // empty saves no quarter money
+    QDate customStart, customEnd;
 };
 
 // What the Set up your month sheet sends, exactly as typed.
 struct MonthPlanEntry {
     QString moneyText;  // empty saves no monthly money
     QVector<BillEntry> bills;
+    // Set in quarter mode: saves the quarter money (and dates) with the bills; moneyText is
+    // ignored and the saved monthly money kept.
+    std::optional<QuarterPlanEntry> quarter;
+};
+
+// The quarter sheet's live line, as of the day it was opened.
+struct QuarterPreview {
+    QString line;    // "$2,810.00 to spread over 16 weeks" | "$190.00 more in bills than your quarter money"; empty when the amount is empty or does not parse, or dates are needed and missing or invalid
+    QString detail;  // "$3,000.00 − $190.00 in bills for Fall 2026"; bills part left out without bills
+    bool negative = false;
 };
 
 // The month sheet's live line, for the month it was opened for.
@@ -453,6 +495,7 @@ struct DiningEntryRow {
     QString title;  // the place, "Purchase", "Balance update" or "Dining Plus added"
     QString detail; // "Thu, Dec 3", plus " · Dining Plus" and " · 12.30 unlogged" when they apply
     QString amount; // "-12.50", "+25.00" or "= 1,204.50"
+    int expenseRow = -1;  // a purchase row: the expense's shown row (what expenseForm takes); -1 otherwise
 };
 
 // The Dining page's pace chart; maps onto LineChartData.
@@ -482,8 +525,9 @@ struct DiningScreen {
     QString headsUp;        // empty unless points lost round to at least 1 point in the last 21 days or after the end
     DiningChart chart;
     QString diningPlus;     // "45.00"
+    bool diningPlusNegative = false;
     QVector<DiningEntryRow> recent;  // at most 10, newest date first (same date: later entry first)
-    QString nextQuarter;    // after the end: "Set up Winter 2027" when a preset follows, else "Set up next quarter"; empty otherwise
+    QString nextQuarter;    // after the end: "Set up Winter 2027" (a Law plan: its next semester) when a preset follows, else "Set up next quarter"; empty otherwise
 };
 
 // Home's dining points card.
@@ -519,7 +563,8 @@ struct DiningQuarterEntry {
     QDate start, end;
 };
 
-// Mirrors the Model's entry kinds, which this header may not include.
+// Mirrors the Model's entry kinds, which this header may not include. An adjustment row's form
+// is a BalanceUpdate: the sheet asks for the balance, and the controller saves the change.
 enum class DiningEntryType { Purchase, BalanceUpdate, DiningPlusTopUp };
 
 // A dining entry's values for the edit sheet.
@@ -535,9 +580,10 @@ struct DiningEntryForm {
 // Everything Home shows, worked out for one day, so the view does no number logic of its own.
 struct HomeScreen {
     QDate today;
+    // From the quarter when it has a week for today, else from the active budgets.
     QString heroHeading, heroAmount;  // "Left to spend today · <date>", or "Remaining budget · <date>"
     QString heroDetail;               // "No active budgets today"; empty when a budget is active
-    bool heroNegative = false;        // the remaining amount is negative (no active budget)
+    bool heroNegative = false;        // the quarter's today or the remaining amount is negative
     QString weekHeading, weekAmount;  // "Left to spend this week · <dates>"; empty without active budgets
     WeeklySpending weeks;             // four Sunday–Saturday weeks, this one last
     PaceGraph pace;
@@ -614,6 +660,7 @@ struct ImportPreview {
     QStringList badNotes;            // up to 5 "Line 7: no date"
     QVector<ImportPreviewRow> rows;  // new rows, file order
     QStringList categories;          // ruleCategories(), for the pill menu
+    QString tagPrefix = QStringLiteral("Import ");  // the imported rows' tag, before the date
 };
 
 // What an import did, ready for the summary.

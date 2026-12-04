@@ -2,8 +2,11 @@
 
 #include "BudgetAlerts.h"
 #include "BudgetDisplay.h"
+#include "BudgetPeriod.h"
+#include "SpendingAdvisor.h"
 
 #include <QDate>
+#include <QJsonArray>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -62,9 +65,13 @@ public:
     // overlap the budget already had is allowed.
     bool updateBudget(int shownRow, const QString &category, const QString &amountText,
                       const QDate &startDate, const QDate &endDate);
+    // An expense in Dining points is paid with points, or Dining Plus when diningPlus is true;
+    // any other is paid by card.
     bool addExpense(const QString &amountText, const QDate &date,
                     const QString &category = QString(), const QStringList &tags = {},
-                    const QString &name = QString());
+                    const QString &name = QString(), bool diningPlus = false);
+    // True once a Dining Plus top-up or adjustment is saved: the + sheet offers the wallet switch.
+    bool hasDiningPlus() const;
 
     // True until the student saves or skips the income setup.
     bool needsIncomeSetup() const;
@@ -97,10 +104,14 @@ public:
     // after the question was asked.
     bool resolveDecision(DecisionChoice choice);
 
-    // Sets every field of the expense, including its note.
+    // Sets every field of the expense, including its note. The overloads without diningPlus
+    // keep the expense's current wallet.
     bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
                        const QString &category, const QStringList &tags, const QString &name,
                        const QString &note);
+    bool updateExpense(int shownRow, const QString &amountText, const QDate &date,
+                       const QString &category, const QStringList &tags, const QString &name,
+                       const QString &note, bool diningPlus);
 
     // The Transactions page: matching expenses grouped by month, newest first.
     TransactionsScreen transactionsScreen(const TransactionFilter &filter = {}) const;
@@ -130,14 +141,14 @@ public:
     DiningSetupForm diningSetupForm(const QDate &today, bool editCurrent = false) const;
     // Adds a quarter, or updates entry.editing.
     bool saveDiningQuarter(const DiningQuarterEntry &entry);
-    // A Resident purchase or balance update must fall inside a quarter; Dining Plus never expires.
+    // Saves the adjustment that makes the balance at the end of date read the typed number. A
+    // Resident update must fall inside a quarter; Dining Plus never expires.
     bool updateDiningBalance(const QString &pointsText, const QDate &date, bool diningPlus);
-    bool logDiningPurchase(const QString &amountText, const QDate &date, const QString &place,
-                           bool diningPlus);
-    // Adds the top-up and a "Dining Plus" expense in Meal plan in one save, through the same
+    // Adds the top-up and a "Dining Plus" card expense in Dining points in one save, through the same
     // path as addExpense, so a budget it takes over asks first.
     bool addDiningPlus(const QString &amountText, const QDate &date);
     // row counts as DiningScreen::recent does. Editing a top-up moves its linked expense too.
+    // A purchase row is an expense: no form, and editing or deleting it here is refused.
     std::optional<DiningEntryForm> diningEntryForm(int row) const;
     bool updateDiningEntry(int row, const QString &amountText, const QDate &date,
                            const QString &place, bool diningPlus);
@@ -206,11 +217,8 @@ private:
     std::optional<PendingDelete> deleteCandidate(PendingDelete::Kind kind, qsizetype index) const;
     // A prompt without bothLabel asks the plain delete question with its message.
     bool askDelete(const PendingDelete &candidate, const LinkedDeletePrompt &prompt);
-    // Dining entry indices in the order DiningScreen::recent shows them.
+    // Indices into the Model's diningLedger() in the order DiningScreen::recent shows them.
     QVector<qsizetype> shownDiningOrder() const;
-    // Adds a purchase or balance update after the quarter and amount checks.
-    bool logDiningEntry(DiningEntryType type, const QString &amountText, const QDate &date,
-                        const QString &place, bool diningPlus, const QString &message);
     // Keeps the change and asks the display about it. Always false: nothing was saved yet.
     bool askDecision(BudgetDecision decision);
     // Saves the change made on `next`, or asks the decision instead when there is one.
@@ -251,11 +259,22 @@ public:
     // The Budgets tab for one calendar month, as of today (or the given day, for tests).
     BudgetMonthScreen budgetMonthScreen(int year, int month) const;
     BudgetMonthScreen budgetMonthScreen(int year, int month, const QDate &today) const;
-    // The saved monthly plan, for the Set up your month sheet.
+    // Saves the period choice at once; the quarter money and dates stay as saved.
+    bool setBudgetPeriod(BudgetPeriodKind kind);
+    BudgetPeriodKind budgetPeriod() const;
+    // The saved monthly plan and quarter fields, for the Set up your month sheet, as of today.
+    // The first calls the second with QDate::currentDate().
     MonthPlanForm monthPlanForm() const;
+    MonthPlanForm monthPlanForm(const QDate &today) const;
     // Saves the monthly money and bills together, or neither. Empty money text saves none;
-    // bill lines follow saveIncomePlan's rules.
+    // bill lines follow saveIncomePlan's rules. With entry.quarter it saves the quarter money
+    // (and the dates, when sent) instead of the monthly money, all or nothing.
     bool saveMonthPlan(const MonthPlanEntry &entry);
+    // The quarter sheet's live line for the typed amounts: the money less the bills prorated
+    // to today's calendar quarter, or to the typed dates when no calendar quarter holds today.
+    QuarterPreview previewQuarter(const QString &moneyText, const QVector<BillEntry> &bills,
+                                  const QDate &customStart, const QDate &customEnd,
+                                  const QDate &today) const;
     // The sheet's live left-to-budget line for the typed amounts, against the category budgets
     // counted in year/month. Bill lines follow the save rules. Empty when the money is empty
     // or any typed amount does not parse.
@@ -277,4 +296,17 @@ public:
     // thresholdPercent goes through validAlertPercent. Order: Passed (most over first), then
     // BillDue (soonest first), then Nearing (highest share first); ties by name A–Z.
     QVector<BudgetAlert> alerts(const QDate &today, int thresholdPercent) const;
+
+    // Says what importing these Plaid /transactions/sync "added" transactions would add, like a
+    // CSV preview: same rules, duplicate checks and Undo, tagged "Bank <Mon d>".
+    ImportPreview previewBankImport(const QJsonArray &transactions) const;
+
+public:
+    // The aggregates the spending plan sends, as of today: no names, notes or tags.
+    AdvisorInput spendingPlanInput(const QDate &today) const;
+    // Sets this period's budget for each recommendation: updates the category's budget whose dates
+    // are exactly this period, else creates one through createBudget (same validation and
+    // over-allocation questions). Stops at the first change that is refused or asks a question.
+    // Returns how many budgets it set.
+    int applySpendingPlan(const SpendingPlan &plan, const QDate &today);
 };

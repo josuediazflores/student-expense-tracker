@@ -25,7 +25,7 @@ struct Entry {
 // The plan's table, in picker order.
 const QVector<Entry> &planEntries() {
     static const QVector<Entry> entries = {
-        {"Meal plan", "fork.knife", "#0072B2", "#3B9AD9"},
+        {"Dining points", "fork.knife", "#0072B2", "#3B9AD9"},
         {"Groceries", "basket", "#BB8100", "#F0B84D"},
         {"Dining out", "takeoutbag.and.cup.and.straw", "#009E73", "#33C29A"},
         {"Rent & utilities", "house", "#8B5E3C", "#C49A6C"},
@@ -132,7 +132,7 @@ TEST_CASE("Category palette: the palette is the picker list without Other, then 
     expected << QStringLiteral("Bills");
     CHECK(Theme::paletteCategories() == expected);
     CHECK(Theme::paletteCategories().size() == 12);
-    CHECK(Theme::paletteCategories().at(0) == QStringLiteral("Meal plan"));
+    CHECK(Theme::paletteCategories().at(0) == QStringLiteral("Dining points"));
     CHECK(Theme::paletteCategories().at(10) == QStringLiteral("Health & wellness"));
     CHECK(Theme::paletteCategories().last() == QStringLiteral("Bills"));
     CHECK_FALSE(Theme::paletteCategories().contains(QStringLiteral("Other")));

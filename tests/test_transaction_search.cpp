@@ -387,7 +387,7 @@ TEST_CASE("Transactions screen: the category choices are the rule categories, th
     f.add("5", QDate(2026, 12, 2), "Groceries", {}, "Safeway");
     f.add("5", QDate(2026, 12, 2), "Food", {}, "Pizza");
 
-    const QStringList expected{"Meal plan",         "Groceries",     "Dining out",
+    const QStringList expected{"Dining points",     "Groceries",     "Dining out",
                                "Rent & utilities",  "Transport",     "Travel",
                                "School supplies",   "Shopping",      "Subscriptions",
                                "Entertainment",     "Health & wellness", "Other",
@@ -409,7 +409,7 @@ TEST_CASE("Transactions screen: Uncategorized is offered only when an expense ha
 
 TEST_CASE("Transactions screen: an empty model still offers the rule categories") {
     Fixture f;
-    const QStringList expected{"Meal plan",        "Groceries",       "Dining out",
+    const QStringList expected{"Dining points",    "Groceries",       "Dining out",
                                "Rent & utilities", "Transport",       "Travel",
                                "School supplies",  "Shopping",        "Subscriptions",
                                "Entertainment",    "Health & wellness", "Other"};

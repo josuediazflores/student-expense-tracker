@@ -2,7 +2,7 @@
 
 const QStringList &ruleCategories() {
     static const QStringList categories{
-        QStringLiteral("Meal plan"),       QStringLiteral("Groceries"),
+        kDiningPointsCategory,             QStringLiteral("Groceries"),
         QStringLiteral("Dining out"),      QStringLiteral("Rent & utilities"),
         QStringLiteral("Transport"),       QStringLiteral("Travel"),
         QStringLiteral("School supplies"), QStringLiteral("Shopping"),
@@ -54,9 +54,24 @@ const QVector<CategoryRule> &builtInCategoryRules() {
         {QStringLiteral("99 Ranch"), QStringLiteral("Groceries")},
         {QStringLiteral("Sprouts"), QStringLiteral("Groceries")},
         {QStringLiteral("Grocery Outlet"), QStringLiteral("Groceries")},
-        {QStringLiteral("Benson"), QStringLiteral("Meal plan")},
-        {QStringLiteral("SCU Dining"), QStringLiteral("Meal plan")},
-        {QStringLiteral("Cellar Market"), QStringLiteral("Meal plan")},
+        // SCU dining places, all paid with points. Full names only: "slice", "poke" and "deli"
+        // alone would catch places off campus.
+        {QStringLiteral("Benson"), kDiningPointsCategory},
+        {QStringLiteral("SCU Dining"), kDiningPointsCategory},
+        {QStringLiteral("Cellar Market"), kDiningPointsCategory},
+        {QStringLiteral("La Parilla"), kDiningPointsCategory},
+        {QStringLiteral("Trattoria"), kDiningPointsCategory},
+        {QStringLiteral("The Slice"), kDiningPointsCategory},
+        {QStringLiteral("Global Grill"), kDiningPointsCategory},
+        {QStringLiteral("Spice Market"), kDiningPointsCategory},
+        {QStringLiteral("Fire Grill"), kDiningPointsCategory},
+        {QStringLiteral("Poke & Sushi"), kDiningPointsCategory},
+        {QStringLiteral("Poke and Sushi"), kDiningPointsCategory},
+        {QStringLiteral("Chef's Table"), kDiningPointsCategory},
+        {QStringLiteral("Simply Oasis"), kDiningPointsCategory},
+        {QStringLiteral("Stacks Deli"), kDiningPointsCategory},
+        {QStringLiteral("Soup/Salad Bar"), kDiningPointsCategory},
+        {QStringLiteral("Mission Bakery"), kDiningPointsCategory},
         {QStringLiteral("Uber"), QStringLiteral("Transport")},
         {QStringLiteral("Lyft"), QStringLiteral("Transport")},
         {QStringLiteral("Shell"), QStringLiteral("Transport")},

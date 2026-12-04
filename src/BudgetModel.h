@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BudgetPeriod.h"
 #include "CategoryRules.h"
 #include "DecimalCents.h"
 #include "DiningPoints.h"
@@ -44,14 +45,38 @@ struct IncomePlan {
     qint64 billsCents() const;
 };
 
+// How the student budgets: by calendar month with the monthly money (the default), or by
+// quarter with one lump sum spread over the quarter's weeks.
+struct BudgetPeriodPlan {
+    BudgetPeriodKind kind = BudgetPeriodKind::Monthly;
+    std::optional<qint64> quarterMoneyCents;  // the lump sum for each quarter; empty when not given
+    QDate customStart, customEnd;  // for days past SCU's known quarters; both null or both valid
+};
+
+// How an expense was paid. Points and Dining Plus are prepaid: they move a dining balance and
+// never count as spending. The model stays category-agnostic; the controller picks the payment.
+enum class ExpensePayment { Card, DiningPoints, DiningPlus };
+
 struct Expense {
-    DecimalCents amountCents;  // exact, may hold a fraction of a cent
+    DecimalCents amountCents;  // exact, may hold a fraction of a cent (whole cents when prepaid)
     QDate date;
     QString category;  // trimmed; empty means uncategorized (saved before categories existed)
     QStringList tags;  // trimmed, non-empty, and unique without regard to case
     QString name;  // trimmed, at most maxExpenseNameLength; empty for unnamed expenses
     QString note;  // trimmed, at most maxExpenseNoteLength
+    ExpensePayment paidWith = ExpensePayment::Card;
 };
+
+// True for an expense paid by card or cash: the only kind spending totals, budgets and alerts add up.
+bool countsAsSpending(const Expense &expense);
+
+// The name of the card expense a Dining Plus Add money saves beside its top-up.
+inline const QString kDiningPlusExpenseName = QStringLiteral("Dining Plus");
+// For each dining entry (same index), the expense its top-up saved, or -1. They link when the
+// expense is a card expense named kDiningPlusExpenseName in `category` on the same date for the
+// exact amount; identical pairs link in order, the n-th such top-up with the n-th such expense.
+QVector<qsizetype> diningTopUpLinks(const QVector<DiningEntry> &entries,
+                                    const QVector<Expense> &expenses, const QString &category);
 
 constexpr qsizetype maxExpenseNameLength = 60;
 constexpr qsizetype maxExpenseNoteLength = 500;
@@ -85,6 +110,11 @@ public:
     const std::optional<IncomePlan> &incomePlan() const { return incomePlan_; }
     // Rejects a negative amount, a bill without a name, and bills that add up past qint64.
     bool setIncomePlan(const IncomePlan &plan, QString *error = nullptr);
+
+    const BudgetPeriodPlan &periodPlan() const { return periodPlan_; }
+    // Rejects negative quarter money, only one custom date, an invalid date, an end before the
+    // start, and custom dates spanning more than 366 days, start and end included.
+    bool setPeriodPlan(const BudgetPeriodPlan &plan, QString *error = nullptr);
 
     // Dollar text avoids precision already lost by upstream floating-point math.
     bool addExpense(const QString &amountDollars, QString *error = nullptr);
@@ -137,9 +167,13 @@ public:
     bool replaceExpense(qsizetype index, const QString &amountDollars, const QDate &date,
                         const QString &category, const QStringList &tags, const QString &name,
                         const QString &note, QString *error = nullptr);
+    // replaceExpense keeps the expense's payment; a prepaid one refuses a fraction of a cent.
     const QVector<Expense> &expenses() const { return expenses_; }  // entry order
+    // Refuses Points or Dining Plus for an amount with a fraction of a cent; Card always works.
+    bool setExpensePayment(qsizetype index, ExpensePayment paidWith, QString *error = nullptr);
     // Removes one expense and its exact amount from total spending; the rest keep their order.
     bool removeExpense(qsizetype index, QString *error = nullptr);
+    // The sum of the expenses that count as spending (prepaid ones are left out).
     const DecimalCents &totalSpendingCents() const { return spendingCents_; }
     DecimalCents remainingBudgetCents() const;
 
@@ -169,9 +203,13 @@ public:
     const QVector<DiningQuarter> &diningQuarters() const { return diningQuarters_; }
     bool addDiningQuarter(const DiningQuarter &q, QString *error = nullptr);
     bool updateDiningQuarter(qsizetype index, const DiningQuarter &q, QString *error = nullptr);
-    // Dining entries in entry order, places stored trimmed. Not checked against quarter dates,
-    // so a later quarter edit can never make a saved file fail to load.
+    // Dining entries in entry order, places stored trimmed: Dining Plus top-ups and adjustments
+    // only, since purchases are expenses. Not checked against quarter dates, so a later quarter
+    // edit can never make a saved file fail to load.
     const QVector<DiningEntry> &diningEntries() const { return diningEntries_; }
+    // What the dining math reads: diningEntries(), then one Purchase per prepaid expense in
+    // expense order (its wallet, date, whole-cent amount and name as the place).
+    QVector<DiningEntry> diningLedger() const;
     bool addDiningEntry(const DiningEntry &e, QString *error = nullptr);
     bool replaceDiningEntry(qsizetype index, const DiningEntry &e, QString *error = nullptr);
     bool removeDiningEntry(qsizetype index, QString *error = nullptr);
@@ -203,6 +241,7 @@ private:
     QVector<Budget> budgets_;
     QVector<Expense> expenses_;
     std::optional<IncomePlan> incomePlan_;
+    BudgetPeriodPlan periodPlan_;
     DecimalCents spendingCents_;
     QVector<CategoryRule> rules_;
     QStringList disabledBuiltInRules_;
